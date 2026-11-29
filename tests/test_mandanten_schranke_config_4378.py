@@ -105,7 +105,6 @@ def test_gueltiger_schnappschuss_gilt_allein(gw):
     gw.schreiben({auth.SCHRANKE_SCHLUESSEL: {"tree": {"mandanten": "arkturian,lesser"}}})
     assert _post("/artrack/") == 200
     assert _post("/tree/") == 200
-    gw.schreiben({auth.SCHRANKE_SCHLUESSEL: {}})
     assert _post("/oneal-storage/") == 200
 
 
@@ -149,6 +148,7 @@ def test_schnappschuss_ohne_wert_gilt_env(gw, caplog):
 
 
 @pytest.mark.parametrize("wert", [
+    {},                                              # Cloud-Security 15229, A1: leer schaltet nie still ab
     {"artrack": {"mandanten": ""}}, {"artrack": "arkturian"}, {"artrack": {"mandanten": ["arkturian"]}},
     {"art track": {"mandanten": "arkturian"}}, {"artrack": {"mandanten": "ark turian"}},
     {"tree": {"mandanten": "arkturian,lesser"}, "artrack": {}}, ["artrack"], "artrack:arkturian",
@@ -164,14 +164,18 @@ def test_unlesbarer_wert_gilt_env(gw, caplog, wert):
                for r in caplog.records) == 1
 
 
+OFFEN_OHNE_ARTRACK = {"tree": {"mandanten": "arkturian,lesser"}}
+
+
 @pytest.mark.parametrize("roh, dienst", [
     ("{kaputt", "mcp-gateway"), (None, "cloud-api"),
-    (json.dumps({"format": 2, "dienst": "mcp-gateway", "werte": {"mcp.mandanten_schranke": {}}}), "mcp-gateway"),
+    (json.dumps({"format": 2, "dienst": "mcp-gateway", "werte": {"mcp.mandanten_schranke": OFFEN_OHNE_ARTRACK}}),
+     "mcp-gateway"),
 ])
 def test_fremde_oder_kaputte_datei_gilt_env(gw, roh, dienst):
-    """Die leere Tabelle oeffnete alles; aus einer fremden oder kaputten Datei gilt sie nicht."""
+    """Die Tabelle ohne artrack-Zeile oeffnete artrack; aus einer fremden oder kaputten Datei gilt sie nicht."""
     gw.env(ENV_SPEC)
-    gw.schreiben({auth.SCHRANKE_SCHLUESSEL: {}}, roh=roh, dienst=dienst)
+    gw.schreiben({auth.SCHRANKE_SCHLUESSEL: OFFEN_OHNE_ARTRACK}, roh=roh, dienst=dienst)
     assert _post("/artrack/") == 403
 
 
@@ -191,3 +195,11 @@ def test_ort_aus_umgebung(monkeypatch, tmp_path):
     assert cs.standard_pfad() == tmp_path / "x" / "schnappschuss-mcp-gateway.json"
     monkeypatch.delenv("MCP_CONFIG_FAKTEN_DIR")
     assert str(cs.standard_pfad()) == "/var/lib/mcp-server/config-fakten/schnappschuss-mcp-gateway.json"
+
+
+def test_meldungen_bleiben_begrenzt():
+    """Cloud-Security 15229, K1: Die Zustaende wechseln mit jeder Lieferung; die Menge waechst nicht ohne Grenze."""
+    leser = cs.SchnappschussLeser(lambda: None)
+    for i in range(1500):
+        leser.einmal(f"zustand:{i}", "Probe %s", i)
+    assert len(leser._gemeldet) <= 1001

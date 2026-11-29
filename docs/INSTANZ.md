@@ -36,9 +36,10 @@ Ohne diesen Abgleich versuchten 31 Agenten in 8 Mandanten bei jedem Start Verbin
   {"mandanten": "arkturian"}, "oneal-storage": {"mandanten": "arkturian,oneal,oneal-europe"}}}}`. Ein Server ohne Zeile
   ist offen.
 - **Form der Variable:** `srv1,srv2:mand1,mand2;srv3:mand3`.
-- **Vorrang:** Ein gültiger Wert im Schnappschuss gilt allein, auch eine leere Tabelle („alles offen“). Fehlt die Datei,
-  fehlt der Wert, gehört die Datei einem anderen Dienst oder ist eine Zeile nicht lesbar, gilt die Variable. Dazu kommt
-  eine Warnung `mcp-auth` je Zustand der Datei.
+- **Vorrang:** Ein gültiger Wert im Schnappschuss gilt allein. Fehlt die Datei, fehlt der Wert, gehört die Datei einem
+  anderen Dienst, ist eine Zeile nicht lesbar oder die Tabelle leer, gilt die Variable. Dazu kommt eine Warnung
+  `mcp-auth` je Zustand der Datei. Eine leere Tabelle schaltet die Schranke also nie still ab (Cloud-Security 15229,
+  A1). „Alles offen“ heißt im Soll: kein Block `mcp_schranke`.
 - **Neu gelesen** wird nur, wenn sich `stat` der Datei ändert. Eine neue Lieferung wirkt ohne Neustart.
 - Geheimnisse gibt es hier keine.
 

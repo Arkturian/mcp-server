@@ -442,8 +442,10 @@ _schranke_sperre = threading.Lock()
 def _schranke_aus_tabelle(roh) -> Optional[dict[str, frozenset[str]]]:
     """Die Tabelle aus dem Schnappschuss als {server: erlaubte Mandanten}, oder None, wenn sie nicht
     lesbar ist. Eine einzige kaputte Zeile macht die ganze Tabelle unlesbar: Eine halb gelesene
-    Schranke oeffnete sonst einen Server, den das Soll schliesst. Eine leere Tabelle ist gueltig."""
-    if not isinstance(roh, dict):
+    Schranke oeffnete sonst einen Server, den das Soll schliesst. Eine leere Tabelle ist ebenfalls nicht
+    lesbar (Cloud-Security 15229, A1): Ein versehentlich leerer Block im Soll schaltet die Schranke so nie
+    still ab, es gilt mit Warnung MCP_MANDANTEN_SCHRANKE. "Alles offen" heisst im Soll: kein Block."""
+    if not isinstance(roh, dict) or not roh:
         return None
     out: dict[str, frozenset[str]] = {}
     for name, zeile in roh.items():
@@ -463,7 +465,7 @@ def _schranke_aus_tabelle(roh) -> Optional[dict[str, frozenset[str]]]:
 def mandanten_schranke() -> dict[str, frozenset[str]]:
     """Die wirksame Schranke: der Schnappschuss der Config-API, sonst MCP_MANDANTEN_SCHRANKE.
 
-    - Gueltiger Wert im Schnappschuss: allein er, auch leer.
+    - Gueltiger Wert im Schnappschuss (nicht leer, jede Zeile lesbar): allein er.
     - Kein Schnappschuss, kein Wert oder nicht lesbar: die Variable aus der .env, mit einer Warnung
       je Zustand der Datei (Kundeninstanzen ohne Lieferung, Uebergang bis Config liefert).
     Neu gelesen nur, wenn sich die Datei aendert."""

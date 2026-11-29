@@ -50,6 +50,8 @@ class SchnappschussLeser:
         with self._sperre:
             if art in self._gemeldet:
                 return
+            if len(self._gemeldet) > 1000:      # Zustaende wechseln mit jeder Lieferung (Cloud-Security 15229, K1)
+                self._gemeldet.clear()
             self._gemeldet.add(art)
         logger.warning(text, *args)
 

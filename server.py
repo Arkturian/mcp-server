@@ -9896,6 +9896,10 @@ Available templates (pass as 'template' param):
             DO NOT pass local filesystem paths — comm-api runs on a different host and cannot read them.
         template: Optional template name (e.g. "honorarnote_send", "invoice_send", "payment_reminder", "notification")
         template_data: Optional dict of data for template rendering
+        meldungsart: Optional art der Meldung: "antwort" (Vorgabe), "erfolg", "fehler"
+            oder "sicherheit". Fehler- und Sicherheitsmeldungen an Kunden lehnt
+            comm-api ohne Freigabe des Betreibers ab (403 kundenmeldung_freigabe_noetig);
+            dafür eine Entwurfskarte an den Betreiber schicken (Projekt 36, I5).
     """,
 )
 async def comm_send_email(
@@ -9910,6 +9914,7 @@ async def comm_send_email(
     attachments: Optional[List[Dict[str, Any]]] = None,
     template: Optional[str] = None,
     template_data: Optional[Dict[str, Any]] = None,
+    meldungsart: Optional[str] = None,
 ) -> Dict[str, Any]:
     # Backend EmailSendRequest carries `html` as Optional[str] — when an
     # MCP caller signals "this is HTML", we pass the body in the html
@@ -9937,6 +9942,8 @@ async def comm_send_email(
         json_body["template"] = template
     if template_data:
         json_body["template_data"] = template_data
+    if meldungsart:
+        json_body["meldungsart"] = meldungsart
     return await call_comm_api("POST", "/api/v1/email/send", json_body=json_body)
 
 
@@ -10255,6 +10262,11 @@ async def comm_kanal_antworten(
             `scheduled_at` (UTC). Für email, whatsapp, telegram, höchstens
             30 Tage. Nimm das für Kunden außerhalb ihrer Arbeitszeit
             (#3351): Mo–Fr 08–17 Uhr Wien, manche bis 19 Uhr.
+        meldungsart: Optional art der Meldung: "antwort" (Vorgabe), "erfolg", "fehler"
+            oder "sicherheit". Fehler- und Sicherheitsmeldungen an Kunden lehnt
+            comm-api ab (403 kundenmeldung_freigabe_noetig), über WhatsApp, Telegram
+            und Discord ohne Ausnahme; nur eine vom Betreiber freigegebene
+            Entwurfskarte (E-Mail) öffnet sie (Projekt 36, I5).
     """,
 )
 async def comm_send_message(
@@ -10268,6 +10280,7 @@ async def comm_send_message(
     bot: Optional[str] = None,
     attachments: Optional[List[Dict[str, Any]]] = None,
     not_before: Optional[str] = None,
+    meldungsart: Optional[str] = None,
 ) -> Dict[str, Any]:
     json_body: Dict[str, Any] = {
         "channel": channel,
@@ -10287,6 +10300,8 @@ async def comm_send_message(
         json_body["bot"] = bot
     if attachments:
         json_body["attachments"] = attachments
+    if meldungsart:
+        json_body["meldungsart"] = meldungsart
     return await call_comm_api("POST", "/api/v1/send", json_body=json_body)
 
 

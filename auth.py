@@ -36,6 +36,7 @@ import contextvars
 import logging
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -45,6 +46,8 @@ import jwt
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+
+import config_schnappschuss
 
 # ContextVars holding the current caller's identity for the duration of a
 # single MCP request. FastMCP tool functions don't get the Request object
@@ -404,6 +407,8 @@ EXPLICIT_ONLY_SERVERS.update(s.strip().lower() for s in _HAUPTSCHLUESSEL_SERVER.
 # Vorgabe LEER: dieselbe Codebasis laeuft als Gateway jeder Kundeninstanz mit eigenem
 # Mandanten -- gesetzt wird die Schranke je Gateway per MCP_MANDANTEN_SCHRANKE.
 # Ohne tenant-Claim (Alt-Tokens eigener Agenten, Connectoren) greift sie nicht.
+# #4378: Fuehrende Quelle ist seit 29.11.2026 die Config-API (Parameter
+# mcp.mandanten_schranke, siehe mandanten_schranke()); die Variable bleibt der Rueckfall.
 def _schranke_laden(spec: str) -> dict[str, frozenset[str]]:
     out: dict[str, frozenset[str]] = {}
     for teil in (spec or "").split(";"):
@@ -417,7 +422,68 @@ def _schranke_laden(spec: str) -> dict[str, frozenset[str]]:
     return out
 
 
+# Rueckfall aus der .env, wenn kein gueltiger Schnappschuss der Config-API vorliegt.
 MANDANTEN_SCHRANKE: dict[str, frozenset[str]] = _schranke_laden(os.getenv("MCP_MANDANTEN_SCHRANKE", ""))
+
+# #4378: Die Schranke ist ein gemeinsamer Parameter der Config-API (Config c8488a7f/6c7592bf):
+# mcp.mandanten_schranke fuer den Gateway, cloud.mcp_mandanten_schranke fuer die cloud-api, eine
+# Ableitung aus soll/instanzen/kern.yaml (Block mcp_schranke). So streicht die cloud-api dieselben
+# Server aus der Liste eines Agenten, die der Gateway ihm sperrt. Form: Tabelle, je Zeile ein
+# Server mit dem Feld `mandanten` als Text, {"oneal-storage": {"mandanten": "arkturian,oneal"}}.
+# Ein Server ohne Zeile ist offen.
+SCHRANKE_SCHLUESSEL = "mcp.mandanten_schranke"
+_SCHRANKE_SERVER = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+_SCHRANKE_MANDANT = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}")
+_SCHRANKE_LESER = config_schnappschuss.SchnappschussLeser()
+_schranke_stand: dict = {"roh": None, "tabelle": None}
+_schranke_sperre = threading.Lock()
+
+
+def _schranke_aus_tabelle(roh) -> Optional[dict[str, frozenset[str]]]:
+    """Die Tabelle aus dem Schnappschuss als {server: erlaubte Mandanten}, oder None, wenn sie nicht
+    lesbar ist. Eine einzige kaputte Zeile macht die ganze Tabelle unlesbar: Eine halb gelesene
+    Schranke oeffnete sonst einen Server, den das Soll schliesst. Eine leere Tabelle ist ebenfalls nicht
+    lesbar (Cloud-Security 15229, A1): Ein versehentlich leerer Block im Soll schaltet die Schranke so nie
+    still ab, es gilt mit Warnung MCP_MANDANTEN_SCHRANKE. "Alles offen" heisst im Soll: kein Block."""
+    if not isinstance(roh, dict) or not roh:
+        return None
+    out: dict[str, frozenset[str]] = {}
+    for name, zeile in roh.items():
+        server = str(name or "").strip().lower()
+        if not _SCHRANKE_SERVER.fullmatch(server) or server in out:
+            return None
+        text = zeile.get("mandanten") if isinstance(zeile, dict) else None
+        if not isinstance(text, str):
+            return None
+        mandanten = frozenset(m.strip().lower() for m in text.split(",") if m.strip())
+        if not mandanten or not all(_SCHRANKE_MANDANT.fullmatch(m) for m in mandanten):
+            return None
+        out[server] = mandanten
+    return out
+
+
+def mandanten_schranke() -> dict[str, frozenset[str]]:
+    """Die wirksame Schranke: der Schnappschuss der Config-API, sonst MCP_MANDANTEN_SCHRANKE.
+
+    - Gueltiger Wert im Schnappschuss (nicht leer, jede Zeile lesbar): allein er.
+    - Kein Schnappschuss, kein Wert oder nicht lesbar: die Variable aus der .env, mit einer Warnung
+      je Zustand der Datei (Kundeninstanzen ohne Lieferung, Uebergang bis Config liefert).
+    Neu gelesen nur, wenn sich die Datei aendert."""
+    werte = _SCHRANKE_LESER.werte()
+    roh = werte.get(SCHRANKE_SCHLUESSEL) if isinstance(werte, dict) else None
+    if roh is not None:
+        with _schranke_sperre:
+            if _schranke_stand["roh"] is not roh:
+                _schranke_stand["roh"], _schranke_stand["tabelle"] = roh, _schranke_aus_tabelle(roh)
+            tabelle = _schranke_stand["tabelle"]
+        if tabelle is not None:
+            return tabelle
+        _SCHRANKE_LESER.einmal(f"schranke-form:{_SCHRANKE_LESER.stand()}",
+                               "Schnappschuss: %s nicht lesbar, es gilt MCP_MANDANTEN_SCHRANKE", SCHRANKE_SCHLUESSEL)
+    elif werte is not None:
+        _SCHRANKE_LESER.einmal(f"schranke-fehlt:{_SCHRANKE_LESER.stand()}",
+                               "Schnappschuss ohne %s, es gilt MCP_MANDANTEN_SCHRANKE", SCHRANKE_SCHLUESSEL)
+    return MANDANTEN_SCHRANKE
 
 
 def mandant_gesperrt(mcp_server: str, tenant: str, *, ist_agent: bool = True,
@@ -428,7 +494,7 @@ def mandant_gesperrt(mcp_server: str, tenant: str, *, ist_agent: bool = True,
     Agenten) unveraendert durchgelassen. Menschen-/OAuth-Tokens tragen keinen `tenant`,
     sondern `roles[].tid` (Cloud-Security AP 2.2): durch nur Superadmin oder wer einen
     zugelassenen Mandanten in seinen Rollen hat -- sonst fail-closed."""
-    erlaubt = MANDANTEN_SCHRANKE.get((mcp_server or "").lower())
+    erlaubt = mandanten_schranke().get((mcp_server or "").lower())
     if not erlaubt:
         return False
     t = (tenant or "").strip().lower()

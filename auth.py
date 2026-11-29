@@ -628,15 +628,25 @@ def _jsonrpc_teile(body_json) -> list:
     return [t for t in teile if isinstance(t, dict)]
 
 
-def _rolle_gesperrt(body_json, rolle: str, werkzeug: str, grund: str = "") -> JSONResponse:
+def _rolle_gesperrt(body_json, rolle: str, werkzeug: str, grund: str = "",
+                    ausdruecklich: bool = False) -> JSONResponse:
     """#4171 (Cloud 14267): Sperre nach Werkzeugrecht bei GUELTIGEM Token. Antwort als Werkzeugergebnis
     (HTTP 200, `isError: true`), nicht als HTTP 403: aus dem 403 machte der Client eine Meldung zu
     Anmeldedaten, und die Sitzung (Projektleitung-v24) hielt die Sperre fuer eine Stoerung und meldete sie.
     Der Text beginnt mit dem Code `rolle_gesperrt` und nennt Werkzeug und Rolle. Ein Stapel (mehrere
     Aufrufe in einer Anfrage) bleibt bei 403 mit demselben Text: ein Werkzeugergebnis gehoert zu genau
     einem Aufruf. Fehlende oder ungueltige Tokens sind hier nie gemeint (dort bleibt 401/403)."""
-    text = (f"rolle_gesperrt: Werkzeug {werkzeug} ist fuer die Rolle {rolle or '?'} gesperrt"
-            + (f" ({grund})" if grund else "") + ". Nicht wiederholen, nicht melden.")
+    if ausdruecklich:
+        # #4106 (29.11.): Ein Agent rief session_rename 15 min nach der Freigabe mit dem Token von
+        # vor der Freigabe auf, las "fuer die Rolle customer-agent gesperrt ... Nicht wiederholen" und gab
+        # auch nach dem Neustart auf. Ein Werkzeug mit ausdruecklichem Recht haengt nicht an der Rolle.
+        text = (f"rolle_gesperrt: Werkzeug {werkzeug} braucht das ausdrueckliche Recht {werkzeug}, dein Token "
+                f"traegt es nicht (Rolle {rolle or '?'}). Ein eben erteiltes Recht gilt erst mit dem Token nach "
+                f"deinem naechsten Neustart, danach einmal neu versuchen. Mit diesem Token nicht wiederholen, "
+                f"nicht melden.")
+    else:
+        text = (f"rolle_gesperrt: Werkzeug {werkzeug} ist fuer die Rolle {rolle or '?'} gesperrt"
+                + (f" ({grund})" if grund else "") + ". Nicht wiederholen, nicht melden.")
     if isinstance(body_json, dict):
         return JSONResponse({"jsonrpc": "2.0", "id": body_json.get("id"),
                              "result": {"content": [{"type": "text", "text": text}], "isError": True}},
@@ -965,7 +975,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                                 )
                             # #4171: Sperre nach Rolle bei gueltigem Token, als Werkzeugergebnis
                             return _rolle_gesperrt(body_json, agent.role, f"mcp:{mcp_server}:{tool_name}",
-                                                   f"noetig: {required_perm}" if " | " in required_perm else "")
+                                                   f"noetig: {required_perm}" if " | " in required_perm else "",
+                                                   ausdruecklich=nur_ausdruecklich(mcp_server, tool_name))
                 except Exception:
                     # Fail-closed: wirft die Pruefung unerwartet, wird der Aufruf
                     # abgewiesen statt ungeprueft durchgelassen (vorher `pass`).

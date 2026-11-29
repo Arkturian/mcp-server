@@ -13641,6 +13641,201 @@ async def cloud_session_delete(session_name: str, purge: bool = True) -> Dict[st
         return {"status": e.response.status_code,
                 **(detail if isinstance(detail, dict) else {"detail": detail})}
 
+# ── #4324 (Alex 29.11.): Grundfunktionen per MCP wie im Portal ───────────────
+# Jedes Werkzeug ruft genau die Route, die das Portal ruft, mit dem JWT des Aufrufers (nie dem Gateway-
+# oder Knoten-Token). Ob er darf, entscheidet allein das Tor der cloud-api (lifecycle_gate,
+# owner_or_admin, strict_gated_user); dieses Werkzeug prueft keine Rechte nach. Auf sich selbst
+# wirken die Werkzeuge nicht: Anhalten, Verschieben, Abbrechen oder Zuruecknehmen des eigenen Zugs
+# beendet den laufenden Aufruf, und die Antwort ginge verloren.
+
+def _sitzung_pfad(name: str, zusatz: str = "") -> str:
+    """Name als EIN Pfadsegment (#3695): "X/restart" oder "../x" trifft nie einen anderen Weg."""
+    return "/api/sessions/" + urllib.parse.quote(str(name), safe="") + (f"/{zusatz}" if zusatz else "")
+
+
+def _nicht_selbst(session_name: str, werkzeug: str, statt: str) -> Optional[Dict[str, Any]]:
+    """Absage, wenn ein Agent das Werkzeug auf sich selbst anwendet, sonst None. Menschen: None."""
+    from auth import current_caller_verified_agent
+    ich = current_caller_verified_agent()
+    if ich and str(session_name or "").strip().casefold() == ich.casefold():
+        return {"status": "error", "error": "nicht_fuer_dich_selbst",
+                "message": f"{werkzeug} wirkt auf andere Agenten, nicht auf dich selbst ('{ich}'). {statt}".strip()}
+    return None
+
+
+async def _verwaltung(method: str, session_name: str, zusatz: str, json_body: Optional[Dict[str, Any]] = None,
+                      timeout: float = 180.0) -> Any:
+    """Aufruf der Portal-Route; ein HTTP-Fehler kommt als {status, ...Grund} zurueck, nicht als Ausnahme."""
+    try:
+        return await call_cloud_api(method, _sitzung_pfad(session_name, zusatz), json_body=json_body,
+                                    timeout=timeout)
+    except httpx.HTTPStatusError as e:
+        try:
+            detail = e.response.json()
+        except Exception:
+            detail = {"error": e.response.text[:300]}
+        aus = {"status": e.response.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
+        if (zusatz == "stop-work" and e.response.status_code in (404, 405)
+                and str(aus.get("detail") or "").lower() in ("not found", "method not allowed")):
+            aus["hinweis"] = "Die cloud-api dieses Knotens kennt stop-work noch nicht (ab #4324, 04eb958c)."
+        return aus
+
+
+@cloud_mcp.tool(
+    name="session_migrate",
+    description=(
+        "Move ANOTHER agent to another node of the federation (same route as the portal's Move dialog, "
+        "POST /api/sessions/{name}/migrate): suspend, copy bot home with history, register and start on "
+        "the target, verify, clean up the source. target = node name (e.g. 'arkserver', 'mac'). "
+        "Owner, admin or sessions:manage in the same tenant only, cloud-api decides from your JWT. "
+        "Takes minutes; returns status 'migrated' or an error with code. Not for yourself."
+    ),
+)
+async def cloud_session_migrate(session_name: str, target: str) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_migrate", "Lass dich von deinem Besitzer verschieben.")
+    if absage:
+        return absage
+    ziel = (target or "").strip()
+    if not ziel:
+        return {"status": "error", "error": "ziel_fehlt", "message": "target (Knotenname) fehlt."}
+    return await _verwaltung("POST", session_name, "migrate", {"target": ziel}, timeout=900.0)
+
+
+@cloud_mcp.tool(
+    name="session_stop_work",
+    description=(
+        "Stop ANOTHER agent's running turn, like the portal's Stop button (Esc), via "
+        "POST /api/sessions/{name}/stop-work. No Escape if the agent is idle, ready, in a dialog or "
+        "blocked; otherwise one, and a second only if it is still working after 0.4 s. Returns "
+        "{status, session, escapes (0|1|2), vorher, danach} unchanged. Same rights as typing into its "
+        "window (cloud-api decides). Not for yourself."
+    ),
+)
+async def cloud_session_stop_work(session_name: str) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_stop_work",
+                           "Deinen eigenen Zug beendest du, indem du antwortest.")
+    if absage:
+        return absage
+    return await _verwaltung("POST", session_name, "stop-work")
+
+
+@cloud_mcp.tool(
+    name="session_rewind",
+    description=(
+        "Rewind ANOTHER agent's conversation, like the portal (POST /api/sessions/{name}/rewind): take "
+        "back the last `steps` user messages (1..10), or with target_uuid (a turn uuid from its history) "
+        "everything from that message on. mode: 'conversation' or 'conversation_and_code'. clear_draft "
+        "empties the prompt afterwards (the CLI puts the taken-back message there as a draft). If the "
+        "agent is working, the call refuses unless zug_abbrechen=true (then its turn is stopped first). "
+        "The answer carries the result and auswahl_schritte. Same rights as typing into its window "
+        "(cloud-api decides). Not for yourself."
+    ),
+)
+async def cloud_session_rewind(session_name: str, steps: int = 1, target_uuid: str = "",
+                               mode: str = "conversation", clear_draft: bool = False,
+                               zug_abbrechen: bool = False) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_rewind", "")
+    if absage:
+        return absage
+    body: Dict[str, Any] = {"mode": mode, "clear_draft": bool(clear_draft)}
+    if (target_uuid or "").strip():
+        body["target_uuid"] = target_uuid.strip()
+    else:
+        body["steps"] = steps
+    if zug_abbrechen:
+        body["zug_abbrechen"] = True
+    return await _verwaltung("POST", session_name, "rewind", body, timeout=120.0)
+
+
+@cloud_mcp.tool(
+    name="session_suspend",
+    description=(
+        "Suspend ANOTHER agent (portal 'Anhalten', POST /api/sessions/{name}/suspend): its CLI stops, "
+        "history and bot home stay, 0 MB RAM. Resume with session_resume or session_wake. Owner, admin, "
+        "lifecycle right or sessions:manage in the same tenant (cloud-api decides). Not for yourself."
+    ),
+)
+async def cloud_session_suspend(session_name: str) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_suspend", "")
+    if absage:
+        return absage
+    return await _verwaltung("POST", session_name, "suspend")
+
+
+@cloud_mcp.tool(
+    name="session_resume",
+    description=(
+        "Resume a suspended agent (portal 'Fortsetzen', POST /api/sessions/{name}/resume): starts its "
+        "CLI with --continue and checks its login. Same rights as session_suspend."
+    ),
+)
+async def cloud_session_resume(session_name: str) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_resume", "Du laeufst bereits.")
+    if absage:
+        return absage
+    return await _verwaltung("POST", session_name, "resume", timeout=240.0)
+
+
+@cloud_mcp.tool(
+    name="session_wake",
+    description=(
+        "Wake an agent like opening it in the portal (POST /api/sessions/{name}/wake): running stays "
+        "running, suspended is resumed, an agent with only its bot home on disk is started; then its "
+        "login is checked. Same rights as session_suspend."
+    ),
+)
+async def cloud_session_wake(session_name: str) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_wake", "Du laeufst bereits.")
+    if absage:
+        return absage
+    return await _verwaltung("POST", session_name, "wake", timeout=240.0)
+
+
+@cloud_mcp.tool(
+    name="session_switch_agent",
+    description=(
+        "Switch ANOTHER agent's CLI type (claude, codex, agy) like the portal "
+        "(POST /api/sessions/{name}/switch-agent): writes HANDOFF.md from its history, switches the "
+        "registry, restarts it and tells it to read the handoff. The old history stays. Answers 202 "
+        "'wechselt' right after the switch; the restart runs in the background. Owner, admin or "
+        "sessions:manage in the same tenant only (cloud-api decides). Not for yourself."
+    ),
+)
+async def cloud_session_switch_agent(session_name: str, agent: str, model: Optional[str] = None,
+                                     carry_context: bool = True) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_switch_agent", "")
+    if absage:
+        return absage
+    art = (agent or "").strip()
+    if not art:
+        return {"status": "error", "error": "agent_fehlt", "message": "agent (claude, codex, agy) fehlt."}
+    body: Dict[str, Any] = {"agent": art, "carry_context": bool(carry_context)}
+    if model:
+        body["model"] = model
+    return await _verwaltung("POST", session_name, "switch-agent", body)
+
+
+@cloud_mcp.tool(
+    name="session_rename_agent",
+    description=(
+        "Rename ANOTHER agent, like the portal (POST /api/sessions/{name}/rename): clone with history, "
+        "auth-api identity renamed (same id, rights kept), old entry removed. Owner, admin or "
+        "sessions:manage in the same tenant only, cloud-api decides from your JWT. Returns status "
+        "'renamed' with carried and not_carried (what still needs follow-up). Takes up to 4 minutes; "
+        "if the answer says the auth-api outcome is open, do NOT retry, ask for it to be checked. "
+        "To rename yourself use session_rename."
+    ),
+)
+async def cloud_session_rename_agent(session_name: str, new_name: str) -> Dict[str, Any]:
+    absage = _nicht_selbst(session_name, "session_rename_agent", "Dafuer gibt es session_rename.")
+    if absage:
+        return absage
+    neu = (new_name or "").strip()
+    if not neu or neu == str(session_name or "").strip():
+        return {"status": "error", "error": "neuer_name_fehlt",
+                "message": "new_name fehlt oder ist der jetzige Name."}
+    return await _verwaltung("POST", session_name, "rename", {"new_name": neu}, timeout=240.0)
+
 
 @cloud_mcp.tool(
     name="system_memory",

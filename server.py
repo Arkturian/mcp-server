@@ -12262,7 +12262,10 @@ async def cloud_send_message(
         "is set by the server from your login (you appear as '<your agent> on behalf of your "
         "owner'), never from the arguments. Returns {id, delivered_to, ...}: delivered_to = 0 "
         "means no open portal tab right now — the iOS push still goes out; say so instead of "
-        "claiming it was read. Not for other agents (use send_message)."
+        "claiming it was read. Not for other agents (use send_message). `text` holds at most 2000 "
+        "characters; a longer text is rejected with 422 text_zu_lang (laenge, grenze) and nothing is "
+        "sent: shorten it, split it into several messages, or put the long part in a Content post "
+        "and send the link."
     ),
 )
 async def cloud_send_to_human(to: str, text: str, message_id: Optional[str] = None) -> Dict[str, Any]:

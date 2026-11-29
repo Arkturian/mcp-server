@@ -31,6 +31,12 @@ class SendToHumanToolTests(unittest.TestCase):
         namen = {t.name for t in asyncio.run(server.cloud_mcp.list_tools())}
         self.assertIn("send_to_human", namen)
 
+    def test_beschreibung_nennt_die_grenze(self):
+        """#4284: cloud-api lehnt mehr als 2000 Zeichen mit 422 text_zu_lang ab, statt still zu kappen."""
+        werkzeug = next(t for t in asyncio.run(server.cloud_mcp.list_tools()) if t.name == "send_to_human")
+        self.assertIn("2000", werkzeug.description)
+        self.assertIn("text_zu_lang", werkzeug.description)
+
 
 class SendDraftForReviewToolTests(unittest.TestCase):
     """Entwurf pruefen (Post 5623): Karte kind=draft_review, Absender aus dem JWT."""

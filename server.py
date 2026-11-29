@@ -10176,7 +10176,8 @@ async def comm_send_telegram_document(
 
     Anhänge: nur `storage_id` (private Dateien, die dir gehören oder mit
     dir geteilt sind — Comm holt sie in deinem Namen). PNG/JPEG gehen als
-    Bild, PDF als Dokument mit Dateinamen, je bis 20 MiB, höchstens 10.
+    Bild, PDF als Dokument mit Dateinamen, je bis 20 MiB, MP4 als Video bis 16 MiB
+    (#4380), höchstens 10.
     URLs werden nicht angenommen.
 
     Du darfst mehrmals auf dieselbe Nachricht antworten. Wiederholst du
@@ -10226,7 +10227,7 @@ async def comm_kanal_antworten(
             get stored but not dispatched).
         body: Message body (Markdown-rendered on Discord/Telegram; WhatsApp
             text send cap is 4096 chars, rate-limit is 12 messages/minute).
-            For WhatsApp-media (image/document) the body is used as caption,
+            For WhatsApp-media (image/document/video) the body is used as caption,
             max 1024 chars including the agent-header line.
         source: Source identity (default: "arkturian"; for WhatsApp use
             source="whatsapp")
@@ -10248,7 +10249,10 @@ async def comm_kanal_antworten(
               `data` — rohe `url` wird abgelehnt (SSRF-Schutz, private
               Caller-Bindung erzwingen). Image → `image/png` oder
               `image/jpeg` bis 20 MiB. Document → `application/pdf` bis
-              20 MiB. Caption max 1024 chars inkl. `_von <Agent>_`-Header.
+              20 MiB. Video → `video/mp4` (H.264, Ton AAC oder ohne) bis
+              16 MiB; sonst 422 `whatsapp_video_zu_gross` bzw.
+              `whatsapp_video_format` mit einem Satz für den Menschen
+              (#4380). Caption max 1024 chars inkl. `_von <Agent>_`-Header.
               Returned status ist `queued` nach HTTP 202, nicht `sent` —
               „queued ist keine Zustellung". `delivered`/`read` kommt
               asynchron via message.status-Webhook, abfragbar via

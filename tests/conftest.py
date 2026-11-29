@@ -23,3 +23,14 @@ def _live_rechte_ohne_netz(monkeypatch):
     async def _kein_netz(name, token):
         raise AssertionError("Live-Rechte-Abruf ohne Attrappe (#3987)")
     monkeypatch.setattr(auth, "_live_rechte_abruf", _kein_netz)
+
+
+@pytest.fixture(autouse=True)
+def _schranke_ohne_echten_schnappschuss(tmp_path, monkeypatch):
+    """#4378: Die Mandanten-Schranke liest nie den echten Schnappschuss der Config-API
+    (/var/lib/mcp-server/config-fakten). Ohne eigene Datei gilt in jedem Test, was er in
+    auth.MANDANTEN_SCHRANKE setzt; test_mandanten_schranke_config_4378 legt seine Dateien selbst an."""
+    import auth
+    import config_schnappschuss
+    monkeypatch.setattr(auth, "_SCHRANKE_LESER",
+                        config_schnappschuss.SchnappschussLeser(lambda: tmp_path / "kein-schnappschuss.json"))

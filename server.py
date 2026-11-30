@@ -13475,7 +13475,10 @@ async def cloud_session_lifecycle(session_name: str) -> Dict[str, Any]:
         "parent (str: name of the parent agent, one level only; \"\" removes it), "
         "pinned_resume_session_id (str: conversation the agent resumes at its next start; "
         "\"\" clears the pin, e.g. when it points to a blocked Codex thread; the answer names "
-        "the old and new value, effective at the next start). "
+        "the old and new value, effective at the next start), "
+        "codex_laufart (str: knoten | tmux | app-server; how a Codex agent runs, default knoten = the value of "
+        "its node; effective at the next start, with neu_starten=true a running agent restarts now; 422 "
+        "laufart_nicht_moeglich where the App-Server is not possible). "
         "Changing another agent needs its owner, an admin, or sessions:manage within the same tenant. "
         "model/effort only: with sessions:config:model_effort you may change agents of your own "
         "tenant directly; without it the call answers 202 'freigabe_angefragt' and the owner gets "
@@ -13495,7 +13498,13 @@ async def cloud_session_config(
     model: str | None = None,
     parent: str | None = None,
     pinned_resume_session_id: str | None = None,
+    codex_laufart: str | None = None,
+    neu_starten: bool | None = None,
 ) -> Dict[str, Any]:
+    if neu_starten and codex_laufart is None:
+        # #4421: neu_starten gilt nur fuer den Wechsel der Laufart. Als `restart` an cloud-api wuerde es auch einen
+        # Modellwechsel mit Neustart ausloesen.
+        return {"error": "neu_starten_nur_mit_codex_laufart", "name": session_name}
     body: Dict[str, Any] = {}
     if ephemeral is not None:
         body["ephemeral"] = ephemeral
@@ -13520,6 +13529,11 @@ async def cloud_session_config(
         # auf einer cloud-api vor #3786, die ihn nicht selbst leert.
         body["pinned_resume_session_id"] = pinned_resume_session_id
         body["pinned_resume_tag"] = ""
+    if codex_laufart is not None:
+        # #4421 Stufe 2: cloud-api prueft Wert, Agent (nur Codex) und Knoten (422) und nennt `laufart_wirkt`.
+        body["codex_laufart"] = codex_laufart
+        if neu_starten:
+            body["restart"] = True
     antwort = await call_cloud_api("PATCH", f"/api/sessions/{session_name}/config", json_body=body)
     if (pinned_resume_session_id is not None and isinstance(antwort, dict)
             and antwort.get("action") == "updated" and "pinned_resume_session_id" not in antwort):

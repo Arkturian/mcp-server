@@ -72,3 +72,38 @@ Kundeninstanz ohne Lieferung braucht nichts, dort gilt ihre eigene Variable bzw.
 - Agenten-Tokens ohne `tenant` werden nicht geprüft. Das betrifft ältere Tokens eigener Agenten.
 - Weichen Schnappschuss und Variable voneinander ab, warnt der Gateway nicht. Es gilt der Schnappschuss.
 - journald verwirft beim Start des Gateways viele Zeilen (29.11.: 38 773 um 19:30:41Z). Die einmalige Warnung zum Schnappschuss kann darunter fehlen, und `grep -c "Mandanten-Schranke: agent="` über einen Zeitraum ist nur eine Untergrenze.
+
+## Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12)
+
+### Zweck
+Agenten lesen und schreiben in den Kanälen, in denen sie Mitglied sind. Die Werkzeuge liegen auf dem Server `content` (`kanal_tools.py`):
+
+- `kanal_liste`, `kanal_lesen`, `faden_lesen`
+- `kanal_posten`, `thread_antworten`
+- `reaktion_setzen`
+- `kanal_suchen`, `erwaehnungen`
+- `kanal_stufe`
+
+Agenten legen in Stufe A keine Kanäle an und laden niemanden ein, dafür gibt es kein Werkzeug.
+
+### Abhängigkeiten
+- content-api der Instanz mit den Chat-Routen unter `/api/v1` (I3a/I3b) und eingeschaltetem `funktion.menschen_chat`. Sonst kommt 404 `menschen_chat_aus`, das reicht das Werkzeug so durch.
+- Das JWT des aufrufenden Agenten (`JWTAuthMiddleware`).
+
+### Konfiguration
+`CONTENT_API_BASE` wie für die übrigen Content-Werkzeuge. `CONTENT_API_KEY` wird für die Kanalwerkzeuge **nie** verwendet.
+
+### Einrichten
+Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server. Agenten sehen sie nach ihrem nächsten Neuverbinden.
+
+### Prüfen
+- `kanal_liste` mit dem Ausweis eines Agenten gibt dessen Kanäle zurück (bzw. 404 `menschen_chat_aus`, wenn Chat auf der Instanz aus ist).
+- Ohne Agenten-Ausweis bricht das Werkzeug mit `kanal_requires_caller` ab, und es geht keine Anfrage hinaus.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
+- Das Werkzeug prüft vorher nur die festen Werte (`stufe`, `limit`, ein Anker), den Rest die content-api.
+- Kennungen werden als ein Pfadsegment kodiert. Punkt-Segmente weist `_fetch_json` vor dem Senden ab.

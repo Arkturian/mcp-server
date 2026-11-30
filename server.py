@@ -14427,7 +14427,13 @@ async def issue_update(
       was  — what exactly you need (min. 10 chars).
     Optional: nachfassen_am (ISO time to follow up; default 14 days for
       user:/extern:/ereignis:, none for agent:/issue:), bezug_msg_id (the IACP msg_id
-      of your request).
+      of your request), kurz (only with wer="user:…": the request in two to four
+      everyday words, verb last, e.g. "Probesendung anhören"; it is the line the
+      human sees in "Wartet auf dich", without it the portal shows the title).
+
+    The human you wait on sees the issue in "Wartet auf dich" and can answer
+    there. Their comment ends the wait: the issue resumes (in_progress) and
+    comes back to you.
 
     Effect: frees your slot, no escalation to you. The issue resumes
     AUTOMATICALLY (in_progress, re-dispatched to you) when issue:<id> is
@@ -14448,8 +14454,10 @@ async def issue_wait(
     was: str,
     nachfassen_am: Optional[str] = None,
     bezug_msg_id: Optional[str] = None,
+    kurz: Optional[str] = None,
 ) -> Dict[str, Any]:
-    body = _clean_params(wer=wer, was=was, nachfassen_am=nachfassen_am, bezug_msg_id=bezug_msg_id)
+    body = _clean_params(wer=wer, was=was, nachfassen_am=nachfassen_am, bezug_msg_id=bezug_msg_id,
+                         kurz=kurz)
     return await call_issue_api("POST", f"/api/v1/issues/{id}/warten", json_body=body)
 
 

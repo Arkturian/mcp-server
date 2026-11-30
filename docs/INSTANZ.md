@@ -64,10 +64,11 @@ Kundeninstanz ohne Lieferung braucht nichts, dort gilt ihre eigene Variable bzw.
   `/etc/mcp-server/mcp-server.env` stehen, solange der Schnappschuss neu ist.
 - Wert: Ein falscher Wert wird im Soll der Config-API zurückgenommen. Die Datei zu löschen führt zurück auf die
   Variable.
-- **Zuletzt geprobt am:** noch nicht geprobt (nach der Auslieferung nachzutragen).
+- **Zuletzt geprobt am:** 30.11.2026, Rückweg des Werts mit Config (`rueckweg --ohne-sperre` am Kern): zurück 12:13:22Z (Kopie ohne Wert 12:13:23Z). Das laufende Gateway meldete um 12:13:28Z einmal „Schnappschuss ohne mcp.mandanten_schranke, es gilt MCP_MANDANTEN_SCHRANKE“ und sperrte gleich wie vorher aus der Variablen. Wieder vor 12:42:23Z, 10 Zeilen, keine Warnung. Health je Schritt 200 (#4378, Kommentar 15554). Der Rückweg des Codes (`git revert`) ist nicht gefahren.
 
 ### Bekannte Grenzen
 
 - Die Schranke gilt je Gateway. Knoten mit eigenem Gateway brauchen eine eigene Lieferung (#4379).
 - Agenten-Tokens ohne `tenant` werden nicht geprüft. Das betrifft ältere Tokens eigener Agenten.
 - Weichen Schnappschuss und Variable voneinander ab, warnt der Gateway nicht. Es gilt der Schnappschuss.
+- journald verwirft beim Start des Gateways viele Zeilen (29.11.: 38 773 um 19:30:41Z). Die einmalige Warnung zum Schnappschuss kann darunter fehlen, und `grep -c "Mandanten-Schranke: agent="` über einen Zeitraum ist nur eine Untergrenze.

@@ -274,6 +274,12 @@ class DeliverableToolsTests(ProjektToolsTests):
         await self.rufe("projekt_entscheidungen", {"vorgabe_id": 10})
         self.assertEqual(self.calls[-1][:2], ("GET", "/api/v1/vorgaben/10/entscheidungen"))
 
+    async def test_entscheidung_mit_bezug(self):
+        await self.rufe("projekt_entscheidung", {"vorgabe_id": 37, "text": "Einverstanden", "quelle_art": "auftrag",
+                                                 "bezug": " befund:p-abc "})
+        self.assertEqual(self.calls[-1], ("POST", "/api/v1/vorgaben/37/entscheidungen", {"json_body": {
+            "text": "Einverstanden", "quelle": {"art": "auftrag", "ref": ""}, "bezug": "befund:p-abc"}}))
+
 
 class AbsichtenToolTests(ProjektToolsTests):
     async def test_absichten_gehen_an_den_projektbeitrag(self):

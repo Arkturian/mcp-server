@@ -540,11 +540,19 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - `austausch`: Nummer des Ereignisses im Austausch des Projekts.
         - `portal`: Alex hat es dir im Portal geschrieben. `quelle_ref` ist `<dein Name>@<ISO-Zeit>` seiner
           Nachricht, etwa `Cloud@2026-11-23T15:34:00Z`, und `text` steht wörtlich darin. Die cloud-api bestätigt
-          das (zug-pruefen); dann gilt sie sofort. Passt es nicht, bekommt Alex eine Karte und bestätigt sie.""",
+          das (zug-pruefen); dann gilt sie sofort. Passt es nicht, bekommt Alex eine Karte und bestätigt sie.
+
+        `bezug` (optional, #4464): Worauf sich die Entscheidung bezieht. `befund:<section_id>` heißt, Alex hat den
+        Befund mit seinen Empfehlungen angenommen, alle Fragen dieser Fassung sind entschieden.
+        `befund:<section_id>#<nr>` betrifft eine einzelne Frage. Die Kurzfassung zum Absegnen liest danach, welche
+        Fragen noch offen sind.""",
     )
-    async def projekt_entscheidung(vorgabe_id: int, text: str, quelle_art: str, quelle_ref: str = "") -> Any:
-        return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/entscheidungen",
-                               json_body={"text": text, "quelle": {"art": quelle_art, "ref": quelle_ref}})
+    async def projekt_entscheidung(vorgabe_id: int, text: str, quelle_art: str, quelle_ref: str = "",
+                                   bezug: str = "") -> Any:
+        body: dict = {"text": text, "quelle": {"art": quelle_art, "ref": quelle_ref}}
+        if bezug.strip():
+            body["bezug"] = bezug.strip()
+        return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/entscheidungen", json_body=body)
 
     @mcp.tool(
         name="projekt_entscheidungen",

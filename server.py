@@ -1025,6 +1025,32 @@ def _projekt_headers() -> Dict[str, str]:
     return headers
 
 
+def _kanal_headers() -> Dict[str, str]:
+    """Kanalwerkzeuge (6689/I5c): nur der Bearer des aufrufenden Agenten, nie CONTENT_API_KEY. Ohne Ausweis keine
+    Anfrage -- die content-api weist Dienstschluessel auf den Chat-Routen ohnehin ab (403 chat_nur_ausweis)."""
+    headers = _caller_auth_headers()
+    if "Authorization" not in headers:
+        raise ValueError("kanal_requires_caller: Kanalwerkzeuge brauchen den Ausweis des aufrufenden Agenten")
+    return headers
+
+
+async def call_kanal_api(
+    method: str,
+    endpoint: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    json_body: Any = None,
+) -> Any:
+    """content-api, Chat-Routen (siehe kanal_tools)."""
+    return await _fetch_json(
+        method,
+        f"{CONTENT_API_BASE}{endpoint}",
+        headers=_kanal_headers(),
+        params=params,
+        json_body=json_body,
+    )
+
+
 async def call_projekt_api(
     method: str,
     endpoint: str,
@@ -7212,6 +7238,10 @@ oneal_app = oneal_mcp.streamable_http_app()
 oneal_storage_app = oneal_storage_mcp.streamable_http_app()
 artrack_app = artrack_mcp.streamable_http_app()
 codepilot_app = codepilot_mcp.streamable_http_app()
+# Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
+from kanal_tools import register_kanal_tools  # noqa: E402
+register_kanal_tools(content_mcp, call_kanal_api)
+
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()
 mount_mcp("storage", STORAGE_PATH, storage_app)

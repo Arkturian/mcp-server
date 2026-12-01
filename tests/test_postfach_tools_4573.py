@@ -80,3 +80,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_im_comm_server_angemeldet(self):
         namen = {t.name for t in await server.comm_mcp.list_tools()}
         self.assertTrue(NAMEN <= namen, NAMEN - namen)
+
+
+class GrenzenInBeschreibungTests(unittest.IsolatedAsyncioTestCase):
+    async def test_anlegen_und_aendern_nennen_die_grenzen(self):
+        mcp = FastMCP("isolated-grenzen")
+
+        async def transport(*a, **kw):
+            return {}
+        register_postfach_tools(mcp, transport)
+        tools = {t.name: t.description for t in await mcp.list_tools()}
+        for name in ("postfach_anlegen", "postfach_aendern"):
+            self.assertIn("server_passt_nicht", tools[name])
+            self.assertIn("verbundenes_postfach_nur_mensch", tools[name])

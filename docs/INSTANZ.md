@@ -188,7 +188,7 @@ Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`
 - `postfach_anlegen`, `postfach_aendern`
 - `postfach_pruefen` (nur der gespeicherte Zugang), `postfach_verbinden` (Einmal-Link für Google oder Microsoft, den der Agent dem Menschen gibt)
 
-Abhängigkeiten: comm-api ab ce5d56c. Ältere Stände antworten auf jeden Aufruf eines Agenten mit 403 `kein_einrichter`.
+Abhängigkeiten: comm-api ab 98a6236 (Grenzen aus der Sicherheitsprüfung, #4573 Kommentar 16361). Ältere Stände vor ce5d56c antworten auf jeden Aufruf eines Agenten mit 403 `kein_einrichter`.
 
 Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer` reicht nur das JWT des Aufrufers weiter. Ohne JWT geht keine Anfrage hinaus (`caller_identity_required`), `COMM_API_KEY` wird nie genommen.
 

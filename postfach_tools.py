@@ -21,6 +21,9 @@ KENNWORT = ("Ein Kennwort gibst du nie selbst weiter. Fuer IMAP fordert es der M
 RECHT = ("Recht: `comm:quellen:einrichten` (bei AuthAPI beantragen), nur im eigenen Mandanten. Fehler kommen als "
          "`{code, …}`: 403 `kein_einrichter`, 404 `postfach_unbekannt`, 409 `kennung_vergeben`/`version_veraltet`, "
          "422 nennt das Feld.")
+GRENZEN = ("Server (`imap_host`, `smtp_host`) nur, wenn sie zur Adresse gehören (Domäne, SRV, MX), sonst 403 "
+           "`server_passt_nicht`: dann trägt ein Mensch den Server ein. An einem verbundenen Postfach änderst du nur "
+           "`anzeigename` (403 `verbundenes_postfach_nur_mensch`). Das Kennwort tippt ein Besitzer ein.")
 
 
 def _seg(value: Any) -> str:
@@ -52,7 +55,7 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
         `kennung`: a-z, 0-9, _ (bis 40). `anbieterweg`: imap | google | microsoft. Bei imap `imap_host` (Port 993),
         optional `smtp_host` (465, 587, 2525). `besitzer`: Mails der Menschen, denen das Postfach gehört; `private`:
         nur Besitzer und gelistete Agenten. Danach: imap → Kennwort über die Karte, google/microsoft →
-        postfach_verbinden. {KENNWORT} {RECHT}""")
+        postfach_verbinden. {GRENZEN} {KENNWORT} {RECHT}""")
     async def postfach_anlegen(kennung: str, mandant: str, anbieterweg: str, email: str,
                                anzeigename: Optional[str] = None, besitzer: Optional[List[str]] = None,
                                private: Optional[bool] = None, oauth_app: Optional[str] = None,
@@ -65,7 +68,7 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
 
     @mcp.tool(name="postfach_aendern", description=f"""Ein Postfach ändern; `version` aus postfach_liste
         (409 `version_veraltet` nennt die aktuelle). Nur gesetzte Felder ändern sich. Ändern sich Server, Adresse oder
-        Anbieterweg, fällt der gespeicherte Zugang weg (`zugang_neu_noetig`). {KENNWORT} {RECHT}""")
+        Anbieterweg, fällt der gespeicherte Zugang weg (`zugang_neu_noetig`). {GRENZEN} {KENNWORT} {RECHT}""")
     async def postfach_aendern(kennung: str, version: int, anzeigename: Optional[str] = None,
                                email: Optional[str] = None, anbieterweg: Optional[str] = None,
                                besitzer: Optional[List[str]] = None, private: Optional[bool] = None,

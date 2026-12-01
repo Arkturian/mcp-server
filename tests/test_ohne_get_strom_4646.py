@@ -116,12 +116,19 @@ def test_post_geht_unveraendert_durch():
 
 
 def test_alle_eingebauten_server_ohne_get_strom():
-    """Jeder eingehaengte FastMCP-Server des Gateways ist zustandslos und traegt die Huelle."""
+    """Jeder FastMCP-Server des Gateways ist zustandslos und liefert seine App mit der Huelle; jeder tatsaechlich
+    eingehaengte traegt sie. Unabhaengig von MCP_SERVERS (andere Tests importieren server mit einer Auswahl)."""
     import strom_sperre
-    namen = {n for n, _s, _m in server._all_mcps()}
+    alle = list(server._all_mcps())
+    assert len(alle) >= 20
+    for name, _stack, mcp in alle:
+        assert isinstance(mcp, server._GatewayFastMCP), name
+        assert mcp.settings.stateless_http, name
+        assert isinstance(mcp.streamable_http_app(), strom_sperre.OhneGetStrom), name
+    namen = {n for n, _s, _m in alle}
     eingehaengt = {str(r.path).strip("/"): r.app for r in server.app.routes if isinstance(r, Mount)}
     geprueft = [n for n in namen if n in eingehaengt]
-    assert len(geprueft) >= 20, sorted(eingehaengt)
+    assert geprueft, sorted(eingehaengt)
     for n in geprueft:
         assert isinstance(eingehaengt[n], strom_sperre.OhneGetStrom), n
 

@@ -30,6 +30,7 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
             "projekt_entscheidung", "projekt_entscheidungen", "projektleitung_absichten",
             "plan_zeichnen", "plan_skizzieren", "projekt_aendern", "spaces_liste", "space_posten",
             "pruefung_setzen", "board_freigabe", "rangfolge_setzen",
+            "paket_status", "aufgabe_anlegen", "aufgabe_aendern", "aufgabe_lesen", "aufgaben_meine",
         })
 
     async def test_freigeber_tools_carry_the_rule(self):

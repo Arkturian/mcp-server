@@ -13,6 +13,8 @@ Auftragsstempel eines Freigebers aus der eigenen Föderation trägt (sie fragt d
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import quote
 
+from aufgaben_tools import register_aufgaben_tools
+
 Transport = Callable[..., Awaitable[Any]]
 
 API = "/api/v1"
@@ -100,6 +102,8 @@ def _fertiger_plan(plan: Dict[str, Any], text: str) -> Dict[str, Any]:
 
 def register_projekt_tools(mcp, transport: Transport) -> None:
     """Register the project tools on ``mcp``; ``transport(method, path, **kw)``."""
+
+    register_aufgaben_tools(mcp, transport)       # Projekt 43, I7: Aufgaben und Paketstand (Vertrag 6736)
 
     async def vorgabe_holen(vorgabe_id: int) -> dict:
         return await transport("GET", f"{API}/vorgaben/{_seg(vorgabe_id)}")

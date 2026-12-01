@@ -34,6 +34,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import Field
 
+import aufgaben_uebergang
 from agent_identity_header import set_agent_name
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -5196,6 +5197,12 @@ async def content_sections_private_replies(post_id: int, section_id: str) -> Any
     that post); a refusal comes back as the server's own error, not as a
     silent no-op. Product-section BODIES are still edited with
     doc_apply_text — this tool changes the tag, not the artefact.
+
+    Stufe B (Projekt 43, Vertrag 6736): Status, wartet_* and assignee of
+    a task section that mirrors a project-api task or package belong to
+    the project-api — use `paket_status` there. This tool still works on
+    such a section, but its answer carries a `hinweis` and the gateway
+    logs the call (I12 later blocks this path).
     """,
 )
 async def content_sections_patch(
@@ -5211,11 +5218,14 @@ async def content_sections_patch(
         body["attrs"] = attrs
     if status is not None:
         body["status"] = status
-    return await call_content_api(
+    ergebnis = await call_content_api(
         "PATCH",
         f"/api/v1/posts/{post_id}/sections/{section_id}",
         json_body=body,
     )
+    from auth import current_caller_verified_agent
+    return aufgaben_uebergang.pruefen(ergebnis, agent=current_caller_verified_agent(), post_id=post_id,
+                                      section_id=section_id, status=status, attrs=attrs)
 
 
 @content_mcp.tool(

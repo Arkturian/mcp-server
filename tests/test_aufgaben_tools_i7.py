@@ -105,6 +105,30 @@ class AufgabenWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
                                          "zustaendig": "agent:Cloud", "notiz": None})
         self.assertEqual(self.calls[-1][2]["json_body"], {"zustaendig": "agent:Cloud", "version": 5})
 
+    async def test_wartegruppe_geht_unveraendert_an_die_project_api(self):
+        """#4609 (Vertrag 6736 Abschnitt 11, #4540): `wartet_gruppe` landet im PATCH-Rumpf, geprüft wird nur dort.
+        Gegenprobe: am alten Stand kannte das Werkzeug den Parameter nicht."""
+        self.antworten[ABSCHNITT] = {"id": 7, "version": 6}
+        await self.rufe("paket_status", {
+            "post_id": 6725, "section_id": "t-562624f27c5b", "status": "blocked",
+            "wartet_auf": "user:mensch@example.test", "wartet_was": "Testrechner mit Heinz klären.",
+            "wartet_kurz": "Testrechner klären", "wartet_gruppe": "issue:4382"})
+        self.assertEqual(self.calls[-1], ("PATCH", "/api/v1/aufgaben/7", {"json_body": {
+            "status": "wartet", "wartet_auf": "user:mensch@example.test",
+            "wartet_was": "Testrechner mit Heinz klären.", "wartet_kurz": "Testrechner klären",
+            "wartet_gruppe": "issue:4382", "version": 6}}))
+
+    async def test_wartegruppe_422_der_project_api_durchgereicht(self):
+        """Keine zweite Regel im Werkzeug: Ein Fehler der project-api kommt unverändert zurück, ohne Wiederholung."""
+        self.antworten[ABSCHNITT] = {"id": 7, "version": 6}
+        self.fehler[("PATCH", "/api/v1/aufgaben/7")] = [_http_fehler(422, "feld_ungueltig")]
+        ergebnis = await self.fehler_von("paket_status", {"post_id": 6725, "section_id": "t-562624f27c5b",
+                                                    "status": "in_arbeit", "wartet_gruppe": "issue:4382"})
+        self.assertIn("feld_ungueltig", ergebnis)
+        patches = [c for c in self.calls if c[0] == "PATCH"]
+        self.assertEqual(len(patches), 1)
+        self.assertEqual(patches[0][2]["json_body"]["wartet_gruppe"], "issue:4382")
+
     async def test_ohne_aenderung_kein_aufruf(self):
         ergebnis = await self.fehler_von("paket_status", {"post_id": 6725, "section_id": "t-562624f27c5b"})
         self.assertIn("nichts zu ändern", str(ergebnis))
@@ -219,6 +243,42 @@ def test_echter_weg_im_gateway(monkeypatch):
     assert {a for _, _, a, _ in anfragen} == {"Bearer agenten-jwt"}
     assert [b for m, _, _, b in anfragen if m == "PATCH"] == [{"status": "in_arbeit", "version": 3},
                                                               {"status": "in_arbeit", "version": 4}]
+
+
+def test_wartegruppe_auf_dem_echten_weg_im_gateway(monkeypatch):
+    """#4609: projekt-MCP -> call_projekt_api -> _fetch_json. `wartet_gruppe` steht im PATCH an die project-api,
+    mit dem Agenten-JWT. Gegenprobe: am alten Stand verwarf das Werkzeug den Parameter still, der PATCH ging
+    ohne ihn hinaus."""
+    import server
+
+    anfragen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        anfragen.append((request.method, request.url.path, request.headers.get("authorization"),
+                         json.loads(request.content) if request.content else None))
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": 7, "version": 2})
+        return httpx.Response(200, json={"id": 7, "version": 3, "status": "wartet", "wartet_gruppe": "issue:4382"})
+
+    echter_client = httpx.AsyncClient
+    monkeypatch.setattr(server.httpx, "AsyncClient",
+                        lambda **kw: echter_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(server, "_caller_auth_headers",
+                        lambda api_key_fallback="": {"Authorization": "Bearer agenten-jwt"})
+    monkeypatch.setattr(server, "PROJEKT_API_BASE", "https://project.example/agenten")
+
+    asyncio.run(server.projekt_mcp.call_tool("paket_status", {
+        "post_id": 6725, "section_id": "t-562624f27c5b", "status": "wartet",
+        "wartet_auf": "user:mensch@example.test", "wartet_was": "Testrechner mit Heinz klären.",
+        "wartet_kurz": "Testrechner klären", "wartet_gruppe": "issue:4382"}))
+    assert [(m, p) for m, p, _, _ in anfragen] == [
+        ("GET", "/agenten/api/v1/aufgaben/abschnitt/6725/t-562624f27c5b"),
+        ("PATCH", "/agenten/api/v1/aufgaben/7"),
+    ]
+    assert {a for _, _, a, _ in anfragen} == {"Bearer agenten-jwt"}
+    assert anfragen[1][3] == {"status": "wartet", "wartet_auf": "user:mensch@example.test",
+                              "wartet_was": "Testrechner mit Heinz klären.", "wartet_kurz": "Testrechner klären",
+                              "wartet_gruppe": "issue:4382", "version": 2}
 
 
 def test_projekt_server_traegt_die_aufgabenwerkzeuge():

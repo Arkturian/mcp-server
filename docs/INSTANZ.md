@@ -113,7 +113,8 @@ Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt 
 ### Zweck
 Agenten ändern Stand, Warten und Übergabe ihrer Pakete und Aufgaben in der Aufgabenverwaltung der project-api (Tabelle `aufgabe`). Den Content-Abschnitt ändern sie dafür nicht mehr selbst, er ist nur der Spiegel, den die project-api schreibt. Die Werkzeuge liegen auf dem Server `projekt` (`aufgaben_tools.py`, angemeldet aus `projekt_tools.py`):
 
-- `paket_status(post_id, section_id, status?, wartet_auf?, wartet_was?, wartet_kurz?, zustaendig?, notiz?)`. Es liest die Aufgabe zum Abschnitt aus dem Weckruf mit `GET /api/v1/aufgaben/abschnitt/{post}/{section}` und ändert sie mit `PATCH /api/v1/aufgaben/{id}` samt `version`.
+- `paket_status(post_id, section_id, status?, wartet_auf?, wartet_was?, wartet_kurz?, wartet_gruppe?, zustaendig?, notiz?)`. Es liest die Aufgabe zum Abschnitt aus dem Weckruf mit `GET /api/v1/aufgaben/abschnitt/{post}/{section}` und ändert sie mit `PATCH /api/v1/aufgaben/{id}` samt `version`.
+  - `wartet_gruppe` (#4609, Vertrag §11, project-api #4540): gleiche Bitte an denselben Menschen in mehreren Projekten, etwa `issue:<id>`. Das Werkzeug reicht den Wert unverändert durch. Format und Zustand (`status = wartet`, `wartet_auf = user:…`) prüft nur die project-api, ihr 422 `feld_ungueltig` kommt unverändert zurück.
 - `aufgabe_anlegen`, `aufgabe_aendern` (mit `leeren` für Felder, die leer werden sollen), `aufgabe_lesen`, `aufgaben_meine` (`GET /api/v1/aufgaben/meine`). `meine_aufgaben` bleibt die Paketliste aus `/projekt/meine-aufgaben`.
 
 `status` steht in den Wörtern des Vertrags (`offen`, `in_arbeit`, `wartet`, `erledigt`, `verworfen`). Die Content-Wörter (`open`, `in_progress`, `blocked`, `resolved`, `declined`) übersetzt das Werkzeug nach Vertrag §3.
@@ -142,7 +143,8 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten se
   - die Übersetzung der Statuswörter;
   - bei 409 `veraltet` einmal nachladen, ein zweites 409 geht durch;
   - 403 und 404 gehen ohne Wiederholung durch;
-  - der echte Weg im Gateway `projekt_mcp` → `call_projekt_api` → `_fetch_json`: Das JWT geht unverändert durch, Content bekommt keinen Aufruf.
+  - der echte Weg im Gateway `projekt_mcp` → `call_projekt_api` → `_fetch_json`: Das JWT geht unverändert durch, Content bekommt keinen Aufruf;
+  - `wartet_gruppe` im PATCH-Rumpf, auch am echten Weg im Gateway, und ein 422 der project-api ohne Wiederholung (#4609).
 - `tests/test_sections_patch_stufe_b_i7.py`: Hinweis und Warnzeile nur bei Aufgaben-Abschnitten und Feldern der project-api.
 - Am Kern: `journalctl -u mcp-server | grep stufe_b_sections_patch` zählt die Aufrufe über den alten Weg (Messwert für I12/I12a).
 

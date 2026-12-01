@@ -154,3 +154,26 @@ Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung.
 - Löschen gibt es für Agenten nicht (403 `nur_menschen`), deshalb gibt es auch kein Werkzeug dafür.
 - journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
 - Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.
+
+## Belege für gemini_text (#4582, Teil von #4580)
+
+### Zweck
+`gemini_text` nimmt optional `storage_ids` (höchstens 10). Das sind Bilder oder PDFs aus dem Storage, auch private, die das Modell lesen soll, etwa Kassenbons und Rechnungen der P3-Buchhaltung. Vertrag v1 steht im Kommentar an #4580 (AiApi).
+
+### Regeln
+- Signiert wird in einem Aufruf von `POST /api/agents/self/media-urls` mit der Identität des aufrufenden Agenten (Post 5782, wie `transcribe_audio`). Ohne Agent kommt `requires_agent`.
+- Ist eine ID nicht an den Agenten gebunden, kommt `{"error": "<code>", "ids": [...]}` zurück, und die api-ai wird nicht aufgerufen.
+- Die signierten Adressen gehen nur im JSON-Rumpf als `image_paths` an `/ai/gemini`. Spiegelt die api-ai sie doch, ersetzt das Werkzeug sie im Ergebnis durch `[signiert]`.
+- Lokale Pfade nimmt das Werkzeug nicht an: Ein Pfad meint den Gateway-Rechner und hätte keine Bindung an den Aufrufer.
+- PDF-Seiten, Seitengrenze und das Laden der Adressen macht die api-ai (AiApi, #4580). Ohne `storage_ids` ist der Aufruf unverändert.
+
+### Prüfen
+- `tests/test_gemini_belege_4582.py`.
+- Am Ziel: `gemini_text` mit einer fremden `storage_id` ergibt `not_granted`, ohne Aufruf der api-ai.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `gemini_text` `storage_ids` nicht mehr. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
+- agy braucht auf der Instanz eine Anmeldung (P3: #4166).

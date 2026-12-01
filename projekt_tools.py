@@ -180,6 +180,11 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
           wird wie beim Planer; Prüffehler stehen in der Fassung, dann geht der Start nicht. Danach wartet der
           Plan auf `projekt_starten`. Nicht zusammen mit Analyse, `skizzieren` oder `start="sofort"`. Der Start
           öffnet keine Tore: Ein Paket mit `tor` wartet, bis ein Freigeber es mit `tor_oeffnen` öffnet.
+        - `test=true` legt eine Testvorgabe an (#4455, Entwurf 6722): Menschen sehen sie in keiner Liste und bekommen
+          keine Karte, nach 24 h räumt die project-api sie selbst weg. Für Probeläufe von Agenten.
+        - `umfang` (`klein`, `normal`, `gross`; leer heißt `normal`) sagt dem Planer, wie groß das Projekt werden darf:
+          `klein` plant höchstens drei Pakete ohne eigene Prüfpakete und schaltet die Leitung sparsam, `gross` warnt
+          nicht über 25 Pakete.
         - Die Projektleitung stellst du danach mit `projektleitung_schalten` ein, im selben Zug.
         {RECHT}""",
     )
@@ -199,6 +204,8 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         space: Optional[str] = None,
         anhaenge: Optional[List[int]] = None,
         plan: Optional[Dict[str, Any]] = None,
+        test: Optional[bool] = None,
+        umfang: Optional[str] = None,
     ) -> Any:
         if plan is not None and (skizzieren or analyse_partner or start == "sofort"):
             return {"fehler": "plan_nicht_kombinierbar",
@@ -208,7 +215,7 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
                     "text": "`befund` und `befund_verantwortlich` gelten nur zusammen mit `analyse_partner`."}
         rumpf: Dict[str, Any] = _drop_none({"text": text, "titel": titel, "typ": typ, "deliverable": deliverable,
                                             "browser_test": browser_test, "zweite_pruefung": zweite_pruefung,
-                                            "start": start})
+                                            "start": start, "test": test, "umfang": umfang})
         if anhaenge:
             rumpf["anhaenge"] = [int(a) for a in anhaenge]
         if space not in (None, ""):

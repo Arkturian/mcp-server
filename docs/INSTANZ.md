@@ -172,7 +172,7 @@ Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung.
 - Am Ziel: `gemini_text` mit einer fremden `storage_id` ergibt `not_granted`, ohne Aufruf der api-ai.
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `gemini_text` `storage_ids` nicht mehr. Zuletzt geprobt: noch nicht.
+Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `gemini_text` `storage_ids` nicht mehr. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #65, main 3c5953a3): zurück auf 75989ed9, Deploy 11:35:32–11:36:46Z, Gateway neu 11:36:33Z, Health 200 11:37:03Z, `_signiere_mehrere_fuer_aufrufer` 0; wieder vor auf 3c5953a3, Deploy 11:37:20–11:38:54Z, Gateway neu 11:38:15Z, Health 200 11:38:58Z, Merkmal 2. Live-Probe 11:40Z: `gemini_text` mit nicht gebundener `storage_id` ergab `{"error": "not_found", "ids": [...]}` ohne Modellaufruf.
 
 ### Bekannte Grenzen
 - Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.

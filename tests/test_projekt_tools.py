@@ -45,6 +45,19 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {
             "text": "Verbrauchsansicht", "analyse": {"partner": ["Cloud-worker"], "fragen": []}}})])
 
+    async def test_vorgabe_mit_befund_reihum(self):
+        """#4498: Befund reihum mit Verantwortlichem geht in den Analyse-Rumpf der project-api."""
+        await self.rufe("vorgabe_anlegen", {"text": "Kanäle", "analyse_partner": ["Cloud", "Comm"],
+                                            "befund": "reihum", "befund_verantwortlich": "Comm"})
+        self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {
+            "text": "Kanäle", "analyse": {"partner": ["Cloud", "Comm"], "fragen": [],
+                                          "befund": "reihum", "verantwortlich": "Comm"}}})])
+
+    async def test_befund_ohne_analyse_wird_abgewiesen(self):
+        ergebnis = await self.rufe("vorgabe_anlegen", {"text": "Kanäle", "befund": "reihum"})
+        self.assertIn("befund_ohne_analyse", str(ergebnis))
+        self.assertEqual(self.calls, [])
+
     async def test_vorgabe_anlegen_wie_die_projektzeile(self):
         self.antworten[("GET", "/api/v1/spaces")] = [{"id": 0, "name": "Allgemein"}, {"id": 3, "name": "Board A"}]
         await self.rufe("vorgabe_anlegen", {"text": "Neue Ansicht", "start": "sofort", "space": "board a",

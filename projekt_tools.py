@@ -150,6 +150,9 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - Mit `analyse_partner` (1 bis 6 Agenten aus dem Katalog) klärt die Projektleitung zuerst mit
           ihnen den Stand und schreibt einen Befund; geplant wird danach, abgestimmt mit den
           Beteiligten, und Alex segnet ab. Optional `analyse_fragen` des Menschen.
+        - `befund` (nur mit `analyse_partner`): `projektleitung` (Vorgabe) oder `reihum`. Reihum schreibt
+          `befund_verantwortlich` (ein Analysepartner; fehlt er, der erste) den Befund, die übrigen Partner
+          bessern ihn reihum direkt im Text aus, die Projektleitung lenkt nur (Alex 30.11.2026, #4498).
           Das ist eine Handlung eines Freigebers.
         - Ein Projekt dreht sich um ein Deliverable: was der Mensch am Ende hat. `typ` (frage, funktion,
           fehler, dokument, inhalt, betrieb) und `deliverable` (in seinen Worten, woran er erkennt, dass es
@@ -181,6 +184,8 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         titel: Optional[str] = None,
         analyse_partner: Optional[List[str]] = None,
         analyse_fragen: Optional[List[str]] = None,
+        befund: Optional[str] = None,
+        befund_verantwortlich: Optional[str] = None,
         typ: Optional[str] = None,
         deliverable: Optional[str] = None,
         skizzieren: bool = False,
@@ -194,6 +199,9 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         if plan is not None and (skizzieren or analyse_partner or start == "sofort"):
             return {"fehler": "plan_nicht_kombinierbar",
                     "text": "Ein fertiger Plan geht nicht zusammen mit Analyse, Skizze oder start=sofort."}
+        if (befund or befund_verantwortlich) and not analyse_partner:
+            return {"fehler": "befund_ohne_analyse",
+                    "text": "`befund` und `befund_verantwortlich` gelten nur zusammen mit `analyse_partner`."}
         rumpf: Dict[str, Any] = _drop_none({"text": text, "titel": titel, "typ": typ, "deliverable": deliverable,
                                             "browser_test": browser_test, "zweite_pruefung": zweite_pruefung,
                                             "start": start})
@@ -214,6 +222,7 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
             rumpf["planen"] = False
         if analyse_partner:
             rumpf["analyse"] = {"partner": list(analyse_partner), "fragen": list(analyse_fragen or [])}
+            rumpf["analyse"].update(_drop_none({"befund": befund, "verantwortlich": befund_verantwortlich}))
         if plan is not None:
             rumpf["plan"] = _fertiger_plan(plan, text)
         return await transport("POST", f"{API}/vorgaben", json_body=rumpf)

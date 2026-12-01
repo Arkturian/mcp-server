@@ -15258,7 +15258,7 @@ async def _sitzungen_schliessen(gestartet, frist: Optional[float] = None) -> lis
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    """Sitzungsverwalter beim Stopp schliessen, gleichzeitig und mit Frist (#4646)."""
+    """Sitzungsverwalter beim Stopp schliessen, nacheinander in dieser Aufgabe und mit Frist (#4646)."""
     try:
         import aufruf_protokoll as _ap
         _ap.protokoll().schreiben()          # offene Zaehler nicht verlieren (#2806)

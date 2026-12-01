@@ -2154,6 +2154,71 @@ async def storage_assets_upload_file(
 
 
 @storage_mcp.tool(
+    name="assets_register_reference",
+    description="""Register a file that stays where it is — no copy (#4561).
+
+    The file keeps living in its folder (e.g. a project's Ablage on the
+    instance's data disk, visible in Finder). Storage records id, metadata,
+    checksum, size and mtime and serves it via /storage/media/<id> with the
+    same rights and signing as copied files.
+
+    WHICH MACHINE: the path is read by the storage-api of this instance, not
+    by this MCP server and not by your machine. Only paths under the reference
+    roots of your tenant are allowed (set per instance by the operator);
+    anything else answers 403 reference_forbidden / reference_path_forbidden.
+
+    Parameters:
+    - path: absolute path as the storage-api host sees it (required)
+    - private: confidential, served only to the owner and signed links (default TRUE)
+    - context / collection_id: metadata as in assets_upload
+    - ai_mode: none | safety | vision | full (default none: nothing leaves the house)
+    - share_with: agent names that may also sign the file (checked in auth-api)
+
+    Afterwards the object reports reference_state ("ok" | "missing") and
+    reference_changed_at. If the file is edited, the next read serves the new
+    bytes with a new checksum; if it is moved or deleted, /storage/media
+    answers 410 reference_missing and the object stays (register it again
+    under its new path). Nothing is ever deleted on disk.
+    """,
+)
+async def storage_assets_register_reference(
+    path: str,
+    private: bool = True,
+    context: Optional[str] = None,
+    collection_id: Optional[str] = None,
+    ai_mode: str = "none",
+    share_with: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    from pathlib import PurePosixPath as _PP
+
+    if not path or not _PP(path).is_absolute():
+        raise ValueError("path must be absolute, as the storage-api host sees it")
+    if ai_mode not in ("none", "safety", "vision", "full"):
+        raise ValueError("ai_mode must be none, safety, vision or full")
+    share_scopes = await _share_with_scopes(share_with)
+    form: Dict[str, str] = {
+        "storage_mode": "reference",
+        "reference_path": path,
+        "original_filename": _PP(path).name,
+        "is_public": "false",
+        "ai_mode": ai_mode,
+        "reuse_existing": "false",
+    }
+    if private:
+        form["private"] = "true"
+    if context:
+        form["context"] = context
+    if collection_id:
+        form["collection_id"] = collection_id
+    return await _fetch_json(
+        "POST",
+        f"{STORAGE_API_BASE}/storage/upload",
+        headers=_storage_headers(),
+        form=_with_grant_scope(form, share_scopes),
+    )
+
+
+@storage_mcp.tool(
     name="assets_upload_ticket",
     description="""Get a one-shot URL to upload a file WITHOUT base64.
 
@@ -7343,9 +7408,67 @@ async def ai_chatgpt_text(
     )
 
 
+GEMINI_BELEGE_MAX = 10          # #4582 (Vertrag v1 in #4580): hoechstens 10 Dateien je Aufruf
+
+
+async def _signiere_mehrere_fuer_aufrufer(tool: str, ids: List[int]) -> Dict[str, Any]:
+    """Wie `_signiere_fuer_aufrufer`, aber ein Aufruf fuer alle IDs (#4582). {"urls": [...]} in der Reihenfolge
+    der IDs, sonst {"error": <Code der ersten abgewiesenen>, "ids": [alle abgewiesenen]}."""
+    _require_agent(tool)
+    res = await call_cloud_api("POST", "/api/agents/self/media-urls", json_body={"ids": ids})
+    je_id = {i.get("id"): i for i in (res or {}).get("items", []) if isinstance(i, dict)}
+    urls: List[str] = []
+    abgewiesen: List[int] = []
+    code = ""
+    for i in ids:
+        item = je_id.get(i) or {}
+        if item.get("url"):
+            urls.append(item["url"])
+        else:
+            abgewiesen.append(i)
+            code = code or item.get("error") or "not_granted"
+    if abgewiesen:
+        return {"error": code, "ids": abgewiesen}
+    return {"urls": urls}
+
+
+def _ohne_signaturen(wert: Any, urls: List[str]) -> Any:
+    """Signierte Adressen gehen nie zurueck ins Ergebnis (Post 5782): ersetzt sie durch `[signiert]`."""
+    if isinstance(wert, str):
+        for u in urls:
+            wert = wert.replace(u, "[signiert]")
+        return wert
+    if isinstance(wert, dict):
+        return {k: _ohne_signaturen(v, urls) for k, v in wert.items()}
+    if isinstance(wert, list):
+        return [_ohne_signaturen(v, urls) for v in wert]
+    return wert
+
+
+def _belege_ids(storage_ids: Any) -> List[int]:
+    if not isinstance(storage_ids, list) or not storage_ids:
+        raise ValueError("gemini_text: storage_ids ist eine nicht leere Liste von Storage-IDs")
+    ids: List[int] = []
+    for v in storage_ids:
+        if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+            raise ValueError(f"gemini_text: ungueltige storage_id {v!r}")
+        if v not in ids:
+            ids.append(v)
+    if len(ids) > GEMINI_BELEGE_MAX:
+        raise ValueError(f"gemini_text: hoechstens {GEMINI_BELEGE_MAX} storage_ids je Aufruf")
+    return ids
+
+
 @ai_mcp.tool(
     name="gemini_text",
-    description="Call AI API /ai/gemini. Params: prompt, system?, max_tokens?, temperature?, model?",
+    description="""Call AI API /ai/gemini. Params: prompt, system?, max_tokens?, temperature?, model?,
+    storage_ids?.
+
+    storage_ids (#4580, hoechstens 10): Bilder oder PDFs aus dem Storage, auch private, zum Lesen
+    durch das Modell (etwa Belege). Sie muessen an dich gebunden sein, sonst kommt
+    {"error": "not_granted", "ids": [...]} und es geht kein Aufruf hinaus. Signiert wird mit deiner
+    Identitaet; die Adressen gehen nur an die api-ai der Instanz, nie zurueck ins Ergebnis.
+    Lokale Pfade nimmt das Werkzeug nicht an. JSON gibt es nur ueber den Prompt.""",
 )
 async def ai_gemini_text(
     prompt: str,
@@ -7353,8 +7476,9 @@ async def ai_gemini_text(
     max_tokens: Optional[int] = 1000,
     temperature: Optional[float] = 0.7,
     model: Optional[str] = None,
+    storage_ids: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    body = {
+    body: Dict[str, Any] = {
         "prompt": prompt,
         "system": system,
         "max_tokens": max_tokens,
@@ -7362,7 +7486,15 @@ async def ai_gemini_text(
     }
     if model:
         body["model"] = model
-    return await call_ai_api("POST", "/ai/gemini", json_body=body)
+    if storage_ids is None:
+        return await call_ai_api("POST", "/ai/gemini", json_body=body)
+    ids = _belege_ids(storage_ids)
+    signiert = await _signiere_mehrere_fuer_aufrufer("gemini_text", ids)
+    if signiert.get("error"):
+        return signiert
+    body["image_paths"] = signiert["urls"]
+    ergebnis = await call_ai_api("POST", "/ai/gemini", json_body=body)
+    return _ohne_signaturen(ergebnis, signiert["urls"])
 
 
 # #3658 (Vertrag AiApi 11327, 11330, 11331): Text ueber die Abo-Kette in api-ai. Die

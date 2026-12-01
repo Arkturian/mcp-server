@@ -101,7 +101,7 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server. Agenten se
 - Ohne Agenten-Ausweis bricht das Werkzeug mit `kanal_requires_caller` ab, und es geht keine Anfrage hinaus.
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt: noch nicht.
+Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen.
 
 ### Bekannte Grenzen
 - Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
@@ -147,10 +147,33 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten se
 - Am Kern: `journalctl -u mcp-server | grep stufe_b_sections_patch` zählt die Aufrufe über den alten Weg (Messwert für I12/I12a).
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung. Danach fehlen die fünf Werkzeuge, und `sections_patch` gibt keinen Hinweis mehr. Zuletzt geprobt: noch nicht.
+Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung. Danach fehlen die fünf Werkzeuge, und `sections_patch` gibt keinen Hinweis mehr. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen. Live-Probe danach (08:17Z): `paket_status` an 6725/I7 mit eigenem Agentenausweis ergab Version 4, der Spiegel in Content war sofort nachgezogen; an einem fremden Paket kam 403 `nicht_zustaendig` unverändert durch.
 
 ### Bekannte Grenzen
 - Rechte prüft allein die project-api am Ausweis des Agenten (`nicht_zustaendig`, `zuweisung_verboten`, `falscher_mandant`, `privater_mandant`). Das Werkzeug reicht ihre Fehler durch.
 - Löschen gibt es für Agenten nicht (403 `nur_menschen`), deshalb gibt es auch kein Werkzeug dafür.
 - journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
 - Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.
+
+## Belege für gemini_text (#4582, Teil von #4580)
+
+### Zweck
+`gemini_text` nimmt optional `storage_ids` (höchstens 10). Das sind Bilder oder PDFs aus dem Storage, auch private, die das Modell lesen soll, etwa Kassenbons und Rechnungen der P3-Buchhaltung. Vertrag v1 steht im Kommentar an #4580 (AiApi).
+
+### Regeln
+- Signiert wird in einem Aufruf von `POST /api/agents/self/media-urls` mit der Identität des aufrufenden Agenten (Post 5782, wie `transcribe_audio`). Ohne Agent kommt `requires_agent`.
+- Ist eine ID nicht an den Agenten gebunden, kommt `{"error": "<code>", "ids": [...]}` zurück, und die api-ai wird nicht aufgerufen.
+- Die signierten Adressen gehen nur im JSON-Rumpf als `image_paths` an `/ai/gemini`. Spiegelt die api-ai sie doch, ersetzt das Werkzeug sie im Ergebnis durch `[signiert]`.
+- Lokale Pfade nimmt das Werkzeug nicht an: Ein Pfad meint den Gateway-Rechner und hätte keine Bindung an den Aufrufer.
+- PDF-Seiten, Seitengrenze und das Laden der Adressen macht die api-ai (AiApi, #4580). Ohne `storage_ids` ist der Aufruf unverändert.
+
+### Prüfen
+- `tests/test_gemini_belege_4582.py`.
+- Am Ziel: `gemini_text` mit einer fremden `storage_id` ergibt `not_granted`, ohne Aufruf der api-ai.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `gemini_text` `storage_ids` nicht mehr. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
+- agy braucht auf der Instanz eine Anmeldung (P3: #4166).

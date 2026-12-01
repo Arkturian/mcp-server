@@ -177,3 +177,23 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 ### Bekannte Grenzen
 - Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
 - agy braucht auf der Instanz eine Anmeldung (P3: #4166).
+
+## Postfach-Werkzeuge (#4573, Projekt 38)
+
+Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`/api/v1/postfaecher`). Die Werkzeuge liegen auf dem Server `comm` (`postfach_tools.py`):
+
+- `postfach_liste`, `postfach_erkennen`, `postfach_verlauf`
+- `postfach_anlegen`, `postfach_aendern`
+- `postfach_pruefen` (nur der gespeicherte Zugang), `postfach_verbinden` (Einmal-Link für Google oder Microsoft, den der Agent dem Menschen gibt)
+
+Abhängigkeiten: comm-api ab ce5d56c. Ältere Stände antworten auf jeden Aufruf eines Agenten mit 403 `kein_einrichter`.
+
+Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer` reicht nur das JWT des Aufrufers weiter. Ohne JWT geht keine Anfrage hinaus (`caller_identity_required`), `COMM_API_KEY` wird nie genommen.
+
+Rechte prüft comm-api: `comm:quellen:einrichten` wörtlich im JWT, nur im eigenen Mandanten, über AuthAPI.
+
+Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimnis_anfordern(art="generisch", ziel="comm:imap:<kennung>")` ein. Trennen bleibt dem Menschen: Ein Werkzeug dafür gibt es nicht, und comm-api antwortet einem Agenten mit 403 `trennen_nur_mensch`.
+
+Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld, Transport ohne Ausweis). Live: `postfach_liste` mit dem Ausweis eines Agenten ohne Recht ergibt 403 `kein_einrichter`.
+
+Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt: noch nicht.

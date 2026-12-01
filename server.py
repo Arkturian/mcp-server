@@ -10562,6 +10562,22 @@ async def comm_whatsapp_group_message_status(
     )
 
 
+# --- Postfaecher einrichten (#4573, Projekt 38): siehe postfach_tools ---
+
+
+async def call_comm_api_als_aufrufer(method: str, endpoint: str, **kwargs: Any) -> Any:
+    """comm-api nur mit dem JWT des Aufrufers; ohne Ausweis keine Anfrage, nie COMM_API_KEY."""
+    from auth import current_caller_jwt
+
+    if not current_caller_jwt():
+        raise ValueError("caller_identity_required")
+    return await call_comm_api(method, endpoint, **kwargs)
+
+
+from postfach_tools import register_postfach_tools  # noqa: E402
+register_postfach_tools(comm_mcp, call_comm_api_als_aufrufer)
+
+
 # --- WhatsApp Profilbild (Post #5229 / Issue #2272) ---
 
 

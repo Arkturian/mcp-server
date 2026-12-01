@@ -101,7 +101,7 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server. Agenten se
 - Ohne Agenten-Ausweis bricht das Werkzeug mit `kanal_requires_caller` ab, und es geht keine Anfrage hinaus.
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt: noch nicht.
+Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen.
 
 ### Bekannte Grenzen
 - Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
@@ -147,7 +147,7 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten se
 - Am Kern: `journalctl -u mcp-server | grep stufe_b_sections_patch` zählt die Aufrufe über den alten Weg (Messwert für I12/I12a).
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung. Danach fehlen die fünf Werkzeuge, und `sections_patch` gibt keinen Hinweis mehr. Zuletzt geprobt: noch nicht.
+Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung. Danach fehlen die fünf Werkzeuge, und `sections_patch` gibt keinen Hinweis mehr. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen. Live-Probe danach (08:17Z): `paket_status` an 6725/I7 mit eigenem Agentenausweis ergab Version 4, der Spiegel in Content war sofort nachgezogen; an einem fremden Paket kam 403 `nicht_zustaendig` unverändert durch.
 
 ### Bekannte Grenzen
 - Rechte prüft allein die project-api am Ausweis des Agenten (`nicht_zustaendig`, `zuweisung_verboten`, `falscher_mandant`, `privater_mandant`). Das Werkzeug reicht ihre Fehler durch.

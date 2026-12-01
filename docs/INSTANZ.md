@@ -107,3 +107,50 @@ Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt:
 - Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
 - Das Werkzeug prüft vorher nur die festen Werte (`stufe`, `limit`, ein Anker), den Rest die content-api.
 - Kennungen werden als ein Pfadsegment kodiert. Punkt-Segmente weist `_fetch_json` vor dem Senden ab.
+
+## Aufgabenwerkzeuge und Stufe B (Projekt 43, I7, Vertrag 6736 §11)
+
+### Zweck
+Agenten ändern Stand, Warten und Übergabe ihrer Pakete und Aufgaben in der Aufgabenverwaltung der project-api (Tabelle `aufgabe`). Den Content-Abschnitt ändern sie dafür nicht mehr selbst, er ist nur der Spiegel, den die project-api schreibt. Die Werkzeuge liegen auf dem Server `projekt` (`aufgaben_tools.py`, angemeldet aus `projekt_tools.py`):
+
+- `paket_status(post_id, section_id, status?, wartet_auf?, wartet_was?, wartet_kurz?, zustaendig?, notiz?)`. Es liest die Aufgabe zum Abschnitt aus dem Weckruf mit `GET /api/v1/aufgaben/abschnitt/{post}/{section}` und ändert sie mit `PATCH /api/v1/aufgaben/{id}` samt `version`.
+- `aufgabe_anlegen`, `aufgabe_aendern` (mit `leeren` für Felder, die leer werden sollen), `aufgabe_lesen`, `aufgaben_meine` (`GET /api/v1/aufgaben/meine`). `meine_aufgaben` bleibt die Paketliste aus `/projekt/meine-aufgaben`.
+
+`status` steht in den Wörtern des Vertrags (`offen`, `in_arbeit`, `wartet`, `erledigt`, `verworfen`). Die Content-Wörter (`open`, `in_progress`, `blocked`, `resolved`, `declined`) übersetzt das Werkzeug nach Vertrag §3.
+
+**Stufe B** (`aufgaben_uebergang.py`): `sections_patch` arbeitet unverändert. Betrifft der Aufruf `status`, `wartet_*` oder `assignee` eines `task`-Abschnitts der project-api, trägt die Antwort `hinweis` (bitte `paket_status`), und es entsteht eine Warnzeile:
+
+```text
+stufe_b_sections_patch agent=<Name> post=<post_id> section=<section_id> felder=status,assignee
+```
+
+Als Abschnitt der project-api zählt ein Abschnitt mit dem Attribut `aufgabe_id` (Menschenaufgabe) oder `planschluessel` (Paket). Andere `task`-Abschnitte bleiben still.
+
+### Abhängigkeiten
+- project-api der Instanz mit den Routen unter `/api/v1/aufgaben` (I4b/I4d). Fehlen sie, kommt deren 404 unverändert zurück.
+- Das JWT des aufrufenden Agenten. Ohne Ausweis bricht der Aufruf mit `projekt_requires_caller` ab, ohne Anfrage.
+
+### Konfiguration
+`PROJEKT_API_BASE` wie für die übrigen Projektwerkzeuge (am Kern `https://project.arkturian.com/agenten`). Kein neuer Wert.
+
+### Einrichten
+Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten sehen sie nach ihrem nächsten Neuverbinden.
+
+### Prüfen
+- `tests/test_aufgaben_tools_i7.py`:
+  - Wege und Rümpfe;
+  - die Übersetzung der Statuswörter;
+  - bei 409 `veraltet` einmal nachladen, ein zweites 409 geht durch;
+  - 403 und 404 gehen ohne Wiederholung durch;
+  - der echte Weg im Gateway `projekt_mcp` → `call_projekt_api` → `_fetch_json`: Das JWT geht unverändert durch, Content bekommt keinen Aufruf.
+- `tests/test_sections_patch_stufe_b_i7.py`: Hinweis und Warnzeile nur bei Aufgaben-Abschnitten und Feldern der project-api.
+- Am Kern: `journalctl -u mcp-server | grep stufe_b_sections_patch` zählt die Aufrufe über den alten Weg (Messwert für I12/I12a).
+
+### Rückweg
+Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung. Danach fehlen die fünf Werkzeuge, und `sections_patch` gibt keinen Hinweis mehr. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Rechte prüft allein die project-api am Ausweis des Agenten (`nicht_zustaendig`, `zuweisung_verboten`, `falscher_mandant`, `privater_mandant`). Das Werkzeug reicht ihre Fehler durch.
+- Löschen gibt es für Agenten nicht (403 `nur_menschen`), deshalb gibt es auch kein Werkzeug dafür.
+- journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
+- Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.

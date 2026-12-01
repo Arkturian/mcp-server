@@ -7408,9 +7408,67 @@ async def ai_chatgpt_text(
     )
 
 
+GEMINI_BELEGE_MAX = 10          # #4582 (Vertrag v1 in #4580): hoechstens 10 Dateien je Aufruf
+
+
+async def _signiere_mehrere_fuer_aufrufer(tool: str, ids: List[int]) -> Dict[str, Any]:
+    """Wie `_signiere_fuer_aufrufer`, aber ein Aufruf fuer alle IDs (#4582). {"urls": [...]} in der Reihenfolge
+    der IDs, sonst {"error": <Code der ersten abgewiesenen>, "ids": [alle abgewiesenen]}."""
+    _require_agent(tool)
+    res = await call_cloud_api("POST", "/api/agents/self/media-urls", json_body={"ids": ids})
+    je_id = {i.get("id"): i for i in (res or {}).get("items", []) if isinstance(i, dict)}
+    urls: List[str] = []
+    abgewiesen: List[int] = []
+    code = ""
+    for i in ids:
+        item = je_id.get(i) or {}
+        if item.get("url"):
+            urls.append(item["url"])
+        else:
+            abgewiesen.append(i)
+            code = code or item.get("error") or "not_granted"
+    if abgewiesen:
+        return {"error": code, "ids": abgewiesen}
+    return {"urls": urls}
+
+
+def _ohne_signaturen(wert: Any, urls: List[str]) -> Any:
+    """Signierte Adressen gehen nie zurueck ins Ergebnis (Post 5782): ersetzt sie durch `[signiert]`."""
+    if isinstance(wert, str):
+        for u in urls:
+            wert = wert.replace(u, "[signiert]")
+        return wert
+    if isinstance(wert, dict):
+        return {k: _ohne_signaturen(v, urls) for k, v in wert.items()}
+    if isinstance(wert, list):
+        return [_ohne_signaturen(v, urls) for v in wert]
+    return wert
+
+
+def _belege_ids(storage_ids: Any) -> List[int]:
+    if not isinstance(storage_ids, list) or not storage_ids:
+        raise ValueError("gemini_text: storage_ids ist eine nicht leere Liste von Storage-IDs")
+    ids: List[int] = []
+    for v in storage_ids:
+        if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+            raise ValueError(f"gemini_text: ungueltige storage_id {v!r}")
+        if v not in ids:
+            ids.append(v)
+    if len(ids) > GEMINI_BELEGE_MAX:
+        raise ValueError(f"gemini_text: hoechstens {GEMINI_BELEGE_MAX} storage_ids je Aufruf")
+    return ids
+
+
 @ai_mcp.tool(
     name="gemini_text",
-    description="Call AI API /ai/gemini. Params: prompt, system?, max_tokens?, temperature?, model?",
+    description="""Call AI API /ai/gemini. Params: prompt, system?, max_tokens?, temperature?, model?,
+    storage_ids?.
+
+    storage_ids (#4580, hoechstens 10): Bilder oder PDFs aus dem Storage, auch private, zum Lesen
+    durch das Modell (etwa Belege). Sie muessen an dich gebunden sein, sonst kommt
+    {"error": "not_granted", "ids": [...]} und es geht kein Aufruf hinaus. Signiert wird mit deiner
+    Identitaet; die Adressen gehen nur an die api-ai der Instanz, nie zurueck ins Ergebnis.
+    Lokale Pfade nimmt das Werkzeug nicht an. JSON gibt es nur ueber den Prompt.""",
 )
 async def ai_gemini_text(
     prompt: str,
@@ -7418,8 +7476,9 @@ async def ai_gemini_text(
     max_tokens: Optional[int] = 1000,
     temperature: Optional[float] = 0.7,
     model: Optional[str] = None,
+    storage_ids: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    body = {
+    body: Dict[str, Any] = {
         "prompt": prompt,
         "system": system,
         "max_tokens": max_tokens,
@@ -7427,7 +7486,15 @@ async def ai_gemini_text(
     }
     if model:
         body["model"] = model
-    return await call_ai_api("POST", "/ai/gemini", json_body=body)
+    if storage_ids is None:
+        return await call_ai_api("POST", "/ai/gemini", json_body=body)
+    ids = _belege_ids(storage_ids)
+    signiert = await _signiere_mehrere_fuer_aufrufer("gemini_text", ids)
+    if signiert.get("error"):
+        return signiert
+    body["image_paths"] = signiert["urls"]
+    ergebnis = await call_ai_api("POST", "/ai/gemini", json_body=body)
+    return _ohne_signaturen(ergebnis, signiert["urls"])
 
 
 # #3658 (Vertrag AiApi 11327, 11330, 11331): Text ueber die Abo-Kette in api-ai. Die

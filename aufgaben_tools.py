@@ -85,9 +85,12 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
         - `post_id`, `section_id`: genau die aus dem Weckruf des Pakets.
         - `status`: `offen`, `in_arbeit`, `wartet`, `erledigt` oder `verworfen`. Die Content-Wörter `open`,
           `in_progress`, `blocked`, `resolved` und `declined` gehen auch, sie werden nach Vertrag übersetzt.
-        - Bei `wartet` ist `wartet_auf` Pflicht (`user:<sub>`, `agent:<Name>` oder `termin:<UTC>`), dazu
-          `wartet_was` (für den Menschen, höchstens 500 Zeichen) und `wartet_kurz` (2–4 Wörter, Zeitwort am Ende).
-          Verlässt die Aufgabe `wartet`, leert die project-api die drei Felder selbst.
+        - Bei `wartet` ist `wartet_auf` Pflicht (`user:<sub>` oder `user:<E-Mail>`, `agent:<Name>` oder
+          `termin:<UTC>`), dazu `wartet_was` (für den Menschen, höchstens 500 Zeichen) und `wartet_kurz` (2–4
+          Wörter, Zeitwort am Ende). Verlässt die Aufgabe `wartet`, leert die project-api die Felder selbst.
+        - `wartet_gruppe` (nur bei `wartet` auf einen Menschen): Fragst du denselben Menschen dasselbe wie ein Paket
+          in einem anderen Projekt, nimm dessen Schlüssel, am liebsten `issue:<id>`. Der Mensch sieht die Bitten
+          dann als eine und antwortet einmal für alle (#4540).
         - `zustaendig`: Übergabe an `agent:<Name>` oder `user:<sub>`.
         - `notiz`: höchstens 300 Zeichen, nur mit einem Statuswechsel; bei `erledigt` wird sie der Abschlusssatz.
 
@@ -98,9 +101,10 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
     async def paket_status(post_id: int, section_id: str, status: Optional[str] = None,
                            wartet_auf: Optional[str] = None, wartet_was: Optional[str] = None,
                            wartet_kurz: Optional[str] = None, zustaendig: Optional[str] = None,
-                           notiz: Optional[str] = None) -> Any:
+                           notiz: Optional[str] = None, wartet_gruppe: Optional[str] = None) -> Any:
         rumpf = _ohne_none({"status": status_vertrag(status), "wartet_auf": wartet_auf, "wartet_was": wartet_was,
-                            "wartet_kurz": wartet_kurz, "zustaendig": zustaendig, "notiz": notiz})
+                            "wartet_kurz": wartet_kurz, "wartet_gruppe": wartet_gruppe,
+                            "zustaendig": zustaendig, "notiz": notiz})
         if not rumpf:
             raise ValueError("paket_status: nichts zu ändern, nenne status, wartet_* oder zustaendig")
 

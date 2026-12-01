@@ -127,15 +127,23 @@ def test_alle_eingebauten_server_ohne_get_strom():
 
 
 def test_get_durch_das_gateway_mit_ausweis_gibt_405(monkeypatch):
-    """Echter Weg durch server.app samt JWT-Tor: mit gueltigem Ausweis 405 statt Strom; ohne Token weiter 405."""
+    """Echter Weg durch server.app samt JWT-Tor und echtem Start (nur der Server cloud, wie test_aufruf_protokoll):
+    mit gueltigem Ausweis 405 statt Strom (alt: 200 text/event-stream); ohne Token weiter 405."""
     monkeypatch.setattr(auth, "AUTH_REQUIRE_JWT", True)
     monkeypatch.setattr(auth, "_pruefen", claims_fest(
         lambda token: {"type": "agent", "agent_name": "A", "permissions": ["mcp:cloud:*"]}))
+    monkeypatch.setattr(auth, "_verifier_obj", None)
+    monkeypatch.setattr(server, "ENABLED_MCPS", {"cloud"})
+    monkeypatch.setattr(server, "_started_mcps", [])
 
     async def go():
-        mit = await _anfrage(server.app, "GET", "/cloud/", {"accept": "text/event-stream",
-                                                            "authorization": "Bearer t"})
-        ohne = await _anfrage(server.app, "GET", "/cloud/", {"accept": "text/event-stream"})
+        await server.startup()
+        try:
+            mit = await _anfrage(server.app, "GET", "/cloud/", {"accept": "text/event-stream",
+                                                                "authorization": "Bearer t"})
+            ohne = await _anfrage(server.app, "GET", "/cloud/", {"accept": "text/event-stream"})
+        finally:
+            await server.shutdown()
         return mit, ohne
     (s1, k1, _), (s2, _k2, _) = asyncio.run(go())
     assert s1 == 405 and k1.get("allow") == "POST, DELETE"
@@ -152,23 +160,35 @@ class _Stapel:
         self.geschlossen = True
 
 
-def test_stopp_schliesst_gleichzeitig(monkeypatch):
-    stapel = [("a", _Stapel(1.0)), ("b", _Stapel(1.0)), ("c", _Stapel(1.0))]
+def test_stopp_schliesst_alle_in_umgekehrter_reihenfolge(monkeypatch):
+    """Waechter: alle Verwalter zu, in umgekehrter Startreihenfolge und in der Aufgabe von shutdown()."""
+    reihe = []
+
+    class _S:
+        def __init__(self, name):
+            self.name = name
+
+        async def aclose(self):
+            reihe.append((self.name, asyncio.current_task()))
+    stapel = [("a", _S("a")), ("b", _S("b")), ("c", _S("c"))]
     monkeypatch.setattr(server, "_started_mcps", list(stapel))
-    t0 = time.monotonic()
-    asyncio.run(asyncio.wait_for(server.shutdown(), 10))
-    dauer = time.monotonic() - t0
-    assert all(s.geschlossen for _n, s in stapel)
-    assert dauer < 2.0, dauer                      # alt: nacheinander ~3 s
+
+    async def go():
+        await server.shutdown()
+        return asyncio.current_task()
+    aufgabe = asyncio.run(go())
+    assert [n for n, _t in reihe] == ["c", "b", "a"]
+    assert all(t is aufgabe for _n, t in reihe)
 
 
 def test_stopp_haengt_nicht_ueber_die_frist(monkeypatch, caplog):
-    stapel = [("schnell", _Stapel(0.05)), ("haengt", _Stapel(3600))]
+    stapel = [("haengt", _Stapel(3600)), ("schnell", _Stapel(0.05))]     # geschlossen wird umgekehrt
     monkeypatch.setattr(server, "_started_mcps", list(stapel))
     monkeypatch.setattr(server, "BEENDEN_FRIST_S", 0.5, raising=False)
     caplog.set_level(logging.WARNING)
     t0 = time.monotonic()
     asyncio.run(asyncio.wait_for(server.shutdown(), 5))   # alt: haengt bis zum Abbruch hier
     assert time.monotonic() - t0 < 2.0
-    assert stapel[0][1].geschlossen
-    assert any("haengt" in r.getMessage() and "nicht geschlossen" in r.getMessage() for r in caplog.records)
+    assert stapel[1][1].geschlossen and not stapel[0][1].geschlossen
+    zeilen = [r.getMessage() for r in caplog.records if "nicht geschlossen" in r.getMessage()]
+    assert len(zeilen) == 1 and zeilen[0].endswith(": haengt")

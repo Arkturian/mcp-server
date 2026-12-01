@@ -15234,29 +15234,26 @@ BEENDEN_FRIST_S = 5.0
 
 
 async def _sitzungen_schliessen(gestartet, frist: Optional[float] = None) -> list:
-    """Alle Sitzungsverwalter GLEICHZEITIG schliessen, hoechstens `frist` Sekunden (#4646). Vorher eine Schleife:
-    je Server ~2,5 s, zusammen ueber der Stopp-Frist der Unit, und systemd beendete mit SIGKILL (01.12.2026
-    15:48:26Z, 16:00:08Z). Rueckgabe: die Namen, die in der Frist nicht fertig wurden."""
+    """Alle Sitzungsverwalter schliessen, zusammen hoechstens `frist` Sekunden (#4646). Nacheinander und in DIESER
+    Aufgabe: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie
+    geoeffnet hat (startup und shutdown laufen in der Lifespan-Aufgabe). Vorher ohne Frist: je Server ~2,5 s,
+    zusammen ueber der Stopp-Frist der Unit, und systemd beendete mit SIGKILL (01.12.2026 15:48:26Z, 16:00:08Z).
+    Rueckgabe: die Namen, die in der Frist nicht geschlossen wurden (WARNING, nicht still)."""
     import asyncio as _asyncio
-
-    async def _eins(name, stack):
-        try:
-            await stack.aclose()
-            logger.info("Stopped MCP session: %s", name)
-        except Exception as e:
-            logger.warning("Error stopping MCP %s: %s", name, e)
-
     frist = BEENDEN_FRIST_S if frist is None else frist
-    aufgaben = {_asyncio.ensure_future(_eins(name, stack)): name for name, stack in gestartet}
-    if not aufgaben:
-        return []
-    _fertig, offen = await _asyncio.wait(aufgaben, timeout=frist)
-    namen = sorted(aufgaben[a] for a in offen)
-    if namen:
-        logger.warning("MCP-Sitzungen nach %.1f s nicht geschlossen, abgebrochen: %s", frist, ", ".join(namen))
-        for a in offen:
-            a.cancel()
-    return namen
+    offen = [name for name, _stack in gestartet]
+    try:
+        async with _asyncio.timeout(frist):
+            for name, stack in gestartet:
+                try:
+                    await stack.aclose()
+                    logger.info("Stopped MCP session: %s", name)
+                except Exception as e:
+                    logger.warning("Error stopping MCP %s: %s", name, e)
+                offen.remove(name)
+    except TimeoutError:
+        logger.warning("MCP-Sitzungen nach %.1f s nicht geschlossen, abgebrochen: %s", frist, ", ".join(offen))
+    return offen
 
 
 @app.on_event("shutdown")

@@ -157,6 +157,32 @@ Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung.
 - journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
 - Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.
 
+## Rollout ohne Abriss: kein GET-Strom, Stopp mit Frist (#4646)
+
+### Zweck
+Jeder Rollout startet den Gateway mit `systemctl restart mcp-server` neu (`deploy.yml`). Bis #4646 hielt jeder Client je Server einen GET-Strom offen, am Hub etwa 2000 Verbindungen (01.12.2026). Im zustandslosen Modus trägt dieser Strom nie eine Nachricht: mcp 1.21 legt je GET einen eigenen Transport an, den kein anderer Aufruf erreicht. Beim Neustart brachen alle Ströme zugleich ab, alle Clients bauten sie gleichzeitig neu auf (1132 GET in 2 min nach 16:02Z), und jeder Neuaufbau rief den headersHelper (cloud-api #4645). Der Stopp brauchte über 10 s und endete mit SIGKILL: 1657 abgebrochene Aufgaben, danach ein Sitzungsverwalter nach dem anderen.
+
+### Regeln
+- **Zustandslose Server bieten keinen GET-Strom.** `server.FastMCP` legt um die App jedes Servers mit `stateless_http=True` die Hülle `strom_sperre.OhneGetStrom`. GET bekommt sofort 405 mit `Allow: POST, DELETE`. Nach der MCP-Spezifikation heißt das „kein Strom“, der Client arbeitet ohne weiter: Claude Code (TS-SDK) und rmcp (`ServerDoesNotSupportSse`) übergehen es. So antworten schon die Durchreiche über ihrer Stromgrenze (#4180) und das Auth-Tor bei einem GET ohne Token. POST und DELETE gehen unverändert durch.
+- Die Durchreiche (`passthrough.py`) bleibt, wie sie ist. Ihre Ziele können Sitzungen führen und brauchen ihren Strom.
+- **Stopp mit Frist.** `shutdown()` schließt die Sitzungsverwalter nacheinander in der Lifespan-Aufgabe. Anders geht es nicht: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie geöffnet hat. Zusammen dauert das höchstens `BEENDEN_FRIST_S = 5` s (dienstlokal). Was dann noch offen ist, steht in einer WARNING „MCP-Sitzungen nach … nicht geschlossen“. Die Frist passt in `TimeoutStopSec=10` nach `--timeout-graceful-shutdown 3`.
+- Die Unit, die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) und `deploy.yml` bleiben unverändert.
+
+### Prüfen
+- `tests/test_ohne_get_strom_4646.py`: Die GET-Fälle laufen am echten App-Pfad, einmal mit einem eigenen zustandslosen Server, einmal durch `server.app` samt JWT-Tor und echtem Start für `cloud`. Ergebnis 405 mit `Allow`, am alten Stand 200 `text/event-stream`. POST (`initialize`, `tools/list`) geht unverändert. Alle eingehängten FastMCP-Server tragen die Hülle. Der Stopp schließt in umgekehrter Reihenfolge in derselben Aufgabe und hängt nie über die Frist.
+- Am Hub nach dem Ausrollen, nur lesend:
+  - `ss -tn state established '( sport = :8004 )' | wc -l` liegt weit unter den 2009 vom 01.12.
+  - Im Journal folgt auf einen Stopp kein „Cancel N running task(s)“ mit vierstelligem N und kein `stop-sigterm timed out`.
+  - In den 2 min nach einem Neustart kommen kaum GET 200.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main, Deploy). Keine Daten. Danach öffnen die Clients wieder GET-Ströme, und ein Stopp kann wieder in den SIGKILL laufen. Noch nicht geprobt.
+
+### Bekannte Grenzen
+- POSTs, die beim Stopp gerade laufen, brechen nach `--timeout-graceful-shutdown 3` weiter ab. Der Client meldet dann „Connection reset“ und verbindet neu. Das sind wenige statt aller.
+- Hängt ein Sitzungsverwalter länger als die Frist, bleiben die folgenden ungeschlossen. Der Prozess endet trotzdem, systemd muss nicht töten.
+- Wie sich die Fassung von rmcp in Codex verhält, ist nur an der Quelle (rust-sdk main) gelesen. Über die Durchreiche (#4180) bekommen Codex-Agenten 405 aber schon seit dem 27.11.
+
 ## Belege für gemini_text (#4582, Teil von #4580)
 
 ### Zweck

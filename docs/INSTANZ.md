@@ -181,7 +181,8 @@ Revert über Cloud-release (Release dev → main, Deploy). Keine Daten. Danach �
 ### Bekannte Grenzen
 - POSTs, die beim Stopp gerade laufen, brechen nach `--timeout-graceful-shutdown 3` weiter ab. Der Client meldet dann „Connection reset“ und verbindet neu. Das sind wenige statt aller.
 - Hängt ein Sitzungsverwalter länger als die Frist, bleiben die folgenden ungeschlossen. Der Prozess endet trotzdem, systemd muss nicht töten.
-- Wie sich die Fassung von rmcp in Codex verhält, ist nur an der Quelle (rust-sdk main) gelesen. Über die Durchreiche (#4180) bekommen Codex-Agenten 405 aber schon seit dem 27.11.
+- Das Verhalten der Clients ist an den Quellen gelesen: typescript-sdk main (`packages/client/src/client/streamableHttp.ts`: „405 … expected case that should not trigger an error“) und rust-sdk main (`get_stream`: 405 wird `ServerDoesNotSupportSse`, der Client arbeitet weiter). Die in Claude Code bzw. Codex gebündelten Fassungen sind nicht einzeln geprüft. Über die Durchreiche (#4180) und das Auth-Tor bekommen Clients 405 aber schon seit Wochen.
+- Bricht der Antwortstrom eines POST beim Neustart ab, versucht ein Client das Fortsetzen per GET. Das gibt jetzt 405, und die Anfrage endet sofort. Fortsetzen ging im zustandslosen Modus ohnehin nie, es gibt keinen Ereignisspeicher. Vorher öffnete das GET einen leeren Strom, und der Aufruf wartete.
 
 ## Belege für gemini_text (#4582, Teil von #4580)
 

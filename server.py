@@ -2154,6 +2154,71 @@ async def storage_assets_upload_file(
 
 
 @storage_mcp.tool(
+    name="assets_register_reference",
+    description="""Register a file that stays where it is — no copy (#4561).
+
+    The file keeps living in its folder (e.g. a project's Ablage on the
+    instance's data disk, visible in Finder). Storage records id, metadata,
+    checksum, size and mtime and serves it via /storage/media/<id> with the
+    same rights and signing as copied files.
+
+    WHICH MACHINE: the path is read by the storage-api of this instance, not
+    by this MCP server and not by your machine. Only paths under the reference
+    roots of your tenant are allowed (set per instance by the operator);
+    anything else answers 403 reference_forbidden / reference_path_forbidden.
+
+    Parameters:
+    - path: absolute path as the storage-api host sees it (required)
+    - private: confidential, served only to the owner and signed links (default TRUE)
+    - context / collection_id: metadata as in assets_upload
+    - ai_mode: none | safety | vision | full (default none: nothing leaves the house)
+    - share_with: agent names that may also sign the file (checked in auth-api)
+
+    Afterwards the object reports reference_state ("ok" | "missing") and
+    reference_changed_at. If the file is edited, the next read serves the new
+    bytes with a new checksum; if it is moved or deleted, /storage/media
+    answers 410 reference_missing and the object stays (register it again
+    under its new path). Nothing is ever deleted on disk.
+    """,
+)
+async def storage_assets_register_reference(
+    path: str,
+    private: bool = True,
+    context: Optional[str] = None,
+    collection_id: Optional[str] = None,
+    ai_mode: str = "none",
+    share_with: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    from pathlib import PurePosixPath as _PP
+
+    if not path or not _PP(path).is_absolute():
+        raise ValueError("path must be absolute, as the storage-api host sees it")
+    if ai_mode not in ("none", "safety", "vision", "full"):
+        raise ValueError("ai_mode must be none, safety, vision or full")
+    share_scopes = await _share_with_scopes(share_with)
+    form: Dict[str, str] = {
+        "storage_mode": "reference",
+        "reference_path": path,
+        "original_filename": _PP(path).name,
+        "is_public": "false",
+        "ai_mode": ai_mode,
+        "reuse_existing": "false",
+    }
+    if private:
+        form["private"] = "true"
+    if context:
+        form["context"] = context
+    if collection_id:
+        form["collection_id"] = collection_id
+    return await _fetch_json(
+        "POST",
+        f"{STORAGE_API_BASE}/storage/upload",
+        headers=_storage_headers(),
+        form=_with_grant_scope(form, share_scopes),
+    )
+
+
+@storage_mcp.tool(
     name="assets_upload_ticket",
     description="""Get a one-shot URL to upload a file WITHOUT base64.
 

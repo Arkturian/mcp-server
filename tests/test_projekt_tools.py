@@ -54,6 +54,23 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
             "text": "Kanäle", "analyse": {"partner": ["Cloud", "Comm"], "fragen": [],
                                           "befund": "reihum", "verantwortlich": "Comm"}}})])
 
+    async def test_vorgabe_test_und_umfang_gehen_unveraendert_durch(self):
+        """#4455: `test` und `umfang` reicht das Werkzeug an POST /vorgaben durch (project-api #4405)."""
+        await self.rufe("vorgabe_anlegen", {"text": "Probe", "test": True, "umfang": "klein"})
+        self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {
+            "text": "Probe", "test": True, "umfang": "klein"}})])
+
+    async def test_vorgabe_ohne_test_und_umfang_wie_bisher(self):
+        """Weggelassen fehlen beide Felder im Rumpf, die project-api nimmt dann ihre Vorgaben (kein Test, normal)."""
+        await self.rufe("vorgabe_anlegen", {"text": "Echt"})
+        self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {"text": "Echt"}})])
+
+    async def test_vorgabe_anlegen_beschreibt_test_und_umfang(self):
+        tools = {t.name: t for t in await self.mcp.list_tools()}
+        d = tools["vorgabe_anlegen"].description
+        self.assertIn("`test=true`", d)
+        self.assertIn("`umfang`", d)
+
     async def test_befund_ohne_analyse_wird_abgewiesen(self):
         ergebnis = await self.rufe("vorgabe_anlegen", {"text": "Kanäle", "befund": "reihum"})
         self.assertIn("befund_ohne_analyse", str(ergebnis))

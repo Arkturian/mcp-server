@@ -198,4 +198,4 @@ Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimni
 
 Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld, Transport ohne Ausweis). Live: `postfach_liste` mit dem Ausweis eines Agenten ohne Recht ergibt 403 `kein_einrichter`.
 
-Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt: noch nicht.
+Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #71, main b21ae33a): vor 15:58:40Z mit Health 200, zurück auf 3c5953a3 um 16:00:08Z mit Health 200 und ohne `postfach_tools.py`, wieder vor um 16:02:04Z mit Health 200 um 16:02:47Z. Live-Probe Comm 16:13Z: `postfach_liste` 200, mit dem Ausweis vor der Vergabe des Rechts 403 `kein_einrichter`.

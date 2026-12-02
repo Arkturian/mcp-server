@@ -210,3 +210,12 @@ das Bild lesen darf, prüft comm-api.
 
 Abhängigkeit: comm-api ab f9dc99d, damit die Portal-Zuordnung „antworten“ auch für das Senden aus eigenem Antrieb gilt.
 Rückweg: Revert und Release, keine Daten. Danach lehnt das Werkzeug jedes Bild wieder ab.
+
+## Anhänge über attachment_get (#4721, 02.12.2026)
+
+`attachment_get` holt den von comm signierten Link immer bei der eigenen Storage-Adresse (`ARKTURIAN_API_BASE`). Aus
+dem Link übernimmt es nur die Objekt-ID (Pfad muss auf `/storage/media/<id>` enden) und die Felder `exp`, `kid`, `sig`,
+`tenant`, `scope`. storage-api signiert `id:exp:kid`, Host und Pfad gehören nicht dazu. So geht es auch auf
+Kundeninstanzen, wo comm die öffentliche Adresse nennt und das Gateway storage-api nur intern erreicht (P3:
+`http://127.0.0.1:8002`). Ein fremder Host im Link wird nie aufgerufen. Ein Link ohne `sig` ergibt `unexpected_media_url`.
+Rückweg: Revert und Release, keine Daten.

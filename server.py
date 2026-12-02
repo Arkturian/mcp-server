@@ -10956,13 +10956,25 @@ _ANHANG_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANHANG_DATEI_MAX = 5 * 1024 * 1024
 
 
-def _anhang_objekt_id(url: str) -> Optional[int]:
-    """Objekt-ID aus einem signierten `/storage/media/<id>`-Link, sonst None."""
+_SIGNATUR_FELDER = ("exp", "kid", "sig", "tenant", "scope")
+
+
+def _anhang_abruf(url: str) -> Optional[httpx.URL]:
+    """#4721: Aus dem von comm signierten Link nur Objekt-ID und Signatur nehmen und
+    beim eigenen Storage (STORAGE_API_BASE) holen. storage-api signiert `id:exp:kid`,
+    nicht Host oder Pfad (storage/signing.py). So holt das Gateway nie von einem
+    fremden Host, auch wenn comm die öffentliche Adresse der Instanz nennt (P3:
+    öffentlich https://…/svc/storage, intern http://127.0.0.1:8002)."""
     try:
-        teil = httpx.URL(url).path.rstrip("/").rsplit("/", 1)[-1]
+        u = httpx.URL(url)
     except Exception:  # noqa: BLE001
         return None
-    return int(teil) if teil.isdigit() else None
+    pfad = u.path.rstrip("/")
+    teil = pfad.rsplit("/", 1)[-1]
+    if not teil.isdigit() or not pfad.endswith(f"/storage/media/{teil}") or not u.params.get("sig"):
+        return None
+    params = {k: u.params[k] for k in _SIGNATUR_FELDER if u.params.get(k)}
+    return httpx.URL(f"{STORAGE_API_BASE.rstrip('/')}/storage/media/{teil}", params=params)
 
 
 @comm_mcp.tool(
@@ -10991,13 +11003,12 @@ async def comm_attachment_get(attachment_id: str, max_px: int = 1568):
     info = await call_comm_api("GET", f"/api/v1/attachments/{attachment_id}",
                                params={"mode": "signed_url"})
     url = str((info or {}).get("url") or "")
-    objekt = _anhang_objekt_id(url)
-    if not url or objekt is None or not _media_view_url_ok(url, objekt):
+    abruf = _anhang_abruf(url)
+    if abruf is None:
         return {"attachment_id": attachment_id, "error": "unexpected_media_url"}
     mime = str(info.get("mime_type") or "").lower()
     name = info.get("filename") or ""
     ansehbar = mime.startswith("image/") or mime.startswith("video/") or mime == "application/pdf"
-    abruf = httpx.URL(url)
     if ansehbar:
         # comm nennt keine Maße: begrenzt wird die Höhe (wie media_view bei PDFs).
         abruf = abruf.copy_merge_params(_media_view_params({}, max_px))

@@ -289,3 +289,29 @@ Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt:
 
 ### Bekannte Grenzen
 - Gezählt sind f-String-Pfade in `server.py`. Pfade, die in Hilfsmodulen gebaut werden, sind nicht erfasst.
+
+## KI-Analyse im Storage nur mit Recht (#4763, 02.12.2026)
+
+### Zweck
+Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkten Gateway-Aufrufen (mit `X-Grant-Scope-Restrict`) jede bezahlte Analyse mit 403 `ki_analyse_recht_fehlt` ab, außer das Gateway bestätigt das Recht. Bezahlt sind `ai_mode` vision/full, `analyze=true` bei fetch und die ausdrücklichen Analysen.
+
+### Regeln
+- **Identitätskopf `X-Caller-Ki-Analyse: 1`.** Ihn setzt nur `_storage_headers`, und nur wenn `auth.ki_analyse_aus_rechten(agent.permissions)` wahr ist. Die Rechte stammen aus dem geprüften JWT.
+- **Wann das wahr ist:** wenn die Rechte `storage:ki:analyse` enthalten (auch über einen Platzhalter wie `storage:*` oder `*`) oder den ganzen Storage-Server decken (`mcp:storage:*`, `mcp:*:*`, `mcp:*`). Entschieden hat das AuthAPI am 02.12.2026: Wer heute analysieren kann, behält es. Rollen mit einer Liste einzelner Werkzeuge (etwa agent-base) bekommen den Kopf nicht.
+- **Kein Weg von außen:** Der Kopf steht in `_STORAGE_IDENTITAETS_KOEPFE`, `extra` kann ihn also nicht setzen oder überschreiben. Werkzeug-Argumente setzen ihn nie. Die Vorgabe des ContextVar ist `False`.
+- **Wem die storage-api glaubt:** nur einem aktiven Schlüssel mit `may_assert_scope` (dem Gateway-Schlüssel) oder ihrem Master.
+- **`assets_fetch`** hat jetzt `analyze=False` als Vorgabe. Vorher war es `True`. Damit gäbe es für jeden Aufrufer ohne Recht 403.
+
+### Prüfen
+- `tests/test_ki_analyse_4763.py`.
+- Am Kern nach dem Ausrollen beider Teile:
+  - Ein agent-base-Token mit `assets_upload_ticket(ai_mode="vision")` ergibt 403 `ki_analyse_recht_fehlt`.
+  - Ein developer-Token kommt durch.
+
+### Rückweg
+- **Reihenfolge beachten:** Muss das Gateway hinter diesen Stand zurück, wird **vorher** die storage-api auf den Stand vor 48810af zurückgestellt. Sonst bekommen alle Berechtigten 403.
+- **Ohne Sperre in der storage-api** ist der Kopf wirkungslos.
+
+### Bekannte Grenzen
+- Einbettung (kg_embed) ist nicht erfasst.
+- Dienste mit eigenem Storage-Schlüssel entscheiden selbst über `ai_mode`.

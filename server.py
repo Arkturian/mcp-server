@@ -511,7 +511,8 @@ def _storage_restrict_scope() -> str:
     return STORAGE_RESTRICT_OHNE_SCOPE
 
 
-_STORAGE_IDENTITAETS_KOEPFE = ("x-api-key", "x-grant-scope-restrict", "x-grant-scope-tenants", "x-caller-tenant")
+_STORAGE_IDENTITAETS_KOEPFE = ("x-api-key", "x-grant-scope-restrict", "x-grant-scope-tenants", "x-caller-tenant",
+                               "x-caller-ki-analyse")
 
 
 def _storage_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -532,12 +533,19 @@ def _storage_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 
     #3811: X-Caller-Tenant traegt den Heimat-Mandanten (`tenant`-Claim) des
     geprueften Aufrufers. storage-api markiert damit neue Uploads nach Herkunft
-    und glaubt ihn ebenfalls nur vom Gateway-Schluessel."""
-    from auth import current_caller_home_tenant, current_caller_tenants
+    und glaubt ihn ebenfalls nur vom Gateway-Schluessel.
+
+    #4763: X-Caller-Ki-Analyse: 1, wenn der gepruefte Aufrufer eine KI-Analyse
+    anfordern darf (auth.ki_analyse_aus_rechten). Ohne ihn lehnt storage-api
+    bei eingeschraenkten Aufrufen ai_mode vision/full und analyze=true ab
+    (403 ki_analyse_recht_fehlt)."""
+    from auth import current_caller_home_tenant, current_caller_ki_analyse, current_caller_tenants
 
     headers = {k: v for k, v in (extra or {}).items()
                if str(k).lower() not in _STORAGE_IDENTITAETS_KOEPFE}
     headers["X-API-KEY"] = STORAGE_API_KEY
+    if current_caller_ki_analyse():
+        headers["X-Caller-Ki-Analyse"] = "1"
     heimat = current_caller_home_tenant()
     if heimat:
         headers["X-Caller-Tenant"] = heimat
@@ -2397,7 +2405,7 @@ async def storage_assets_upload_chunked(
     - link_id: Link related files together
     - is_public: Make publicly accessible (default false)
     - filename: Override filename (auto-derived from URL if omitted)
-    - analyze: Trigger AI analysis (default true)
+    - analyze: Trigger AI analysis (default false). AI costs money: true needs the right storage:ki:analyse (or a role covering the whole storage server), otherwise 403 ki_analyse_recht_fehlt (#4763)
     - share_with: agent names that may also sign this file, e.g. ["Comm"] when Comm
       is to send it on. Each name is checked in auth-api (same tenant, active);
       an unknown name fails the call with share_with_unknown_agent and nothing
@@ -2421,7 +2429,7 @@ async def storage_assets_fetch(
     link_id: Optional[str] = None,
     is_public: bool = False,
     filename: Optional[str] = None,
-    analyze: bool = True,
+    analyze: bool = False,
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:

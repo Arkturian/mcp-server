@@ -21,6 +21,9 @@ KENNWORT = ("Ein Kennwort gibst du nie selbst weiter. Fuer IMAP fordert es der M
 RECHT = ("Recht: `comm:quellen:einrichten` (bei AuthAPI beantragen), nur im eigenen Mandanten. Fehler kommen als "
          "`{code, …}`: 403 `kein_einrichter`, 404 `postfach_unbekannt`, 409 `kennung_vergeben`/`version_veraltet`, "
          "422 nennt das Feld.")
+INTERN = ("`intern`: true, wenn der Mailserver im eigenen Netz der Instanz steht und nur intern auflöst (private "
+          "Adresse); braucht zusätzlich das Recht `comm:quellen:intern`, sonst 403 `kein_intern_recht`. Ohne `intern` "
+          "verbindet comm nur mit öffentlichen Adressen (Schritt-Code `ziel_gesperrt`).")
 GRENZEN = ("Server (`imap_host`, `smtp_host`) nur, wenn sie zur Adresse gehören (Domäne, SRV, MX), sonst 403 "
            "`server_passt_nicht`: dann trägt ein Mensch den Server ein. An einem verbundenen Postfach änderst du nur "
            "`anzeigename` (403 `verbundenes_postfach_nur_mensch`). Das Kennwort tippt ein Besitzer ein.")
@@ -54,31 +57,33 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
     @mcp.tool(name="postfach_anlegen", description=f"""Ein Postfach anlegen, sofort wirksam ohne Neustart.
         `kennung`: a-z, 0-9, _ (bis 40). `anbieterweg`: imap | google | microsoft. Bei imap `imap_host` (Port 993),
         optional `smtp_host` (465, 587, 2525). `besitzer`: Mails der Menschen, denen das Postfach gehört; `private`:
-        nur Besitzer und gelistete Agenten. Danach: imap → Kennwort über die Karte, google/microsoft →
+        nur Besitzer und gelistete Agenten. {INTERN} Danach: imap → Kennwort über die Karte, google/microsoft →
         postfach_verbinden. {GRENZEN} {KENNWORT} {RECHT}""")
     async def postfach_anlegen(kennung: str, mandant: str, anbieterweg: str, email: str,
                                anzeigename: Optional[str] = None, besitzer: Optional[List[str]] = None,
                                private: Optional[bool] = None, oauth_app: Optional[str] = None,
                                imap_host: Optional[str] = None, imap_port: Optional[int] = None,
-                               smtp_host: Optional[str] = None, smtp_port: Optional[int] = None) -> Dict[str, Any]:
+                               smtp_host: Optional[str] = None, smtp_port: Optional[int] = None,
+                               intern: Optional[bool] = None) -> Dict[str, Any]:
         return await transport("POST", API, json_body=_ohne_none({
             "kennung": kennung, "mandant": mandant, "anbieterweg": anbieterweg, "email": email,
             "anzeigename": anzeigename, "besitzer": besitzer, "private": private, "oauth_app": oauth_app,
-            "imap_host": imap_host, "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port}))
+            "imap_host": imap_host, "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port,
+            "intern": intern}))
 
     @mcp.tool(name="postfach_aendern", description=f"""Ein Postfach ändern; `version` aus postfach_liste
         (409 `version_veraltet` nennt die aktuelle). Nur gesetzte Felder ändern sich. Ändern sich Server, Adresse oder
-        Anbieterweg, fällt der gespeicherte Zugang weg (`zugang_neu_noetig`). {GRENZEN} {KENNWORT} {RECHT}""")
+        Anbieterweg, fällt der gespeicherte Zugang weg (`zugang_neu_noetig`). {INTERN} {GRENZEN} {KENNWORT} {RECHT}""")
     async def postfach_aendern(kennung: str, version: int, anzeigename: Optional[str] = None,
                                email: Optional[str] = None, anbieterweg: Optional[str] = None,
                                besitzer: Optional[List[str]] = None, private: Optional[bool] = None,
                                oauth_app: Optional[str] = None, imap_host: Optional[str] = None,
                                imap_port: Optional[int] = None, smtp_host: Optional[str] = None,
-                               smtp_port: Optional[int] = None) -> Dict[str, Any]:
+                               smtp_port: Optional[int] = None, intern: Optional[bool] = None) -> Dict[str, Any]:
         return await transport("PATCH", f"{API}/{_seg(kennung)}", json_body=_ohne_none({
             "version": version, "anzeigename": anzeigename, "email": email, "anbieterweg": anbieterweg,
             "besitzer": besitzer, "private": private, "oauth_app": oauth_app, "imap_host": imap_host,
-            "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port}))
+            "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port, "intern": intern}))
 
     @mcp.tool(name="postfach_pruefen", description=f"""Den gespeicherten Zugang prüfen: erreichbar, Zertifikat,
         Anmeldung, Lesen (nur lesend) und eine Prüfmail an das Postfach selbst. Antwort `anzeige` („Lesen ok, Senden

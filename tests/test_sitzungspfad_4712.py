@@ -37,9 +37,13 @@ def _rufen(werkzeug, *args, ich="Cloud-worker2", ist_agent=True, aufruf=None, **
 
 
 def _fehler(status, rumpf):
+    """#4812: so wie `_fetch_json` es wirft -- RuntimeError mit der httpx-Antwort als Ursache (vorher hier faelschlich
+    ein direktes HTTPStatusError; der echte Weg wurde deshalb nie geprueft)."""
     req = httpx.Request("POST", "http://cloud.invalid/x")
     resp = httpx.Response(status, json=rumpf, request=req)
-    return AsyncMock(side_effect=httpx.HTTPStatusError(str(status), request=req, response=resp))
+    fehler = RuntimeError(f"Upstream {status} from POST {req.url}")
+    fehler.__cause__ = httpx.HTTPStatusError(str(status), request=req, response=resp)
+    return AsyncMock(side_effect=fehler)
 
 
 # ── M1: Pfadsegment ──────────────────────────────────────────────────────────

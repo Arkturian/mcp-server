@@ -32,7 +32,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 import aufgaben_uebergang
 from agent_identity_header import set_agent_name
@@ -70,24 +70,13 @@ def _transport_security():
                                      allowed_hosts=hosts, allowed_origins=origins)
 
 
-class _GatewayFastMCP(_FastMCP):
-    """FastMCP des Gateways: Ein zustandsloser Server bekommt keinen GET-Strom (#4646, strom_sperre)."""
-
-    def streamable_http_app(self):
-        app = super().streamable_http_app()
-        if self.settings.stateless_http:
-            import strom_sperre as _strom_sperre
-            return _strom_sperre.OhneGetStrom(app)
-        return app
-
-
 def FastMCP(*args, **kwargs):  # noqa: N802 - ersetzt die Klasse an allen 18 Stellen
     """FastMCP mit den erlaubten Host-Namen aus MCP_ALLOWED_HOSTS."""
     if "transport_security" not in kwargs:
         ts = _transport_security()
         if ts is not None:
             kwargs["transport_security"] = ts
-    return _GatewayFastMCP(*args, **kwargs)
+    return _FastMCP(*args, **kwargs)
 
 # --------------------------------------------------------------------------- #
 # Configuration
@@ -677,10 +666,6 @@ async def call_storage_upload(
     """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
     steht weder Name noch Antworttext im Log."""
     verschl = str((form_fields or {}).get("encrypted") or "").lower() == "true"
-    if not verschl:
-        from privat_agent import ablehnung, aufrufer_privat
-        if await aufrufer_privat():                      # 6701/I10: Rueckfall fuer jedes Werkzeug ohne eigenes Tor
-            raise ablehnung("Dieser Upload")
     async with httpx.AsyncClient(timeout=120.0) as client:
         try:
             files = {"file": (filename, file_bytes)}
@@ -1014,15 +999,7 @@ async def call_llmtime_api(
     params: Optional[Dict[str, Any]] = None,
     json_body: Any = None,
 ) -> Any:
-    """Call the LLM-TIME-API (see llmtime_tools). 6701/I10: fuer Agenten privater Konten aus."""
-    from privat_agent import StatusUngeklaert, aufrufer_privat
-    try:
-        privat = await aufrufer_privat(bei_ausfall_abweisen=True)       # hinter LLM-TIME prueft niemand (M1b)
-    except StatusUngeklaert:
-        raise ValueError("privat_status_unbekannt: Ob dein Konto privat ist, laesst sich gerade nicht pruefen; "
-                         "LLM-TIME ist bis dahin zu. Bitte spaeter noch einmal.") from None
-    if privat:
-        raise ValueError("privat_konto: LLM-TIME-Werkzeuge sind fuer Agenten privater Konten aus.")
+    """Call the LLM-TIME-API (see llmtime_tools)."""
     return await _fetch_json(
         method,
         f"{LLMTIME_API_BASE}{endpoint}",
@@ -1898,12 +1875,7 @@ async def storage_assets_upload(
     # Second escape hatch, same reason as TICKET below: a client whose tool
     # catalogue lags behind cannot see assets_upload_chunked either. Prefix form:
     #   file_base64 = "CHUNK:<upload_id>:<index>:<total>:<base64 piece>"
-    from privat_agent import ablehnung, aufrufer_privat
-    privat = await aufrufer_privat()             # 6701/I10: private Konten laden nur verschluesselt hoch
-    encrypted = encrypted or privat
     if file_base64.startswith("CHUNK:"):
-        if privat:
-            raise ablehnung("assets_upload mit CHUNK:")
         if encrypted:
             raise ValueError("encrypted: stückweise geht nicht; nimm assets_upload_ticket(encrypted=true)")
         try:
@@ -2128,9 +2100,7 @@ async def storage_assets_upload_file(
     encrypted: bool = False,
 ) -> Dict[str, Any]:
     from pathlib import Path as _P
-    from privat_agent import aufrufer_privat
 
-    encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     p = _P(path)
     if not p.is_absolute():
         raise ValueError("path must be absolute")
@@ -2220,10 +2190,7 @@ async def storage_assets_register_reference(
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     from pathlib import PurePosixPath as _PP
-    from privat_agent import ablehnung, aufrufer_privat
 
-    if await aufrufer_privat():                          # 6701/I10: die Datei bliebe unverschluesselt liegen
-        raise ablehnung("assets_register_reference")
     if not path or not _PP(path).is_absolute():
         raise ValueError("path must be absolute, as the storage-api host sees it")
     if ai_mode not in ("none", "safety", "vision", "full"):
@@ -2287,8 +2254,6 @@ async def storage_assets_upload_ticket(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
-    from privat_agent import aufrufer_privat
-    encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     if encrypted:
         # #3230: Name nur im Kopf X-Filename, privat, kein Ablauf, keine KI.
         vparams: Dict[str, Any] = {"encrypted": "true", "is_public": "false", "private": "true", "ai_mode": "none"}
@@ -2362,9 +2327,6 @@ async def storage_assets_upload_chunked(
     ttl_hours: Optional[int] = None,
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    from privat_agent import ablehnung, aufrufer_privat
-    if await aufrufer_privat():                          # 6701/I10: Stuecke liegen unverschluesselt vor
-        raise ablehnung("assets_upload_chunked")
     params: Dict[str, Any] = {
         "upload_id": upload_id,
         "index": index,
@@ -2431,9 +2393,6 @@ async def storage_assets_fetch(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
-    from privat_agent import ablehnung, aufrufer_privat
-    if await aufrufer_privat():                          # 6701/I10: /storage/fetch legt nicht verschluesselt ab
-        raise ablehnung("assets_fetch")
     if encrypted:
         # #3234: storage-api /storage/fetch legt (Stand #3230) nur unverschluesselt ab. Nie still
         # unverschluesselt speichern, was verschluesselt gewollt war.
@@ -3560,7 +3519,7 @@ async def codepilot_ask_human(
 
             wait_result = await call_comm_api(
                 "GET",
-                f"/api/v1/telegram/interventions/{_seg(request_id)}/wait",
+                f"/api/v1/telegram/interventions/{request_id}/wait",
                 params={"timeout": poll_timeout},
                 timeout=poll_timeout + 10,
             )
@@ -5017,7 +4976,7 @@ async def content_sections_get(
 ) -> Any:
     return await call_content_api(
         "GET",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}",
+        f"/api/v1/posts/{post_id}/sections/{section_id}",
     )
 
 
@@ -5156,7 +5115,7 @@ async def content_sections_reply(
     try:
         return await call_content_api(
             "POST",
-            f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/reply",
+            f"/api/v1/posts/{post_id}/sections/{section_id}/reply",
             json_body=body,
         )
     except RuntimeError as exc:
@@ -5196,7 +5155,7 @@ async def content_sections_pass(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/pass",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/pass",
         json_body={"grund": grund or ""},
     )
 
@@ -5241,7 +5200,7 @@ async def content_sections_reihum(
         body["text"] = text
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/reihum",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/reihum",
         json_body=body,
     )
 
@@ -5259,7 +5218,7 @@ async def content_sections_reihum(
 async def content_sections_private_reply(post_id: int, section_id: str, text: str) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/private-replies",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/private-replies",
         json_body={"text": text},
     )
 
@@ -5274,7 +5233,7 @@ async def content_sections_private_reply(post_id: int, section_id: str, text: st
 )
 async def content_sections_private_replies(post_id: int, section_id: str) -> Any:
     return await call_content_api(
-        "GET", f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/private-replies",
+        "GET", f"/api/v1/posts/{post_id}/sections/{section_id}/private-replies",
     )
 
 
@@ -5326,7 +5285,7 @@ async def content_sections_patch(
         body["status"] = status
     ergebnis = await call_content_api(
         "PATCH",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}",
+        f"/api/v1/posts/{post_id}/sections/{section_id}",
         json_body=body,
     )
     from auth import current_caller_verified_agent
@@ -5479,7 +5438,7 @@ async def content_sections_decline(
         body["reason"] = reason
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/decline",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/decline",
         json_body=body,
     )
 
@@ -5545,7 +5504,7 @@ async def content_sections_vote(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/vote",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/vote",
         json_body={"choice": choice},
     )
 
@@ -5586,7 +5545,7 @@ async def content_sections_handoff(
         body["reason"] = reason
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/handoff",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/handoff",
         json_body=body,
     )
 
@@ -5623,7 +5582,7 @@ async def content_sections_approve(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/approve",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/approve",
         json_body={},
     )
 
@@ -5664,7 +5623,7 @@ async def content_sections_resolve(
         body["note"] = note
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/resolve",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/resolve",
         json_body=body,
     )
 
@@ -5698,7 +5657,7 @@ async def content_sections_timeout(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/timeout",
+        f"/api/v1/posts/{post_id}/sections/{section_id}/timeout",
         json_body={},
     )
 
@@ -5831,7 +5790,7 @@ async def content_field_map(
 ) -> Dict[str, Any]:
     return await call_content_api(
         "GET",
-        f"/api/v1/field_map?scope=post:{post_id}&detail={urllib.parse.quote(str(detail), safe='')}",
+        f"/api/v1/field_map?scope=post:{post_id}&detail={detail}",
     )
 
 
@@ -5936,7 +5895,7 @@ async def content_renew_claim(
         body["ttl"] = ttl
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/claims/{_seg(claim_id)}/renew",
+        f"/api/v1/posts/{post_id}/claims/{claim_id}/renew",
         json_body=body,
     )
 
@@ -5963,7 +5922,7 @@ async def content_release_claim(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/claims/{_seg(claim_id)}/release",
+        f"/api/v1/posts/{post_id}/claims/{claim_id}/release",
     )
 
 
@@ -6263,7 +6222,7 @@ async def content_stories_get(
     auto_generate: bool = True,
 ) -> Dict[str, Any]:
     params = _clean_params(language=language, auto_generate=auto_generate)
-    return await call_content_api("GET", f"/api/v1/stories/{_seg(story_group)}", params=params)
+    return await call_content_api("GET", f"/api/v1/stories/{story_group}", params=params)
 
 
 @content_mcp.tool(
@@ -6279,7 +6238,7 @@ async def content_stories_get(
 async def content_stories_languages(
     story_group: str,
 ) -> Dict[str, Any]:
-    return await call_content_api("GET", f"/api/v1/stories/{_seg(story_group)}/languages")
+    return await call_content_api("GET", f"/api/v1/stories/{story_group}/languages")
 
 
 @content_mcp.tool(
@@ -6390,7 +6349,7 @@ async def content_stories_update(
         scenes=scenes,
     )
     params = {"language": language}
-    return await call_content_api("PUT", f"/api/v1/stories/{_seg(story_group)}", json_body=body, params=params)
+    return await call_content_api("PUT", f"/api/v1/stories/{story_group}", json_body=body, params=params)
 
 
 @content_mcp.tool(
@@ -6413,7 +6372,7 @@ async def content_stories_generate_languages(
 ) -> Dict[str, Any]:
     return await call_content_api(
         "POST",
-        f"/api/v1/stories/{_seg(story_group)}/generate-languages",
+        f"/api/v1/stories/{story_group}/generate-languages",
         json_body={"languages": languages, "force_refresh": force_refresh},
     )
 
@@ -6487,7 +6446,7 @@ async def content_collections_tree() -> List[Dict[str, Any]]:
     """,
 )
 async def content_collections_get(slug: str) -> Dict[str, Any]:
-    return await call_content_api("GET", f"/api/v1/collections/{_seg(slug)}")
+    return await call_content_api("GET", f"/api/v1/collections/{slug}")
 
 
 @content_mcp.tool(
@@ -8421,7 +8380,7 @@ async def knowledge_collection_list(
         params["has_3d"] = has_3d
     return await call_knowledge_api(
         "GET",
-        f"/api/v1/knowledge/collection/{_seg(collection_id)}",
+        f"/api/v1/knowledge/collection/{collection_id}",
         params=params,
     )
 
@@ -8451,7 +8410,7 @@ async def knowledge_collection_summary(
         params["tenant_id"] = tenant_id
     return await call_knowledge_api(
         "GET",
-        f"/api/v1/knowledge/collection/{_seg(collection_id)}/summary",
+        f"/api/v1/knowledge/collection/{collection_id}/summary",
         params=params,
     )
 
@@ -8490,7 +8449,7 @@ async def knowledge_collection_ask(
         params["tenant_id"] = tenant_id
     return await call_knowledge_api(
         "POST",
-        f"/api/v1/knowledge/collection/{_seg(collection_id)}/ask",
+        f"/api/v1/knowledge/collection/{collection_id}/ask",
         params=params,
         json_body={
             "question": question,
@@ -8542,7 +8501,7 @@ async def knowledge_species_list(
 async def knowledge_species_get(binom: str) -> Dict[str, Any]:
     return await call_knowledge_api(
         "GET",
-        f"/api/v1/knowledge/species/{_seg(binom)}",
+        f"/api/v1/knowledge/species/{binom}",
     )
 
 
@@ -8667,7 +8626,7 @@ async def log_session_logs(
     if search:
         params["search"] = search
     return await call_log_api(
-        "GET", f"/api/v1/sessions/{_seg(session_id)}/logs", params=params,
+        "GET", f"/api/v1/sessions/{session_id}/logs", params=params,
     )
 
 
@@ -8677,7 +8636,7 @@ async def log_session_logs(
                 "counts, last_seen).",
 )
 async def log_session_get(session_id: str) -> Any:
-    return await call_log_api("GET", f"/api/v1/sessions/{_seg(session_id)}")
+    return await call_log_api("GET", f"/api/v1/sessions/{session_id}")
 
 
 @log_mcp.tool(
@@ -8732,7 +8691,7 @@ async def log_push(
 ) -> Any:
     return await call_log_api(
         "POST",
-        f"/api/v1/sessions/{_seg(session_id)}/logs",
+        f"/api/v1/sessions/{session_id}/logs",
         json_body=entries,
     )
 
@@ -8743,7 +8702,7 @@ async def log_push(
 )
 async def log_session_profiling(session_id: str) -> Any:
     return await call_log_api(
-        "GET", f"/api/v1/sessions/{_seg(session_id)}/profiling",
+        "GET", f"/api/v1/sessions/{session_id}/profiling",
     )
 
 
@@ -10525,16 +10484,9 @@ async def comm_send_message(
 # --- WhatsApp group text (Issue #2440) ---
 
 
-class GroupImageAttachment(BaseModel):
-    """Ein Bild für die Gruppe, wie comm es annimmt (`GroupImageRef`)."""
-    model_config = ConfigDict(extra="forbid")
-    storage_id: Annotated[int, Field(gt=0)]
-    kind: Literal["image"]
-
-
 @comm_mcp.tool(
     name="whatsapp_send_group_message",
-    description="""Send explicitly requested text, optionally with one image, to an authorized WhatsApp group.
+    description="""Send explicitly requested text to an authorized WhatsApp group.
 
     group_token: opaque grp-... token from a received group message; never a JID.
     body: message text, 1..4096 characters.
@@ -10544,12 +10496,7 @@ class GroupImageAttachment(BaseModel):
         even if its text is identical. Same key with changed text/quote fails.
     in_reply_to: optional wa-api inbox message.id from the SAME group; not the
         protocol ID, queue ID, attachment ID or group token.
-    attachment: optional ONE image for the group: {"storage_id": <int>, "kind": "image"}.
-        PNG or JPEG from Storage that you may read (your own upload or shared
-        with you). With an image, body is the caption (0..1024 characters; may
-        be empty). Comm reads the file with your rights; no URLs.
-    attachments: unsupported list form; use `attachment`. A non-empty list is
-        rejected without sending text.
+    attachments: unsupported; a non-empty list is rejected without sending text.
 
     Comm derives owner, agent, source and account from the authenticated caller
     and server configuration and checks the per-group send allowlist. This tool
@@ -10563,11 +10510,10 @@ class GroupImageAttachment(BaseModel):
 )
 async def comm_whatsapp_send_group_message(
     group_token: Annotated[str, Field(min_length=4, max_length=32, pattern=r"^grp-[A-Z0-9]+$")],
-    body: Annotated[str, Field(min_length=0, max_length=4096)],
+    body: Annotated[str, Field(min_length=1, max_length=4096)],
     request_key: Annotated[str, Field(min_length=8, max_length=200, pattern=r"^[\x21-\x7e]+$")],
     in_reply_to: Optional[Annotated[str, Field(max_length=128)]] = None,
     attachments: Optional[List[Dict[str, Any]]] = None,
-    attachment: Optional[GroupImageAttachment] = None,
 ) -> Dict[str, Any]:
     from auth import current_caller_jwt, current_caller_verified_agent
 
@@ -10575,9 +10521,7 @@ async def comm_whatsapp_send_group_message(
     if not current_caller_jwt() or not current_caller_verified_agent():
         raise ValueError("agent_identity_required")
     if attachments:
-        raise ValueError("group_media_not_supported: use attachment={storage_id, kind: 'image'}")
-    if attachment is None and not body.strip():
-        raise ValueError("empty_body")
+        raise ValueError("group_media_not_supported")
     payload: Dict[str, Any] = {
         "group_token": group_token,
         "body": body,
@@ -10585,8 +10529,6 @@ async def comm_whatsapp_send_group_message(
     }
     if in_reply_to is not None:
         payload["in_reply_to"] = in_reply_to
-    if attachment is not None:
-        payload["attachment"] = {"storage_id": attachment.storage_id, "kind": attachment.kind}
     return await call_comm_api("POST", "/api/v1/whatsapp/group-send", json_body=payload)
 
 
@@ -10696,7 +10638,7 @@ async def comm_whatsapp_set_profile_picture(
 )
 async def comm_whatsapp_get_profile_picture_operation(operation_id: str) -> Dict[str, Any]:
     return await call_comm_api(
-        "GET", f"/api/v1/whatsapp/profile-picture-operations/{_seg(operation_id)}",
+        "GET", f"/api/v1/whatsapp/profile-picture-operations/{operation_id}",
     )
 
 
@@ -10800,7 +10742,7 @@ async def comm_ask_human(
             poll_timeout = max(1, min(max_poll, int(remaining)))
             wait_result = await call_comm_api(
                 "GET",
-                f"/api/v1/telegram/interventions/{_seg(request_id)}/wait",
+                f"/api/v1/telegram/interventions/{request_id}/wait",
                 params={"timeout": poll_timeout},
                 timeout=poll_timeout + 10,
             )
@@ -10990,32 +10932,20 @@ async def comm_incoming_messages(
     """,
 )
 async def comm_telegram_get_file(file_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/telegram/files/{_seg(file_id)}")
+    return await call_comm_api("GET", f"/api/v1/telegram/files/{file_id}")
 
 
 _ANHANG_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANHANG_DATEI_MAX = 5 * 1024 * 1024
 
 
-_SIGNATUR_FELDER = ("exp", "kid", "sig", "tenant", "scope")
-
-
-def _anhang_abruf(url: str) -> Optional[httpx.URL]:
-    """#4721: Aus dem von comm signierten Link nur Objekt-ID und Signatur nehmen und
-    beim eigenen Storage (STORAGE_API_BASE) holen. storage-api signiert `id:exp:kid`,
-    nicht Host oder Pfad (storage/signing.py). So holt das Gateway nie von einem
-    fremden Host, auch wenn comm die öffentliche Adresse der Instanz nennt (P3:
-    öffentlich https://…/svc/storage, intern http://127.0.0.1:8002)."""
+def _anhang_objekt_id(url: str) -> Optional[int]:
+    """Objekt-ID aus einem signierten `/storage/media/<id>`-Link, sonst None."""
     try:
-        u = httpx.URL(url)
+        teil = httpx.URL(url).path.rstrip("/").rsplit("/", 1)[-1]
     except Exception:  # noqa: BLE001
         return None
-    pfad = u.path.rstrip("/")
-    teil = pfad.rsplit("/", 1)[-1]
-    if not teil.isdigit() or not pfad.endswith(f"/storage/media/{teil}") or not u.params.get("sig"):
-        return None
-    params = {k: u.params[k] for k in _SIGNATUR_FELDER if u.params.get(k)}
-    return httpx.URL(f"{STORAGE_API_BASE.rstrip('/')}/storage/media/{teil}", params=params)
+    return int(teil) if teil.isdigit() else None
 
 
 @comm_mcp.tool(
@@ -11041,15 +10971,16 @@ async def comm_attachment_get(attachment_id: str, max_px: int = 1568):
         return {"attachment_id": attachment_id, "error": "invalid_attachment_id"}
     max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
     # comm prüft die Zustellung an genau diesen Agenten (Aufrufer-JWT) und signiert selbst.
-    info = await call_comm_api("GET", f"/api/v1/attachments/{_seg(attachment_id)}",
+    info = await call_comm_api("GET", f"/api/v1/attachments/{attachment_id}",
                                params={"mode": "signed_url"})
     url = str((info or {}).get("url") or "")
-    abruf = _anhang_abruf(url)
-    if abruf is None:
+    objekt = _anhang_objekt_id(url)
+    if not url or objekt is None or not _media_view_url_ok(url, objekt):
         return {"attachment_id": attachment_id, "error": "unexpected_media_url"}
     mime = str(info.get("mime_type") or "").lower()
     name = info.get("filename") or ""
     ansehbar = mime.startswith("image/") or mime.startswith("video/") or mime == "application/pdf"
+    abruf = httpx.URL(url)
     if ansehbar:
         # comm nennt keine Maße: begrenzt wird die Höhe (wie media_view bei PDFs).
         abruf = abruf.copy_merge_params(_media_view_params({}, max_px))
@@ -11092,7 +11023,7 @@ async def comm_attachment_get(attachment_id: str, max_px: int = 1568):
     ),
 )
 async def comm_discord_guild_info(guild_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/discord/guild/{_seg(guild_id)}/info")
+    return await call_comm_api("GET", f"/api/v1/discord/guild/{guild_id}/info")
 
 
 @comm_mcp.tool(
@@ -11107,7 +11038,7 @@ async def comm_discord_guild_info(guild_id: str) -> Dict[str, Any]:
 )
 async def comm_discord_channels_list(guild_id: str) -> List[Dict[str, Any]]:
     return await call_comm_api(
-        "GET", f"/api/v1/discord/guild/{_seg(guild_id)}/channels",
+        "GET", f"/api/v1/discord/guild/{guild_id}/channels",
     )
 
 
@@ -11125,7 +11056,7 @@ async def comm_discord_channels_list(guild_id: str) -> List[Dict[str, Any]]:
 )
 async def comm_discord_roles_list(guild_id: str) -> List[Dict[str, Any]]:
     return await call_comm_api(
-        "GET", f"/api/v1/discord/guild/{_seg(guild_id)}/roles",
+        "GET", f"/api/v1/discord/guild/{guild_id}/roles",
     )
 
 
@@ -11163,7 +11094,7 @@ async def comm_discord_channel_create(
         permission_overwrites=permission_overwrites, nsfw=nsfw,
     )
     return await call_comm_api(
-        "POST", f"/api/v1/discord/guild/{_seg(guild_id)}/channels", json_body=body,
+        "POST", f"/api/v1/discord/guild/{guild_id}/channels", json_body=body,
     )
 
 
@@ -11189,7 +11120,7 @@ async def comm_discord_role_create(
         "hoist": hoist, "mentionable": mentionable,
     }
     return await call_comm_api(
-        "POST", f"/api/v1/discord/guild/{_seg(guild_id)}/roles", json_body=body,
+        "POST", f"/api/v1/discord/guild/{guild_id}/roles", json_body=body,
     )
 
 
@@ -11217,7 +11148,7 @@ async def comm_discord_permission_overwrite(
     }
     return await call_comm_api(
         "PUT",
-        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/permissions",
+        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/permissions",
         json_body=body,
     )
 
@@ -11238,7 +11169,7 @@ async def comm_discord_channel_message_send(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "POST",
-        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/messages",
+        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/messages",
         json_body={"content": content},
     )
 
@@ -11257,7 +11188,7 @@ async def comm_discord_message_pin(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "PUT",
-        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/pins/{_seg(message_id)}",
+        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/pins/{message_id}",
     )
 
 
@@ -11275,7 +11206,7 @@ async def comm_discord_message_unpin(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "DELETE",
-        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/pins/{_seg(message_id)}",
+        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/pins/{message_id}",
     )
 
 
@@ -11301,7 +11232,7 @@ async def comm_discord_thread_create(
     }
     return await call_comm_api(
         "POST",
-        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/threads",
+        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/threads",
         json_body=body,
     )
 
@@ -11326,7 +11257,7 @@ async def comm_discord_members_list(
 ) -> List[Dict[str, Any]]:
     params = _clean_params(limit=limit, after=after)
     return await call_comm_api(
-        "GET", f"/api/v1/discord/guild/{_seg(guild_id)}/members", params=params,
+        "GET", f"/api/v1/discord/guild/{guild_id}/members", params=params,
     )
 
 
@@ -11377,7 +11308,7 @@ async def comm_message_history(
     ),
 )
 async def comm_message_status(message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/messages/{_seg(message_id)}/status")
+    return await call_comm_api("GET", f"/api/v1/messages/{message_id}/status")
 
 
 @comm_mcp.tool(
@@ -11411,7 +11342,7 @@ async def comm_scheduled_list(include_terminal: bool = False, limit: int = 50) -
     ),
 )
 async def comm_scheduled_cancel(scheduled_id: str) -> Dict[str, Any]:
-    return await call_comm_api("DELETE", f"/api/scheduled/{_seg(scheduled_id)}")
+    return await call_comm_api("DELETE", f"/api/scheduled/{scheduled_id}")
 
 
 @comm_mcp.tool(
@@ -11460,7 +11391,7 @@ async def comm_gmail_list_messages(
         params["query"] = query
     if nur_kopf:
         params["nur_kopf"] = "true"
-    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/messages", params=params)
+    return await call_comm_api("GET", f"/api/v1/gmail/{source}/messages", params=params)
 
 
 @comm_mcp.tool(
@@ -11511,7 +11442,7 @@ async def comm_gmail_search_all(
     ),
 )
 async def comm_gmail_get_message(source: str, message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/messages/{_seg(message_id)}")
+    return await call_comm_api("GET", f"/api/v1/gmail/{source}/messages/{message_id}")
 
 
 # ── Outlook / Microsoft 365 — NUR LESEND (Steward/David #19, Cloud #1455) ──
@@ -11627,7 +11558,7 @@ async def comm_gmail_get_attachment(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "GET",
-        f"/api/v1/gmail/{_seg(source)}/messages/{_seg(message_id)}/attachments/{_seg(attachment_id)}",
+        f"/api/v1/gmail/{source}/messages/{message_id}/attachments/{attachment_id}",
     )
 
 
@@ -11859,7 +11790,7 @@ async def comm_gmail_latest(source: str, query: str = "") -> Dict[str, Any]:
     # the dict argument so httpx handles URL-encoding and so the URL
     # query string survives _fetch_json's request-building.
     params: Optional[Dict[str, Any]] = {"query": query} if query else None
-    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/latest", params=params)
+    return await call_comm_api("GET", f"/api/v1/gmail/{source}/latest", params=params)
 
 
 @comm_mcp.tool(
@@ -11907,7 +11838,7 @@ async def comm_gmail_send(
         json_body["reply_to"] = reply_to
     if attachments:
         json_body["attachments"] = attachments
-    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/send", json_body=json_body)
+    return await call_comm_api("POST", f"/api/v1/gmail/{source}/send", json_body=json_body)
 
 
 @comm_mcp.tool(
@@ -11915,7 +11846,7 @@ async def comm_gmail_send(
     description="Mark a Gmail message as read.",
 )
 async def comm_gmail_mark_read(source: str, message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/mark-read/{_seg(message_id)}")
+    return await call_comm_api("POST", f"/api/v1/gmail/{source}/mark-read/{message_id}")
 
 
 @comm_mcp.tool(
@@ -11923,7 +11854,7 @@ async def comm_gmail_mark_read(source: str, message_id: str) -> Dict[str, Any]:
     description="Mark a Gmail message as unread.",
 )
 async def comm_gmail_mark_unread(source: str, message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/mark-unread/{_seg(message_id)}")
+    return await call_comm_api("POST", f"/api/v1/gmail/{source}/mark-unread/{message_id}")
 
 
 # ---------------------------------------------------------------------------
@@ -12758,7 +12689,7 @@ async def cloud_set_status(
     next: str = "",
 ) -> Dict[str, Any]:
     return await call_cloud_api(
-        "POST", f"/api/agents/{_seg(session_name)}/status",
+        "POST", f"/api/agents/{session_name}/status",
         json_body={"state": state, "summary": summary, "task_id": task_id, "next": next},
     )
 
@@ -12774,7 +12705,7 @@ async def cloud_set_status(
     ),
 )
 async def cloud_get_status(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/agents/{_seg(session_name)}/status")
+    return await call_cloud_api("GET", f"/api/agents/{session_name}/status")
 
 
 @cloud_mcp.tool(
@@ -12792,7 +12723,7 @@ async def cloud_get_status(session_name: str) -> Dict[str, Any]:
     ),
 )
 async def cloud_turn_initiator(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/sessions/{_seg(session_name)}/initiator")
+    return await call_cloud_api("GET", f"/api/sessions/{session_name}/initiator")
 
 
 @cloud_mcp.tool(
@@ -12862,7 +12793,7 @@ async def cloud_browser_anfrage(art: str, grund: str, selector: str = "", adress
     ),
 )
 async def cloud_browser_ergebnis(request_id: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/browser/requests/{_seg(request_id)}")
+    return await call_cloud_api("GET", f"/api/browser/requests/{request_id}")
 
 
 @cloud_mcp.tool(
@@ -13008,7 +12939,7 @@ async def cloud_geraet_aufruf(methode: str, parameter: Optional[Dict[str, Any]] 
     description="Ergebnis eines geraet_aufruf, der mit status=offen zurueckkam (nur dein eigener Aufruf).",
 )
 async def cloud_geraet_ergebnis(aufruf_id: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/agents/self/geraet-aufrufe/{_seg(aufruf_id)}", timeout=40.0)
+    return await call_cloud_api("GET", f"/api/agents/self/geraet-aufrufe/{aufruf_id}", timeout=40.0)
 
 
 @cloud_mcp.tool(
@@ -13044,7 +12975,7 @@ async def cloud_browser_freigabe_beenden(sitzung: str = "aktiv") -> Dict[str, An
     description="Read the current screen content of any agent's tmux session across all servers. Returns plain text, no ANSI codes.",
 )
 async def cloud_read_session(session_name: str, lines: int = 50) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/agents/read/{_seg(session_name)}", params={"lines": lines})
+    return await call_cloud_api("GET", f"/api/agents/read/{session_name}", params={"lines": lines})
 
 
 @cloud_mcp.tool(
@@ -13066,7 +12997,7 @@ async def cloud_read_history(
 ) -> Dict[str, Any]:
     return await call_cloud_api(
         "GET",
-        f"/api/sessions/{_seg(session_name)}/history",
+        f"/api/sessions/{session_name}/history",
         params={"before": before, "limit": limit, "requester": from_session},
     )
 
@@ -13096,7 +13027,7 @@ async def cloud_history_export(
 ) -> Dict[str, Any]:
     return await call_cloud_api(
         "GET",
-        f"/api/sessions/{_seg(session_name)}/history/export",
+        f"/api/sessions/{session_name}/history/export",
         params={"since": since, "until": until, "format": format, "tools": tools,
                 "thinking": 1 if thinking else 0, "deliver": deliver or "auto",
                 "requester": from_session},
@@ -13125,7 +13056,7 @@ async def cloud_history_activity(
 ) -> Dict[str, Any]:
     return await call_cloud_api(
         "GET",
-        f"/api/sessions/{_seg(session_name)}/history/activity",
+        f"/api/sessions/{session_name}/history/activity",
         params={"since": since, "until": until, "requester": from_session},
         timeout=90,
     )
@@ -13196,7 +13127,7 @@ async def cloud_inbox(session_name: str, msg_id: str = "") -> Dict[str, Any]:
     if (msg_id or "").strip():
         from urllib.parse import quote
         return await call_cloud_api("GET", f"/api/agents/self/eingang/{quote(msg_id.strip(), safe='')}")
-    return await call_cloud_api("GET", f"/api/agents/inbox/{_seg(session_name)}")
+    return await call_cloud_api("GET", f"/api/agents/inbox/{session_name}")
 
 
 @cloud_mcp.tool(
@@ -13287,7 +13218,7 @@ async def cloud_create_session(
         body["ttl_hours"] = ttl_hours
     if claude_md_source:
         body["claude_md_source"] = claude_md_source
-    result = await _cloud_antwort("POST", "/api/sessions", json_body=body)   # #4712 N1
+    result = await call_cloud_api("POST", "/api/sessions", json_body=body)
     return await _with_project(result, name, project_id)
 
 
@@ -13351,7 +13282,7 @@ async def cloud_clone_session(
         body["ttl_hours"] = ttl_hours
     if tenant_id:
         body["tenant_id"] = tenant_id
-    result = await _cloud_antwort("POST", _sitzung_pfad(source, "clone"), json_body=body)   # #4712 M1, N1
+    result = await call_cloud_api("POST", f"/api/sessions/{source}/clone", json_body=body)
     return await _with_project(result, new_name, project_id)
 
 
@@ -13361,11 +13292,11 @@ async def _with_project(result: Any, name: str, project_id: str) -> Any:
     Separate call on purpose: PUT /api/sessions/{name}/project runs the same
     owner gate as in the portal (owner of the target project, agent visible to
     them). A failed assignment does not undo the agent; it is reported."""
-    if not project_id or not isinstance(result, dict) or result.get("error") or _ist_fehler(result):
+    if not project_id or not isinstance(result, dict) or result.get("error"):
         return result
     try:
         result["project"] = await call_cloud_api(
-            "PUT", _sitzung_pfad(name, "project"), json_body={"project_id": project_id})   # #4712 M1
+            "PUT", f"/api/sessions/{name}/project", json_body={"project_id": project_id})
     except Exception as e:  # noqa: BLE001
         result["project"] = {"error": f"project assignment failed: {e}"}
     return result
@@ -13414,9 +13345,7 @@ async def cloud_agent_projects_update(project_id: str, name: str = "", parent_id
         body["parent_id"] = "" if parent_id == "-" else parent_id
     if not body:
         return {"error": "nothing to change: pass name and/or parent_id"}
-    # #4712 M1: die ID ist ein Pfadsegment, "../x?" trifft keinen anderen Weg
-    return await _cloud_antwort("PATCH", "/api/projects/" + urllib.parse.quote(str(project_id), safe=""),
-                                json_body=body)
+    return await call_cloud_api("PATCH", f"/api/projects/{project_id}", json_body=body)
 
 
 @cloud_mcp.tool(
@@ -13429,7 +13358,7 @@ async def cloud_agent_projects_update(project_id: str, name: str = "", parent_id
     ),
 )
 async def cloud_session_set_project(session_name: str, project_id: str = "") -> Dict[str, Any]:
-    return await _cloud_antwort("PUT", _sitzung_pfad(session_name, "project"),   # #4712 M1
+    return await call_cloud_api("PUT", f"/api/sessions/{session_name}/project",
                                 json_body={"project_id": project_id or None})
 
 
@@ -13463,8 +13392,17 @@ async def cloud_session_set_assignment(
                  ("tenant_id", tenant_id), ("project_id", project_id)):
         if v is not None:
             body[k] = v
-    # Die Begruendung steht im Rumpf; ohne sie raet der Agent (_cloud_antwort). #4712 M1: Pfadsegment.
-    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "zuordnung"), json_body=body)
+    try:
+        return await call_cloud_api("POST", f"/api/sessions/{session_name}/zuordnung",
+                                    json_body=body)
+    except httpx.HTTPStatusError as e:
+        # Die Begruendung steht im Rumpf; ohne sie raet der Agent.
+        try:
+            detail = e.response.json()
+        except Exception:
+            detail = {"error": e.response.text[:300]}
+        return {"status": e.response.status_code,
+                **(detail if isinstance(detail, dict) else {"detail": detail})}
 
 
 @cloud_mcp.tool(
@@ -13485,15 +13423,7 @@ async def cloud_session_set_assignment(
     ),
 )
 async def cloud_self_restart(session_name: str) -> Dict[str, Any]:
-    """#4712 M2 (Cloud-Security, 6682/I4): Ein Agent startet hiermit nur sich selbst neu, wie session_rename. Fuer
-    fremde Agenten gibt es session_restart mit eigenem Recht. Menschen: cloud-api entscheidet am JWT."""
-    from auth import current_caller_verified_agent
-    ich = current_caller_verified_agent()
-    if ich and (session_name or "") != ich:
-        return {"status": "error", "error": "nur_eigener_name",
-                "message": f"self_restart startet nur dich selbst neu ('{ich}'), nicht '{session_name}'. "
-                           "Fuer andere Agenten gibt es session_restart."}
-    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"))
+    return await call_cloud_api("POST", f"/api/sessions/{session_name}/restart")
 
 
 @cloud_mcp.tool(
@@ -13612,7 +13542,7 @@ async def cloud_create_pool(
     description="Delete a session pool and kill all its instances.",
 )
 async def cloud_delete_pool(name: str) -> Dict[str, Any]:
-    return await call_cloud_api("DELETE", f"/api/pools/{_seg(name)}")
+    return await call_cloud_api("DELETE", f"/api/pools/{name}")
 
 
 @cloud_mcp.tool(
@@ -13636,7 +13566,7 @@ async def cloud_pool_config(
         body["idle_timeout_minutes"] = idle_timeout_minutes
     if pool_public is not None:
         body["pool_public"] = bool(pool_public)   # #1617: anonyme Widget-Belegung je Pool
-    return await call_cloud_api("PATCH", f"/api/pools/{_seg(name)}/config", json_body=body)
+    return await call_cloud_api("PATCH", f"/api/pools/{name}/config", json_body=body)
 
 
 @cloud_mcp.tool(
@@ -13652,7 +13582,7 @@ async def cloud_acquire_pool(
     user_id: str = "",
 ) -> Dict[str, Any]:
     return await call_cloud_api(
-        "POST", f"/api/pools/{_seg(pool_name)}/acquire",
+        "POST", f"/api/pools/{pool_name}/acquire",
         json_body={"user_id": user_id},
     )
 
@@ -13668,7 +13598,7 @@ async def cloud_release_pool(
     pool_name: str,
     instance_name: str,
 ) -> Dict[str, Any]:
-    return await call_cloud_api("POST", f"/api/pools/{_seg(pool_name)}/release/{_seg(instance_name)}")
+    return await call_cloud_api("POST", f"/api/pools/{pool_name}/release/{instance_name}")
 
 
 @cloud_mcp.tool(
@@ -13683,7 +13613,7 @@ async def cloud_release_pool(
     ),
 )
 async def cloud_pool_get_collection_subscriptions(pool_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/pools/{_seg(pool_name)}/collection-subscriptions")
+    return await call_cloud_api("GET", f"/api/pools/{pool_name}/collection-subscriptions")
 
 
 @cloud_mcp.tool(
@@ -13701,7 +13631,7 @@ async def cloud_pool_set_collection_subscriptions(
     collection_ids: List[int],
 ) -> Dict[str, Any]:
     return await call_cloud_api(
-        "POST", f"/api/pools/{_seg(pool_name)}/collection-subscriptions",
+        "POST", f"/api/pools/{pool_name}/collection-subscriptions",
         json_body={"collection_ids": list(collection_ids)},
     )
 
@@ -13719,7 +13649,7 @@ async def cloud_pool_set_collection_subscriptions(
     ),
 )
 async def cloud_session_lifecycle(session_name: str) -> Dict[str, Any]:
-    return await _cloud_antwort("GET", _sitzung_pfad(session_name, "lifecycle"))   # #4712 M1
+    return await call_cloud_api("GET", f"/api/sessions/{session_name}/lifecycle")
 
 
 @cloud_mcp.tool(
@@ -13792,7 +13722,7 @@ async def cloud_session_config(
         body["codex_laufart"] = codex_laufart
         if neu_starten:
             body["restart"] = True
-    antwort = await _cloud_antwort("PATCH", _sitzung_pfad(session_name, "config"), json_body=body)   # #4712
+    antwort = await call_cloud_api("PATCH", f"/api/sessions/{session_name}/config", json_body=body)
     if (pinned_resume_session_id is not None and isinstance(antwort, dict)
             and antwort.get("action") == "updated" and "pinned_resume_session_id" not in antwort):
         antwort["hinweis"] = ("Pin gesetzt; den alten Wert meldet erst cloud-api ab #3786. "
@@ -13826,7 +13756,7 @@ async def cloud_session_config_bulk(
         body["model"] = model
     if effort is not None:
         body["effort"] = effort
-    return await _cloud_antwort("POST", "/api/konfig-sammel", json_body=body)   # #4712 N1
+    return await call_cloud_api("POST", "/api/konfig-sammel", json_body=body)
 
 
 # ── MCP-Zuweisung + Neustart als Werkzeuge (Steward/David, 2026-08-28) ──────
@@ -13845,7 +13775,7 @@ async def cloud_session_config_bulk(
     ),
 )
 async def cloud_session_mcp_servers(session_name: str) -> Dict[str, Any]:
-    return await _cloud_antwort("GET", _sitzung_pfad(session_name, "mcp-servers"))   # #4712 M1
+    return await call_cloud_api("GET", f"/api/sessions/{session_name}/mcp-servers")
 
 
 @cloud_mcp.tool(
@@ -13860,8 +13790,7 @@ async def cloud_session_mcp_servers(session_name: str) -> Dict[str, Any]:
     ),
 )
 async def cloud_session_set_mcp_servers(session_name: str, servers: List[str]) -> Dict[str, Any]:
-    return await _cloud_antwort("PUT", _sitzung_pfad(session_name, "mcp-servers"),   # #4712 M1
-                                json_body={"servers": list(servers)})
+    return await call_cloud_api("PUT", f"/api/sessions/{session_name}/mcp-servers", json_body={"servers": list(servers)})
 
 
 @cloud_mcp.tool(
@@ -13873,7 +13802,7 @@ async def cloud_session_set_mcp_servers(session_name: str, servers: List[str]) -
     ),
 )
 async def cloud_session_restart(session_name: str) -> Dict[str, Any]:
-    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"))   # #4712 M1
+    return await call_cloud_api("POST", f"/api/sessions/{session_name}/restart")
 
 
 @cloud_mcp.tool(
@@ -13905,7 +13834,7 @@ async def cloud_session_rename(session_name: str, new_name: str) -> Dict[str, An
     if not neu or neu == ich:
         return {"status": "error", "error": "neuer_name_fehlt",
                 "message": "new_name fehlt oder ist dein jetziger Name."}
-    return await _cloud_antwort("POST", _sitzung_pfad(ich, "rename"), json_body={"new_name": neu},   # #4712
+    return await call_cloud_api("POST", f"/api/sessions/{ich}/rename", json_body={"new_name": neu},
                                 timeout=240.0)
 
 
@@ -13925,8 +13854,16 @@ async def cloud_session_rename(session_name: str, new_name: str) -> Dict[str, An
 async def cloud_session_delete(session_name: str, purge: bool = True) -> Dict[str, Any]:
     # #3695: Der Name wird ein Pfadsegment. Kodiert, damit "X/restart" oder "../x" nie einen
     # anderen Weg der cloud-api trifft. Die Rechte prueft allein cloud-api am JWT des Aufrufers.
-    return await _cloud_antwort("DELETE", _sitzung_pfad(session_name),
-                                params={"purge": "true" if purge else "false"})
+    pfad = "/api/sessions/" + urllib.parse.quote(str(session_name), safe="")
+    try:
+        return await call_cloud_api("DELETE", pfad, params={"purge": "true" if purge else "false"})
+    except httpx.HTTPStatusError as e:
+        try:
+            detail = e.response.json()
+        except Exception:
+            detail = {"error": e.response.text[:300]}
+        return {"status": e.response.status_code,
+                **(detail if isinstance(detail, dict) else {"detail": detail})}
 
 # ── #4324 (Alex 29.11.): Grundfunktionen per MCP wie im Portal ───────────────
 # Jedes Werkzeug ruft genau die Route, die das Portal ruft, mit dem JWT des Aufrufers (nie dem Gateway-
@@ -13938,33 +13875,6 @@ async def cloud_session_delete(session_name: str, purge: bool = True) -> Dict[st
 def _sitzung_pfad(name: str, zusatz: str = "") -> str:
     """Name als EIN Pfadsegment (#3695): "X/restart" oder "../x" trifft nie einen anderen Weg."""
     return "/api/sessions/" + urllib.parse.quote(str(name), safe="") + (f"/{zusatz}" if zusatz else "")
-
-
-def _ist_fehler(antwort: Any) -> bool:
-    """Eine von _cloud_antwort umgewandelte HTTP-Ablehnung ({status: 4xx/5xx, ...})."""
-    return isinstance(antwort, dict) and isinstance(antwort.get("status"), int) and antwort["status"] >= 400
-
-
-async def _cloud_antwort(method: str, pfad: str, *, json_body: Optional[Dict[str, Any]] = None,
-                         params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
-    """#4712 N1: call_cloud_api, ein HTTP-Fehler kommt als {status, ...Grund} zurueck statt als Ausnahme, damit
-    Aufrufer und Pruefungen den Ablehnungsgrund sehen (recht_fehlt, privat_konto, no_lifecycle_right ...). Nur
-    gesetzte Angaben gehen weiter; sonst gelten die Vorgaben von call_cloud_api wie bisher."""
-    kw: Dict[str, Any] = {}
-    if params is not None:
-        kw["params"] = params
-    if json_body is not None:
-        kw["json_body"] = json_body
-    if timeout is not None:
-        kw["timeout"] = timeout
-    try:
-        return await call_cloud_api(method, pfad, **kw)
-    except httpx.HTTPStatusError as e:
-        try:
-            detail = e.response.json()
-        except Exception:
-            detail = {"error": e.response.text[:300]}
-        return {"status": e.response.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
 
 
 def _nicht_selbst(session_name: str, werkzeug: str, statt: str) -> Optional[Dict[str, Any]]:
@@ -13980,11 +13890,19 @@ def _nicht_selbst(session_name: str, werkzeug: str, statt: str) -> Optional[Dict
 async def _verwaltung(method: str, session_name: str, zusatz: str, json_body: Optional[Dict[str, Any]] = None,
                       timeout: float = 180.0) -> Any:
     """Aufruf der Portal-Route; ein HTTP-Fehler kommt als {status, ...Grund} zurueck, nicht als Ausnahme."""
-    aus = await _cloud_antwort(method, _sitzung_pfad(session_name, zusatz), json_body=json_body, timeout=timeout)
-    if (zusatz == "stop-work" and _ist_fehler(aus) and aus["status"] in (404, 405)
-            and str(aus.get("detail") or "").lower() in ("not found", "method not allowed")):
-        aus["hinweis"] = "Die cloud-api dieses Knotens kennt stop-work noch nicht (ab #4324, 04eb958c)."
-    return aus
+    try:
+        return await call_cloud_api(method, _sitzung_pfad(session_name, zusatz), json_body=json_body,
+                                    timeout=timeout)
+    except httpx.HTTPStatusError as e:
+        try:
+            detail = e.response.json()
+        except Exception:
+            detail = {"error": e.response.text[:300]}
+        aus = {"status": e.response.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
+        if (zusatz == "stop-work" and e.response.status_code in (404, 405)
+                and str(aus.get("detail") or "").lower() in ("not found", "method not allowed")):
+            aus["hinweis"] = "Die cloud-api dieses Knotens kennt stop-work noch nicht (ab #4324, 04eb958c)."
+        return aus
 
 
 @cloud_mcp.tool(
@@ -14229,7 +14147,7 @@ async def conversation_get(
 ) -> Dict[str, Any]:
     params = {"include_body": "true" if include_body else "false"}
     return await call_conversation_api(
-        "GET", f"/api/v1/conversations/{_seg(conversation_id)}", params=params,
+        "GET", f"/api/v1/conversations/{conversation_id}", params=params,
     )
 
 
@@ -14254,7 +14172,7 @@ async def conversation_event(
     conversation_id: str, event_id: str,
 ) -> Dict[str, Any]:
     return await call_conversation_api(
-        "GET", f"/api/v1/conversations/{_seg(conversation_id)}/events/{_seg(event_id)}",
+        "GET", f"/api/v1/conversations/{conversation_id}/events/{event_id}",
     )
 
 
@@ -14343,7 +14261,7 @@ async def conversation_persons_list() -> Dict[str, Any]:
     """,
 )
 async def conversation_person_get(person_id: str) -> Dict[str, Any]:
-    return await call_conversation_api("GET", f"/api/v1/persons/{_seg(person_id)}")
+    return await call_conversation_api("GET", f"/api/v1/persons/{person_id}")
 
 
 @conversation_mcp.tool(
@@ -14362,7 +14280,7 @@ async def conversation_person_get(person_id: str) -> Dict[str, Any]:
 )
 async def conversation_person_threads(person_id: str) -> Dict[str, Any]:
     return await call_conversation_api(
-        "GET", f"/api/v1/persons/{_seg(person_id)}/threads",
+        "GET", f"/api/v1/persons/{person_id}/threads",
     )
 
 
@@ -14380,7 +14298,7 @@ async def conversation_person_threads(person_id: str) -> Dict[str, Any]:
 )
 async def conversation_actions_list(conversation_id: str) -> Dict[str, Any]:
     return await call_conversation_api(
-        "GET", f"/api/v1/conversations/{_seg(conversation_id)}/actions",
+        "GET", f"/api/v1/conversations/{conversation_id}/actions",
     )
 
 
@@ -14418,7 +14336,7 @@ async def conversation_dispatch(
         payload["parent_action_id"] = parent_action_id
     return await call_conversation_api(
         "POST",
-        f"/api/v1/conversations/{_seg(conversation_id)}/dispatch",
+        f"/api/v1/conversations/{conversation_id}/dispatch",
         json_body=payload,
     )
 
@@ -14841,7 +14759,7 @@ async def issue_stage_update(
 ) -> Dict[str, Any]:
     return await call_issue_api(
         "POST",
-        f"/api/v1/issues/{id}/stages/{_seg(stage)}",
+        f"/api/v1/issues/{id}/stages/{stage}",
         json_body=_clean_params(status=status, grund=grund, wartet_auf=wartet_auf),
     )
 
@@ -15227,44 +15145,20 @@ async def startup() -> None:
         logger.info("Started MCP session: %s", name)
 
 
-# #4646: So lange darf das Schliessen der Sitzungsverwalter beim Stopp dauern. Die Unit gibt 10 s
-# (TimeoutStopSec), uvicorn braucht davon bis zu 3 s (--timeout-graceful-shutdown); danach toetet systemd mit
-# SIGKILL. Dienstlokale Zeitgrenze.
-BEENDEN_FRIST_S = 5.0
-
-
-async def _sitzungen_schliessen(gestartet, frist: Optional[float] = None) -> list:
-    """Alle Sitzungsverwalter schliessen, zusammen hoechstens `frist` Sekunden (#4646). Nacheinander und in DIESER
-    Aufgabe: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie
-    geoeffnet hat (startup und shutdown laufen in der Lifespan-Aufgabe). Vorher ohne Frist: je Server ~2,5 s,
-    zusammen ueber der Stopp-Frist der Unit, und systemd beendete mit SIGKILL (01.12.2026 15:48:26Z, 16:00:08Z).
-    Rueckgabe: die Namen, die in der Frist nicht geschlossen wurden (WARNING, nicht still)."""
-    import asyncio as _asyncio
-    frist = BEENDEN_FRIST_S if frist is None else frist
-    offen = [name for name, _stack in gestartet]
-    try:
-        async with _asyncio.timeout(frist):
-            for name, stack in gestartet:
-                try:
-                    await stack.aclose()
-                    logger.info("Stopped MCP session: %s", name)
-                except Exception as e:
-                    logger.warning("Error stopping MCP %s: %s", name, e)
-                offen.remove(name)
-    except TimeoutError:
-        logger.warning("MCP-Sitzungen nach %.1f s nicht geschlossen, abgebrochen: %s", frist, ", ".join(offen))
-    return offen
-
-
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    """Sitzungsverwalter beim Stopp schliessen, nacheinander in dieser Aufgabe und mit Frist (#4646)."""
+    """Shut down session managers in reverse order."""
     try:
         import aufruf_protokoll as _ap
         _ap.protokoll().schreiben()          # offene Zaehler nicht verlieren (#2806)
     except Exception as e:
         logger.warning("aufruf-protokoll: beim Beenden nicht geschrieben: %s", e)
-    await _sitzungen_schliessen(list(reversed(_started_mcps)))
+    for name, stack in reversed(_started_mcps):
+        try:
+            await stack.aclose()
+            logger.info("Stopped MCP session: %s", name)
+        except Exception as e:
+            logger.warning("Error stopping MCP %s: %s", name, e)
 
 
 @app.get("/")

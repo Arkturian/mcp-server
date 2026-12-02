@@ -150,31 +150,3 @@ def test_status_preserves_unknown_and_partial_receipts(capture, monkeypatch):
     content = result[0] if isinstance(result, tuple) else result
     assert json.loads(content[0].text) == payload
     assert capture == ["GET"]
-
-
-# -- Bild (Alex 02.12.2026: Arkturian sendet ein Bild in die Kindergruppe) ------
-
-def test_attachment_image_is_forwarded(capture):
-    invoke({**ARGS, "body": "", "attachment": {"storage_id": 138099, "kind": "image"}})
-    method, url, kwargs = capture[0]
-    assert url.endswith("/api/v1/whatsapp/group-send")
-    assert kwargs["json_body"]["attachment"] == {"storage_id": 138099, "kind": "image"}
-    assert kwargs["json_body"]["body"] == ""
-
-
-def test_discovery_names_attachment():
-    tools = asyncio.run(server.comm_mcp.list_tools())
-    schema = next(t.inputSchema for t in tools if t.name == TOOL)
-    assert "attachment" in schema["properties"]
-
-
-@pytest.mark.parametrize("patch", [
-    {"attachment": {"storage_id": 0, "kind": "image"}},
-    {"attachment": {"storage_id": 1, "kind": "video"}},
-    {"attachment": {"storage_id": 1, "kind": "image", "url": "https://x"}},
-    {"body": "   "},
-])
-def test_bad_attachment_or_empty_text_does_not_send(capture, patch):
-    with pytest.raises(ToolError):
-        invoke({**ARGS, **patch})
-    assert not capture

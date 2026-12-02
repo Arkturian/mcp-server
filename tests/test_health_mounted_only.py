@@ -12,7 +12,7 @@ os.environ.setdefault("MCP_SERVERS", "cloud")
 import server  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
-_PROBEN = ("storage_kg_stats", "oneal_service_ping", "oneal_storage_kg_stats",
+_PROBEN = ("storage_service_health", "storage_kg_probe", "oneal_service_ping", "oneal_storage_kg_stats",
            "artrack_service_health", "content_service_health", "tree_service_health")
 
 
@@ -33,13 +33,13 @@ class HealthMountedOnlyTests(unittest.TestCase):
         self.assertEqual(out["status"], "healthy")
         mocks["oneal_storage_kg_stats"].assert_not_awaited()
         mocks["artrack_service_health"].assert_not_awaited()
-        self.assertEqual(set(out) - {"status"}, {"storage", "content", "tree"})
+        self.assertEqual(set(out) - {"status"}, {"storage", "storage_kg", "content", "tree"})  # storage_kg: #4826
         # Kundeninstanz: kein Betreibername in den Pruefungen (Cloud 18.11., P3 hielt es fuer ein Leck)
         self.assertFalse([k for k in out if "arkturian" in k])
 
     def test_runtime_error_wird_degraded_statt_500(self):
         mocks = _alle_gruen()
-        mocks["storage_kg_stats"] = AsyncMock(side_effect=RuntimeError("Upstream 401: Invalid API key"))
+        mocks["storage_service_health"] = AsyncMock(side_effect=RuntimeError("Upstream 401: Invalid API key"))
         with self.assertRaises(HTTPException) as ctx:
             self._lauf({"storage", "content"}, mocks)
         self.assertEqual(ctx.exception.status_code, 207)

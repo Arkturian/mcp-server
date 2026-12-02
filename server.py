@@ -1769,6 +1769,18 @@ async def storage_kg_health() -> Dict[str, Any]:
     return await call_storage_api("GET", "/storage/kg/health")
 
 
+# #4826: /health probt den Dienst und den Wissensgraphen getrennt. Bis dahin probte
+# es storage mit kg/stats; ohne OPENAI_API_KEY (jede Kundeninstanz) war storage
+# dauerhaft "fehler", obwohl der Dienst lief. Beide sind keine Werkzeuge.
+async def storage_service_health() -> Dict[str, Any]:
+    return await call_storage_api("GET", "/health")
+
+
+async def storage_kg_probe() -> Any:
+    from gesundheit_proben import wissensgraph_urteil
+    return wissensgraph_urteil(await call_storage_api("GET", "/storage/kg/health"))
+
+
 @storage_mcp.tool(
     name="kg_search",
     description="""Semantic text search across all storage objects.
@@ -15413,7 +15425,10 @@ def _health_probes() -> List[tuple]:
     probes = [
         # Neutral "storage" (Cloud 18.11.): auf Kundeninstanzen ist es deren eigene Storage;
         # "storage_arkturian" las P3 dort als Leck.
-        ("storage", "storage", storage_kg_stats),
+        # #4826: der Dienst ueber /health, der Wissensgraph eigens und nur, wo storage-api
+        # ihn eingerichtet meldet (gesundheit_proben.wissensgraph_urteil).
+        ("storage", "storage", storage_service_health),
+        ("storage_kg", "storage", storage_kg_probe),
         ("oneal_products", "oneal", oneal_service_ping),
         ("storage_oneal", "oneal-storage", oneal_storage_kg_stats),
         ("artrack", "artrack", artrack_service_health),
@@ -15460,12 +15475,18 @@ async def health() -> Dict[str, Any]:
     """Aggregated health check for the upstream services of mounted MCPs."""
     results: Dict[str, Any] = {"status": "healthy"}
 
+    from gesundheit_proben import NICHT_EINGERICHTET
+
     for key, _name, probe in _health_probes():
         try:
-            results[key] = await probe()
+            ergebnis = await probe()
         except Exception as exc:  # _fetch_json wirft RuntimeError, nicht nur httpx.HTTPError
             results["status"] = "degraded"
             results[f"{key}_error"] = str(exc)
+            continue
+        if ergebnis is NICHT_EINGERICHTET:  # #4826: der Dienst meldet den Teil hier als nicht eingerichtet
+            continue
+        results[key] = ergebnis
 
     if results["status"] != "healthy":
         raise HTTPException(status_code=207, detail=results)

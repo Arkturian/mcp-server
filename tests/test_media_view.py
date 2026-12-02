@@ -130,29 +130,40 @@ def test_mcp_liefert_image_content(monkeypatch, als_agent):
     assert inhalte[0].mimeType == "image/jpeg"
 
 
-# --- #2815: Kundeninstanzen mit interner Storage-Adresse (ELE 13.11.) ------------------
+# --- #2815 / #4746: Kundeninstanzen mit interner Storage-Adresse -------------------------
+# Aus dem Link zaehlen nur Objekt-ID und Signatur; geholt wird immer beim eigenen STORAGE_API_BASE.
 
-@pytest.mark.parametrize("basis,url,ok", [
-    # Kundeninstanz: storage-api nur intern ueber http
-    ("http://127.0.0.1:8002", "http://127.0.0.1:8002/storage/media/185?v=1&sig=s", True),
-    ("http://127.0.0.1:8002", "http://127.0.0.1:8003/storage/media/185", False),       # anderer Port
-    ("http://127.0.0.1:8002", "http://127.0.0.1/storage/media/185", False),            # Standardport 80
-    ("http://127.0.0.1:8002", "http://10.0.0.5:8002/storage/media/185", False),        # anderer Host
-    ("http://127.0.0.1:8002", "https://127.0.0.1:8002/storage/media/185", False),      # anderes Schema
-    ("http://127.0.0.1:8002", "http://127.0.0.1:8002/storage/media/186", False),       # anderes Objekt
-    # Foederation: https, unveraendert
-    ("https://api-storage.arkturian.com", "https://api-storage.arkturian.com/storage/media/185", True),
-    ("https://api-storage.arkturian.com", "https://api-storage.arkturian.com:443/storage/media/185", True),
-    ("https://api-storage.arkturian.com", "http://api-storage.arkturian.com/storage/media/185", False),
-    ("https://api-storage.arkturian.com", "https://api-storage.arkturian.com:8443/storage/media/185", False),
-    ("https://api-storage.arkturian.com", "https://evil.example/storage/media/185", False),
-    ("ftp://storage.example", "ftp://storage.example/storage/media/185", False),               # nur http(s)
-    ("https://api-storage.arkturian.com", "nicht einmal eine url", False),
+@pytest.mark.parametrize("url,soll", [
+    # P3: cloud-api nennt die oeffentliche Adresse, geholt wird intern (#4746, wie #4721)
+    ("https://p3.example/svc/storage/storage/media/185?exp=9&kid=k&sig=s",
+     "http://127.0.0.1:8002/storage/media/185?exp=9&kid=k&sig=s"),
+    ("http://127.0.0.1:8002/storage/media/185?v=1&sig=s", "http://127.0.0.1:8002/storage/media/185?sig=s"),
+    # ein fremder Host im Link wird nie angefragt, nur die Signatur geht an den eigenen Storage
+    ("https://evil.example/storage/media/185?exp=9&kid=k&sig=s",
+     "http://127.0.0.1:8002/storage/media/185?exp=9&kid=k&sig=s"),
+    ("http://127.0.0.1:8002/storage/media/186?sig=s", None),              # anderes Objekt
+    ("http://127.0.0.1:8002/storage/media/185", None),                    # ohne Signatur
+    ("http://127.0.0.1:8002/storage/files/185?sig=s", None),              # kein Medien-Pfad
+    ("nicht einmal eine url", None),
 ])
-def test_url_passt_zur_storage_basis(monkeypatch, basis, url, ok):
+def test_link_wird_beim_eigenen_storage_geholt(monkeypatch, url, soll):
     import server
-    monkeypatch.setattr(server, "STORAGE_API_BASE", basis)
-    assert server._media_view_url_ok(url, 185) is ok
+    monkeypatch.setattr(server, "STORAGE_API_BASE", "http://127.0.0.1:8002")
+    a = server._eigener_storage_abruf(url, 185)
+    assert (str(a) if a is not None else None) == soll
+
+
+def test_p3_oeffentlicher_link_wird_intern_geholt(monkeypatch, als_agent):
+    """#4746: Auf P3 nennt cloud-api die oeffentliche Adresse. Alt: unexpected_media_url."""
+    from mcp.server.fastmcp import Image
+    import server as _s
+    monkeypatch.setattr(_s, "STORAGE_API_BASE", "http://127.0.0.1:8002")
+    server, _, geholt = _setup(monkeypatch, meta={"mime_type": "image/png", "width": 10, "height": 10},
+                               item={"id": 7, "url": "https://p3.example/svc/storage/storage/media/7?exp=9&kid=k&sig=s"})
+    r = asyncio.run(server.storage_media_view(id=7))
+    assert isinstance(r[0], Image)
+    assert str(geholt[0].url).startswith("http://127.0.0.1:8002/storage/media/7?") and geholt[0].url.host == "127.0.0.1"
+    assert dict(geholt[0].url.params)["sig"] == "s"
 
 
 def test_kundeninstanz_holt_das_bild_ueber_die_interne_adresse(monkeypatch, als_agent):

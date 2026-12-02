@@ -362,3 +362,35 @@ Revert und Release, keine Daten. Bis dahin bleiben die REST-Zeilen im Baustein d
 ### Bekannte Grenzen
 - Die Sichtbarkeit folgt dem Token. Ein neu ernannter Rechte-Agent sieht die Werkzeuge erst nach dem Neuverbinden.
 - Der `_tool_cache` des Low-Level-Servers gilt für alle Aufrufer. Fehlt ein Werkzeug darin, lädt er im Kontext des Aufrufers nach. Schlimmstenfalls ruft er es ohne Prüfung des Schemas, mit der Warnung „not listed, no validation“.
+
+## Gesundheit des Gateways: storage und Wissensgraph getrennt (#4826, 02.12.2026)
+
+### Zweck
+`GET /health` des Gateways meldete auf jeder Kundeninstanz dauerhaft `storage: fehler`. Die Probe war `GET /storage/kg/stats`, und ohne `OPENAI_API_KEY` antwortet die storage-api dort mit 500, obwohl der Dienst läuft. Jetzt gibt es zwei Proben.
+
+### Abhängigkeiten
+- storage-api der Instanz (`STORAGE_API_BASE`): `GET /health` und `GET /storage/kg/health`.
+- Der Vertrag von `/storage/kg/health`: ohne Schlüssel `openai_configured: false`. Er gilt erst mit dem Fix aus #4830 (storage-api). Vorher stürzt die Route ohne Schlüssel ab und antwortet ohne das Feld.
+
+### Regeln
+- **`storage`** probt den Dienst über `GET /health` (`storage_service_health`).
+- **`storage_kg`** probt den Wissensgraphen über `GET /storage/kg/health` (`storage_kg_probe`, Deutung in `gesundheit_proben.wissensgraph_urteil`):
+  - `openai_configured: false` heißt nicht eingerichtet. Die Probe zählt dann nicht, und `storage_kg` fehlt in `checks`.
+  - `status: "healthy"` ergibt `ok`.
+  - Alles andere ergibt `fehler`, auch eine Antwort ohne das Feld.
+- **Ob der Wissensgraph eingerichtet ist, sagt die storage-api, nie der Gateway.** Es gibt keine Variable und keine Liste dafür, und kein Fehlertext wird gedeutet.
+- **Auslassen geht nur mit dem Marker** `NICHT_EINGERICHTET`. Eine leere Antwort (`None`) eines anderen Dienstes bleibt in der Liste.
+- Beide Proben gelten nur, wenn `storage` gemountet ist. Keine von beiden ist ein Werkzeug.
+- `oneal-storage` bleibt bei `kg_stats`, denn dort ist die Suche über den Wissensgraphen die Aufgabe des Dienstes.
+
+### Prüfen
+- `tests/test_health_storage_4826.py` am echten Pfad (`GET /health` an `server.app`, nachgebaute storage-api).
+- Am Kern nach dem Ausrollen: `curl -s 127.0.0.1:8004/health` zeigt `"storage":"ok","storage_kg":"ok"`.
+- Auf einer Kundeninstanz nach Gateway **und** storage-api mit #4830: `{"status":"healthy","checks":{…,"storage":"ok"}}` ohne `storage_kg`.
+
+### Rückweg
+Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und Kundeninstanzen zeigen wieder `storage: fehler`. Noch nicht geprobt; das Probe-Paar des Release-Tags deckt es ab.
+
+### Bekannte Grenzen
+- **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
+- Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.

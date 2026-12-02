@@ -199,3 +199,14 @@ Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimni
 Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld, Transport ohne Ausweis). Live: `postfach_liste` mit dem Ausweis eines Agenten ohne Recht ergibt 403 `kein_einrichter`.
 
 Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #71, main b21ae33a): vor 15:58:40Z mit Health 200, zurück auf 3c5953a3 um 16:00:08Z mit Health 200 und ohne `postfach_tools.py`, wieder vor um 16:02:04Z mit Health 200 um 16:02:47Z. Live-Probe Comm 16:13Z: `postfach_liste` 200, mit dem Ausweis vor der Vergabe des Rechts 403 `kein_einrichter`.
+
+## WhatsApp-Gruppen: Bild senden (comm, 02.12.2026)
+
+`whatsapp_send_group_message` nimmt ein Bild als `attachment={"storage_id": <int>, "kind": "image"}` und reicht es an
+comm-api `POST /api/v1/whatsapp/group-send` (Feld `attachment`, `GroupImageRef`) weiter. Mit Bild ist `body` die
+Bildunterschrift und darf leer sein. Ohne Bild und mit leerem Text geht nichts hinaus (`empty_body`). Die Listenform
+`attachments` bleibt abgelehnt, der Fehler nennt den richtigen Aufruf. Ob der Agent in die Gruppe senden darf und ob er
+das Bild lesen darf, prüft comm-api.
+
+Abhängigkeit: comm-api ab f9dc99d, damit die Portal-Zuordnung „antworten“ auch für das Senden aus eigenem Antrieb gilt.
+Rückweg: Revert und Release, keine Daten. Danach lehnt das Werkzeug jedes Bild wieder ab.

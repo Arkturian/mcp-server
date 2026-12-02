@@ -70,13 +70,24 @@ def _transport_security():
                                      allowed_hosts=hosts, allowed_origins=origins)
 
 
+class _GatewayFastMCP(_FastMCP):
+    """FastMCP des Gateways: Ein zustandsloser Server bekommt keinen GET-Strom (#4646, strom_sperre)."""
+
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        if self.settings.stateless_http:
+            import strom_sperre as _strom_sperre
+            return _strom_sperre.OhneGetStrom(app)
+        return app
+
+
 def FastMCP(*args, **kwargs):  # noqa: N802 - ersetzt die Klasse an allen 18 Stellen
     """FastMCP mit den erlaubten Host-Namen aus MCP_ALLOWED_HOSTS."""
     if "transport_security" not in kwargs:
         ts = _transport_security()
         if ts is not None:
             kwargs["transport_security"] = ts
-    return _FastMCP(*args, **kwargs)
+    return _GatewayFastMCP(*args, **kwargs)
 
 # --------------------------------------------------------------------------- #
 # Configuration
@@ -666,6 +677,10 @@ async def call_storage_upload(
     """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
     steht weder Name noch Antworttext im Log."""
     verschl = str((form_fields or {}).get("encrypted") or "").lower() == "true"
+    if not verschl:
+        from privat_agent import ablehnung, aufrufer_privat
+        if await aufrufer_privat():                      # 6701/I10: Rueckfall fuer jedes Werkzeug ohne eigenes Tor
+            raise ablehnung("Dieser Upload")
     async with httpx.AsyncClient(timeout=120.0) as client:
         try:
             files = {"file": (filename, file_bytes)}
@@ -999,7 +1014,15 @@ async def call_llmtime_api(
     params: Optional[Dict[str, Any]] = None,
     json_body: Any = None,
 ) -> Any:
-    """Call the LLM-TIME-API (see llmtime_tools)."""
+    """Call the LLM-TIME-API (see llmtime_tools). 6701/I10: fuer Agenten privater Konten aus."""
+    from privat_agent import StatusUngeklaert, aufrufer_privat
+    try:
+        privat = await aufrufer_privat(bei_ausfall_abweisen=True)       # hinter LLM-TIME prueft niemand (M1b)
+    except StatusUngeklaert:
+        raise ValueError("privat_status_unbekannt: Ob dein Konto privat ist, laesst sich gerade nicht pruefen; "
+                         "LLM-TIME ist bis dahin zu. Bitte spaeter noch einmal.") from None
+    if privat:
+        raise ValueError("privat_konto: LLM-TIME-Werkzeuge sind fuer Agenten privater Konten aus.")
     return await _fetch_json(
         method,
         f"{LLMTIME_API_BASE}{endpoint}",
@@ -1875,7 +1898,12 @@ async def storage_assets_upload(
     # Second escape hatch, same reason as TICKET below: a client whose tool
     # catalogue lags behind cannot see assets_upload_chunked either. Prefix form:
     #   file_base64 = "CHUNK:<upload_id>:<index>:<total>:<base64 piece>"
+    from privat_agent import ablehnung, aufrufer_privat
+    privat = await aufrufer_privat()             # 6701/I10: private Konten laden nur verschluesselt hoch
+    encrypted = encrypted or privat
     if file_base64.startswith("CHUNK:"):
+        if privat:
+            raise ablehnung("assets_upload mit CHUNK:")
         if encrypted:
             raise ValueError("encrypted: stückweise geht nicht; nimm assets_upload_ticket(encrypted=true)")
         try:
@@ -2100,7 +2128,9 @@ async def storage_assets_upload_file(
     encrypted: bool = False,
 ) -> Dict[str, Any]:
     from pathlib import Path as _P
+    from privat_agent import aufrufer_privat
 
+    encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     p = _P(path)
     if not p.is_absolute():
         raise ValueError("path must be absolute")
@@ -2190,7 +2220,10 @@ async def storage_assets_register_reference(
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     from pathlib import PurePosixPath as _PP
+    from privat_agent import ablehnung, aufrufer_privat
 
+    if await aufrufer_privat():                          # 6701/I10: die Datei bliebe unverschluesselt liegen
+        raise ablehnung("assets_register_reference")
     if not path or not _PP(path).is_absolute():
         raise ValueError("path must be absolute, as the storage-api host sees it")
     if ai_mode not in ("none", "safety", "vision", "full"):
@@ -2254,6 +2287,8 @@ async def storage_assets_upload_ticket(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    from privat_agent import aufrufer_privat
+    encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     if encrypted:
         # #3230: Name nur im Kopf X-Filename, privat, kein Ablauf, keine KI.
         vparams: Dict[str, Any] = {"encrypted": "true", "is_public": "false", "private": "true", "ai_mode": "none"}
@@ -2327,6 +2362,9 @@ async def storage_assets_upload_chunked(
     ttl_hours: Optional[int] = None,
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    from privat_agent import ablehnung, aufrufer_privat
+    if await aufrufer_privat():                          # 6701/I10: Stuecke liegen unverschluesselt vor
+        raise ablehnung("assets_upload_chunked")
     params: Dict[str, Any] = {
         "upload_id": upload_id,
         "index": index,
@@ -2393,6 +2431,9 @@ async def storage_assets_fetch(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    from privat_agent import ablehnung, aufrufer_privat
+    if await aufrufer_privat():                          # 6701/I10: /storage/fetch legt nicht verschluesselt ab
+        raise ablehnung("assets_fetch")
     if encrypted:
         # #3234: storage-api /storage/fetch legt (Stand #3230) nur unverschluesselt ab. Nie still
         # unverschluesselt speichern, was verschluesselt gewollt war.
@@ -15186,20 +15227,44 @@ async def startup() -> None:
         logger.info("Started MCP session: %s", name)
 
 
+# #4646: So lange darf das Schliessen der Sitzungsverwalter beim Stopp dauern. Die Unit gibt 10 s
+# (TimeoutStopSec), uvicorn braucht davon bis zu 3 s (--timeout-graceful-shutdown); danach toetet systemd mit
+# SIGKILL. Dienstlokale Zeitgrenze.
+BEENDEN_FRIST_S = 5.0
+
+
+async def _sitzungen_schliessen(gestartet, frist: Optional[float] = None) -> list:
+    """Alle Sitzungsverwalter schliessen, zusammen hoechstens `frist` Sekunden (#4646). Nacheinander und in DIESER
+    Aufgabe: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie
+    geoeffnet hat (startup und shutdown laufen in der Lifespan-Aufgabe). Vorher ohne Frist: je Server ~2,5 s,
+    zusammen ueber der Stopp-Frist der Unit, und systemd beendete mit SIGKILL (01.12.2026 15:48:26Z, 16:00:08Z).
+    Rueckgabe: die Namen, die in der Frist nicht geschlossen wurden (WARNING, nicht still)."""
+    import asyncio as _asyncio
+    frist = BEENDEN_FRIST_S if frist is None else frist
+    offen = [name for name, _stack in gestartet]
+    try:
+        async with _asyncio.timeout(frist):
+            for name, stack in gestartet:
+                try:
+                    await stack.aclose()
+                    logger.info("Stopped MCP session: %s", name)
+                except Exception as e:
+                    logger.warning("Error stopping MCP %s: %s", name, e)
+                offen.remove(name)
+    except TimeoutError:
+        logger.warning("MCP-Sitzungen nach %.1f s nicht geschlossen, abgebrochen: %s", frist, ", ".join(offen))
+    return offen
+
+
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    """Shut down session managers in reverse order."""
+    """Sitzungsverwalter beim Stopp schliessen, nacheinander in dieser Aufgabe und mit Frist (#4646)."""
     try:
         import aufruf_protokoll as _ap
         _ap.protokoll().schreiben()          # offene Zaehler nicht verlieren (#2806)
     except Exception as e:
         logger.warning("aufruf-protokoll: beim Beenden nicht geschrieben: %s", e)
-    for name, stack in reversed(_started_mcps):
-        try:
-            await stack.aclose()
-            logger.info("Stopped MCP session: %s", name)
-        except Exception as e:
-            logger.warning("Error stopping MCP %s: %s", name, e)
+    await _sitzungen_schliessen(list(reversed(_started_mcps)))
 
 
 @app.get("/")

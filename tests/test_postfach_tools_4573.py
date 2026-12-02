@@ -110,6 +110,10 @@ class FreigabeTests(unittest.IsolatedAsyncioTestCase):
         await mcp.call_tool("postfach_aendern", {"kennung": "neo_dienst", "version": 3,
                                                  "gesendet_ordner": "Gesendete Elemente"})
         self.assertEqual(calls[2][2]["json_body"], {"version": 3, "gesendet_ordner": "Gesendete Elemente"})
+        await mcp.call_tool("postfach_anlegen", {"kennung": "neo_dienst", "mandant": "neo", "anbieterweg": "dienstkonto",
+                                                 "email": "svc@neo.example", "imap_host": "webmail.neo.example",
+                                                 "gesendet_ordner": "Gesendete Elemente"})
+        self.assertEqual(calls[3][2]["json_body"]["gesendet_ordner"], "Gesendete Elemente")
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):

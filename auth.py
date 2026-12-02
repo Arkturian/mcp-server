@@ -104,6 +104,29 @@ def current_caller_privat_claim() -> bool:
     return _current_privat_claim.get()
 
 
+# #4763: KI-Analyse im Storage kostet Geld. Das Gateway sagt storage-api per
+# X-Caller-Ki-Analyse, ob der gepruefte Aufrufer sie anfordern darf: mit dem
+# Recht storage:ki:analyse (auch ueber einen Platzhalter, der es deckt) oder mit
+# einem Recht auf den ganzen Storage-Server (Entscheid AuthAPI 02.12.2026: wer
+# heute analysieren kann, behaelt es; gesperrt sind Rollen mit Werkzeugliste).
+KI_ANALYSE_RECHT = "storage:ki:analyse"
+_KI_SERVER_RECHTE = frozenset({"*", "mcp:*", "mcp:*:*", "mcp:storage:*"})
+_current_ki_analyse: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "current_caller_ki_analyse", default=False
+)
+
+
+def ki_analyse_aus_rechten(permissions) -> bool:
+    """True, wenn diese Rechte die KI-Analyse im Storage erlauben."""
+    return any(str(p) in _KI_SERVER_RECHTE or _match_permission(str(p), KI_ANALYSE_RECHT)
+               for p in (permissions or []))
+
+
+def current_caller_ki_analyse() -> bool:
+    """Darf der gepruefte Aufrufer eine KI-Analyse im Storage anfordern?"""
+    return _current_ki_analyse.get()
+
+
 def heimat_mandant_aus_claims(claims: dict) -> str:
     """Der `tenant`-Claim, wenn er wie ein Mandant aussieht, sonst ""."""
     t = str(claims.get("tenant") or "").strip()
@@ -966,6 +989,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         _tenants_token = _current_tenants.set(mandanten_aus_claims(claims))
         _home_tenant_token = _current_home_tenant.set(heimat_mandant_aus_claims(claims))
         _privat_token = _current_privat_claim.set(claims.get("privat") is True)       # 6701/I10
+        _ki_token = _current_ki_analyse.set(ki_analyse_aus_rechten(agent.permissions))
 
         # Permission check: server-level + tool-level
         mcp_server = _extract_mcp_server_from_path(request.url.path)
@@ -1100,6 +1124,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 _current_tenants.reset(_tenants_token)
                 _current_home_tenant.reset(_home_tenant_token)
                 _current_privat_claim.reset(_privat_token)
+                _current_ki_analyse.reset(_ki_token)
             except (LookupError, NameError):
                 pass
 

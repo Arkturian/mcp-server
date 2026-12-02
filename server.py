@@ -666,6 +666,10 @@ async def call_storage_upload(
     """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
     steht weder Name noch Antworttext im Log."""
     verschl = str((form_fields or {}).get("encrypted") or "").lower() == "true"
+    if not verschl:
+        from privat_agent import ablehnung, aufrufer_privat
+        if await aufrufer_privat():                      # 6701/I10: Rueckfall fuer jedes Werkzeug ohne eigenes Tor
+            raise ablehnung("Dieser Upload")
     async with httpx.AsyncClient(timeout=120.0) as client:
         try:
             files = {"file": (filename, file_bytes)}
@@ -999,7 +1003,10 @@ async def call_llmtime_api(
     params: Optional[Dict[str, Any]] = None,
     json_body: Any = None,
 ) -> Any:
-    """Call the LLM-TIME-API (see llmtime_tools)."""
+    """Call the LLM-TIME-API (see llmtime_tools). 6701/I10: fuer Agenten privater Konten aus."""
+    from privat_agent import aufrufer_privat
+    if await aufrufer_privat():
+        raise ValueError("privat_konto: LLM-TIME-Werkzeuge sind fuer Agenten privater Konten aus.")
     return await _fetch_json(
         method,
         f"{LLMTIME_API_BASE}{endpoint}",
@@ -1875,7 +1882,12 @@ async def storage_assets_upload(
     # Second escape hatch, same reason as TICKET below: a client whose tool
     # catalogue lags behind cannot see assets_upload_chunked either. Prefix form:
     #   file_base64 = "CHUNK:<upload_id>:<index>:<total>:<base64 piece>"
+    from privat_agent import ablehnung, aufrufer_privat
+    privat = await aufrufer_privat()             # 6701/I10: private Konten laden nur verschluesselt hoch
+    encrypted = encrypted or privat
     if file_base64.startswith("CHUNK:"):
+        if privat:
+            raise ablehnung("assets_upload mit CHUNK:")
         if encrypted:
             raise ValueError("encrypted: stückweise geht nicht; nimm assets_upload_ticket(encrypted=true)")
         try:
@@ -2100,7 +2112,9 @@ async def storage_assets_upload_file(
     encrypted: bool = False,
 ) -> Dict[str, Any]:
     from pathlib import Path as _P
+    from privat_agent import aufrufer_privat
 
+    encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     p = _P(path)
     if not p.is_absolute():
         raise ValueError("path must be absolute")
@@ -2190,7 +2204,10 @@ async def storage_assets_register_reference(
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     from pathlib import PurePosixPath as _PP
+    from privat_agent import ablehnung, aufrufer_privat
 
+    if await aufrufer_privat():                          # 6701/I10: die Datei bliebe unverschluesselt liegen
+        raise ablehnung("assets_register_reference")
     if not path or not _PP(path).is_absolute():
         raise ValueError("path must be absolute, as the storage-api host sees it")
     if ai_mode not in ("none", "safety", "vision", "full"):
@@ -2254,6 +2271,8 @@ async def storage_assets_upload_ticket(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    from privat_agent import aufrufer_privat
+    encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     if encrypted:
         # #3230: Name nur im Kopf X-Filename, privat, kein Ablauf, keine KI.
         vparams: Dict[str, Any] = {"encrypted": "true", "is_public": "false", "private": "true", "ai_mode": "none"}
@@ -2327,6 +2346,9 @@ async def storage_assets_upload_chunked(
     ttl_hours: Optional[int] = None,
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    from privat_agent import ablehnung, aufrufer_privat
+    if await aufrufer_privat():                          # 6701/I10: Stuecke liegen unverschluesselt vor
+        raise ablehnung("assets_upload_chunked")
     params: Dict[str, Any] = {
         "upload_id": upload_id,
         "index": index,
@@ -2393,6 +2415,9 @@ async def storage_assets_fetch(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    from privat_agent import ablehnung, aufrufer_privat
+    if await aufrufer_privat():                          # 6701/I10: /storage/fetch legt nicht verschluesselt ab
+        raise ablehnung("assets_fetch")
     if encrypted:
         # #3234: storage-api /storage/fetch legt (Stand #3230) nur unverschluesselt ab. Nie still
         # unverschluesselt speichern, was verschluesselt gewollt war.

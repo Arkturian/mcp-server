@@ -133,22 +133,32 @@ def test_alle_eingebauten_server_ohne_get_strom():
         assert isinstance(eingehaengt[n], strom_sperre.OhneGetStrom), n
 
 
+def _eingehaengter_server():
+    """Ein Server, den server.app beim Import wirklich eingehaengt hat: lokal alle, in der CI nur MCP_SERVERS=comm.
+    Bevorzugt cloud, sonst der erste."""
+    namen = {n for n, _s, _m in server._all_mcps()}
+    eingehaengt = sorted({str(r.path).strip("/") for r in server.app.routes if isinstance(r, Mount)} & namen)
+    assert eingehaengt, "kein MCP-Server eingehaengt"
+    return "cloud" if "cloud" in eingehaengt else eingehaengt[0]
+
+
 def test_get_durch_das_gateway_mit_ausweis_gibt_405(monkeypatch):
-    """Echter Weg durch server.app samt JWT-Tor und echtem Start (nur der Server cloud, wie test_aufruf_protokoll):
-    mit gueltigem Ausweis 405 statt Strom (alt: 200 text/event-stream); ohne Token weiter 405."""
+    """Echter Weg durch server.app samt JWT-Tor und echtem Start (nur ein eingehaengter Server, wie
+    test_aufruf_protokoll): mit gueltigem Ausweis 405 statt Strom (alt: 200 text/event-stream); ohne Token weiter 405."""
+    name = _eingehaengter_server()
     monkeypatch.setattr(auth, "AUTH_REQUIRE_JWT", True)
     monkeypatch.setattr(auth, "_pruefen", claims_fest(
-        lambda token: {"type": "agent", "agent_name": "A", "permissions": ["mcp:cloud:*"]}))
+        lambda token: {"type": "agent", "agent_name": "A", "permissions": [f"mcp:{name}:*"]}))
     monkeypatch.setattr(auth, "_verifier_obj", None)
-    monkeypatch.setattr(server, "ENABLED_MCPS", {"cloud"})
+    monkeypatch.setattr(server, "ENABLED_MCPS", {name})
     monkeypatch.setattr(server, "_started_mcps", [])
 
     async def go():
         await server.startup()
         try:
-            mit = await _anfrage(server.app, "GET", "/cloud/", {"accept": "text/event-stream",
-                                                                "authorization": "Bearer t"})
-            ohne = await _anfrage(server.app, "GET", "/cloud/", {"accept": "text/event-stream"})
+            mit = await _anfrage(server.app, "GET", f"/{name}/", {"accept": "text/event-stream",
+                                                                  "authorization": "Bearer t"})
+            ohne = await _anfrage(server.app, "GET", f"/{name}/", {"accept": "text/event-stream"})
         finally:
             await server.shutdown()
         return mit, ohne

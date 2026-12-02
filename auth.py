@@ -92,18 +92,6 @@ _current_home_tenant: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 
 
-# 6701/I10: Claim `privat` des geprueften Aufrufers (Konto privat, beim Ausstellen gesetzt). Nur ein Hinweis in eine
-# Richtung: true zaehlt sofort, false prueft privat_agent live nach (das Token gilt ein Jahr).
-_current_privat_claim: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "current_caller_privat_claim", default=False
-)
-
-
-def current_caller_privat_claim() -> bool:
-    """True, wenn das gepruefte JWT des Aufrufers `privat: true` traegt."""
-    return _current_privat_claim.get()
-
-
 def heimat_mandant_aus_claims(claims: dict) -> str:
     """Der `tenant`-Claim, wenn er wie ein Mandant aussieht, sonst ""."""
     t = str(claims.get("tenant") or "").strip()
@@ -965,7 +953,6 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         _superadmin_token = _current_is_superadmin.set(claims.get("is_superadmin") is True)
         _tenants_token = _current_tenants.set(mandanten_aus_claims(claims))
         _home_tenant_token = _current_home_tenant.set(heimat_mandant_aus_claims(claims))
-        _privat_token = _current_privat_claim.set(claims.get("privat") is True)       # 6701/I10
 
         # Permission check: server-level + tool-level
         mcp_server = _extract_mcp_server_from_path(request.url.path)
@@ -1099,7 +1086,6 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 _current_is_superadmin.reset(_superadmin_token)
                 _current_tenants.reset(_tenants_token)
                 _current_home_tenant.reset(_home_tenant_token)
-                _current_privat_claim.reset(_privat_token)
             except (LookupError, NameError):
                 pass
 

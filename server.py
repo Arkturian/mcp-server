@@ -13980,12 +13980,18 @@ async def _cloud_antwort(method: str, pfad: str, *, json_body: Optional[Dict[str
         kw["timeout"] = timeout
     try:
         return await call_cloud_api(method, pfad, **kw)
-    except httpx.HTTPStatusError as e:
+    except Exception as e:  # noqa: BLE001 -- nur eine HTTP-Ablehnung wird zur Antwort, alles andere geht weiter
+        # #4812: `_fetch_json` wirft RuntimeError("Upstream 403 ...") mit der httpx-Antwort als Ursache
+        # (wie aufgaben_tools.http_status liest); ein direktes HTTPStatusError gilt ebenso.
+        antwort = e.response if isinstance(e, httpx.HTTPStatusError) else getattr(
+            getattr(e, "__cause__", None), "response", None)
+        if not isinstance(getattr(antwort, "status_code", None), int):
+            raise
         try:
-            detail = e.response.json()
+            detail = antwort.json()
         except Exception:
-            detail = {"error": e.response.text[:300]}
-        return {"status": e.response.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
+            detail = {"error": antwort.text[:300]}
+        return {"status": antwort.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
 
 
 def _nicht_selbst(session_name: str, werkzeug: str, statt: str) -> Optional[Dict[str, Any]]:

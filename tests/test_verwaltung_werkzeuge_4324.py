@@ -134,10 +134,13 @@ def test_fehlende_angaben_ohne_aufruf(werkzeug, kw, fehler):
 # ── Fehler der cloud-api ─────────────────────────────────────────────────────
 
 def _fehler(status, rumpf=None, text=None):
+    """#4812: so wie `_fetch_json` es wirft -- RuntimeError mit der httpx-Antwort als Ursache."""
     req = httpx.Request("POST", "http://x/api/sessions/Lab-A/x")
     resp = (httpx.Response(status, json=rumpf, request=req) if rumpf is not None
             else httpx.Response(status, text=text or "", request=req))
-    return AsyncMock(side_effect=httpx.HTTPStatusError(str(status), request=req, response=resp))
+    fehler = RuntimeError(f"Upstream {status} from POST {req.url}")
+    fehler.__cause__ = httpx.HTTPStatusError(str(status), request=req, response=resp)
+    return AsyncMock(side_effect=fehler)
 
 
 @pytest.mark.parametrize("status, rumpf", [

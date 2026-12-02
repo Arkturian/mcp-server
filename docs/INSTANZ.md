@@ -180,6 +180,32 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 - Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
 - agy braucht auf der Instanz eine Anmeldung (P3: #4166).
 
+## Agenten privater Konten: Uploads nur verschlüsselt, LLM-TIME aus (Projekt 39, I10, #4685)
+
+Zweck: Was ein Agent eines privaten Kontos über das Gateway in den Storage gibt, landet verschlüsselt oder wird abgelehnt. Die LLM-TIME-Werkzeuge sind für ihn aus.
+
+- **Wer privat ist** (`privat_agent.py`): Der Aufrufer ist privat, wenn sein geprüftes JWT `privat: true` trägt (Claim aus 6701/I3, beim Ausstellen gesetzt). Bei Agenten zählt außerdem live `GET /api/v1/auth/rbac/agents/{name}` mit dem JWT des Aufrufers (Feld `privat`), zwischengespeichert 60 s. Fällt die Abfrage aus: Ein gelernter Stand „privat“ gilt unbefristet (abschalten geht nur an der auth-api selbst), „nicht privat“ bis 900 s, danach ist der Status ungeklärt (WARN-Zeile `privat-agent: … nicht abfragbar`). Ungeklärt heißt für die Storage-Werkzeuge: der Claim, denn die storage-api prüft selbst (N1, Inhaber aus den Scopes). Für LLM-TIME, hinter dem niemand prüft: Ablehnung `privat_status_unbekannt`. Eine auth-api vor 6701/I3 (Zeile ohne `privat`) heißt „nicht privat“.
+- **`assets_upload`, `assets_upload_file`, `assets_upload_ticket`** (auch `TICKET`): Für private Aufrufer gilt `encrypted=true`, gleich was sie angeben. Dann laufen die Wege für Verschlüsseltes aus #3234: Bestätigung `encrypted: true`, Anmeldung bei cloud-api, Hinweis.
+- **Abgelehnt mit `privat_konto_unverschluesselt`**, Verweis auf `assets_upload_ticket`: `CHUNK:`, `assets_upload_chunked`, `assets_fetch` und `assets_register_reference`. Außerdem jedes andere Werkzeug, das über `call_storage_upload` unverschlüsselt hochlädt, etwa der Event-Export.
+- **LLM-TIME:** `call_llmtime_api` lehnt private Aufrufer ab (`privat_konto: …`), bevor eine Anfrage hinausgeht. Das gilt für alle llmtime-Werkzeuge.
+
+Konfiguration: keine neue. Es gelten `AUTH_API_JWKS_URL` bzw. `MCP_JWT_BASE_URL` (Basis der auth-api) wie bei den Live-Rechten (#3987).
+
+Prüfen: `tests/test_privat_agent_6701_i10.py`
+- die drei Werkzeuge mit `encrypted=False` → `encrypted=true` (auch über `TICKET`);
+- die vier Ablehnungen ohne jede Anfrage an den Storage;
+- der Rückfall in `call_storage_upload`;
+- `items_list` abgelehnt ohne Anfrage an LLM-TIME;
+- ein offener Agent bleibt unverändert;
+- Claim ohne Abfrage;
+- Ausfall der auth-api: „privat“ hält unbefristet, „nicht privat“ bis 900 s, danach ungeklärt; LLM-TIME lehnt dann ab, Storage-Wege nicht; Aufräumen behält die privaten Einträge; auth-api ohne Feld heißt nicht privat.
+
+Rückweg: Revert und Release über Cloud-release. Keine Daten. Danach verschlüsselt nur noch die storage-api (N1), und die llmtime-Werkzeuge gehen wieder. Zuletzt geprobt: noch nicht.
+
+Grenzen:
+- Werkzeuge anderer Server, die selbst in den Storage schreiben (Comm, project-api), deckt N1 ab, nicht dieses Gateway.
+- Ein Mensch mit privatem Konto zählt hier nur über seinen Claim, eine Live-Abfrage gibt es nur für Agenten.
+
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 
 Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`/api/v1/postfaecher`). Die Werkzeuge liegen auf dem Server `comm` (`postfach_tools.py`):

@@ -86,6 +86,29 @@ class InternTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("comm:quellen:intern", tools[name].description)
 
 
+class FreigabeTests(unittest.IsolatedAsyncioTestCase):
+    """#4796: dienstkonto, alias und senden gehen nur gesetzt an comm."""
+
+    async def test_felder_werden_durchgereicht(self):
+        calls = []
+
+        async def transport(method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            return {}
+        mcp = FastMCP("isolated-freigabe")
+        register_postfach_tools(mcp, transport)
+        await mcp.call_tool("postfach_anlegen", {"kennung": "neo_anna", "mandant": "neo", "anbieterweg": "freigabe",
+                                                 "email": "anna@neo.example", "besitzer": ["anna@neo.example"],
+                                                 "dienstkonto": "neo_dienst", "senden": "im_auftrag"})
+        await mcp.call_tool("postfach_aendern", {"kennung": "neo_anna", "version": 1, "alias": "anna"})
+        self.assertEqual(calls[0][2]["json_body"]["dienstkonto"], "neo_dienst")
+        self.assertEqual(calls[0][2]["json_body"]["senden"], "im_auftrag")
+        self.assertNotIn("alias", calls[0][2]["json_body"])
+        self.assertEqual(calls[1][2]["json_body"], {"version": 1, "alias": "anna"})
+        tools = {t.name: t for t in await mcp.list_tools()}
+        self.assertIn("besitzer_ist_postfach", tools["postfach_anlegen"].description)
+
+
 class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_ohne_ausweis_keine_anfrage(self):
         with patch("auth.current_caller_jwt", return_value=None), \

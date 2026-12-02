@@ -220,6 +220,8 @@ Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer` reicht nur d
 
 Rechte prüft comm-api: `comm:quellen:einrichten` wörtlich im JWT, nur im eigenen Mandanten, über AuthAPI.
 
+Dienstkonto und Freigaben (#4796): `postfach_anlegen` nimmt zusätzlich `dienstkonto`, `alias` und `senden`, `postfach_aendern` `alias` und `senden`; nur gesetzt weitergereicht. Regeln und Fehlercodes liegen bei comm-api ab dem Stand mit #4796 (vorher 422 `feld_unbekannt`). Rückweg: Revert und Release, keine Daten.
+
 Interne Mailserver (#4785): `postfach_anlegen` und `postfach_aendern` nehmen `intern` (bool) und reichen es nur gesetzt an comm-api weiter. Wirkung und Recht (`comm:quellen:intern`, sonst 403 `kein_intern_recht`) liegen bei comm-api ab dem Stand mit #4785; ein älterer Stand antwortet mit 422 `feld_unbekannt`. Rückweg: Revert und Release, keine Daten.
 
 Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimnis_anfordern(art="generisch", ziel="comm:imap:<kennung>")` ein. Trennen bleibt dem Menschen: Ein Werkzeug dafür gibt es nicht, und comm-api antwortet einem Agenten mit 403 `trennen_nur_mensch`.

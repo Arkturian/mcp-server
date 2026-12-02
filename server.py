@@ -70,13 +70,24 @@ def _transport_security():
                                      allowed_hosts=hosts, allowed_origins=origins)
 
 
+class _GatewayFastMCP(_FastMCP):
+    """FastMCP des Gateways: Ein zustandsloser Server bekommt keinen GET-Strom (#4646, strom_sperre)."""
+
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        if self.settings.stateless_http:
+            import strom_sperre as _strom_sperre
+            return _strom_sperre.OhneGetStrom(app)
+        return app
+
+
 def FastMCP(*args, **kwargs):  # noqa: N802 - ersetzt die Klasse an allen 18 Stellen
     """FastMCP mit den erlaubten Host-Namen aus MCP_ALLOWED_HOSTS."""
     if "transport_security" not in kwargs:
         ts = _transport_security()
         if ts is not None:
             kwargs["transport_security"] = ts
-    return _FastMCP(*args, **kwargs)
+    return _GatewayFastMCP(*args, **kwargs)
 
 # --------------------------------------------------------------------------- #
 # Configuration
@@ -15216,20 +15227,44 @@ async def startup() -> None:
         logger.info("Started MCP session: %s", name)
 
 
+# #4646: So lange darf das Schliessen der Sitzungsverwalter beim Stopp dauern. Die Unit gibt 10 s
+# (TimeoutStopSec), uvicorn braucht davon bis zu 3 s (--timeout-graceful-shutdown); danach toetet systemd mit
+# SIGKILL. Dienstlokale Zeitgrenze.
+BEENDEN_FRIST_S = 5.0
+
+
+async def _sitzungen_schliessen(gestartet, frist: Optional[float] = None) -> list:
+    """Alle Sitzungsverwalter schliessen, zusammen hoechstens `frist` Sekunden (#4646). Nacheinander und in DIESER
+    Aufgabe: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie
+    geoeffnet hat (startup und shutdown laufen in der Lifespan-Aufgabe). Vorher ohne Frist: je Server ~2,5 s,
+    zusammen ueber der Stopp-Frist der Unit, und systemd beendete mit SIGKILL (01.12.2026 15:48:26Z, 16:00:08Z).
+    Rueckgabe: die Namen, die in der Frist nicht geschlossen wurden (WARNING, nicht still)."""
+    import asyncio as _asyncio
+    frist = BEENDEN_FRIST_S if frist is None else frist
+    offen = [name for name, _stack in gestartet]
+    try:
+        async with _asyncio.timeout(frist):
+            for name, stack in gestartet:
+                try:
+                    await stack.aclose()
+                    logger.info("Stopped MCP session: %s", name)
+                except Exception as e:
+                    logger.warning("Error stopping MCP %s: %s", name, e)
+                offen.remove(name)
+    except TimeoutError:
+        logger.warning("MCP-Sitzungen nach %.1f s nicht geschlossen, abgebrochen: %s", frist, ", ".join(offen))
+    return offen
+
+
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    """Shut down session managers in reverse order."""
+    """Sitzungsverwalter beim Stopp schliessen, nacheinander in dieser Aufgabe und mit Frist (#4646)."""
     try:
         import aufruf_protokoll as _ap
         _ap.protokoll().schreiben()          # offene Zaehler nicht verlieren (#2806)
     except Exception as e:
         logger.warning("aufruf-protokoll: beim Beenden nicht geschrieben: %s", e)
-    for name, stack in reversed(_started_mcps):
-        try:
-            await stack.aclose()
-            logger.info("Stopped MCP session: %s", name)
-        except Exception as e:
-            logger.warning("Error stopping MCP %s: %s", name, e)
+    await _sitzungen_schliessen(list(reversed(_started_mcps)))
 
 
 @app.get("/")

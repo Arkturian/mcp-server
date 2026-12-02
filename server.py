@@ -13141,6 +13141,46 @@ from token_tools import register_token_tools  # noqa: E402
 register_token_tools(cloud_mcp, call_cloud_api)
 
 
+async def _antwort_als_aufrufer(basis: str, method: str, pfad: str, *, json_body: Optional[Dict[str, Any]] = None,
+                                params: Optional[Dict[str, Any]] = None, timeout: float = 30.0) -> Dict[str, Any]:
+    """#4809: Aufruf nur mit dem Ausweis des Aufrufers, nie mit einem Dienstschluessel. JEDE HTTP-Antwort kommt als
+    {http_status, antwort} zurueck, auch 4xx und 5xx; nur ein Verbindungsfehler wirft. _fetch_json wirft dagegen
+    bei 4xx und verliert den Erfolgscode."""
+    from auth import current_caller_jwt
+
+    if not current_caller_jwt():
+        raise ValueError("caller_identity_required")
+    url = f"{basis}{pfad}"
+    _pfad_sicher(url)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        r = await client.request(method, url, headers=_caller_auth_headers(), params=params, json=json_body)
+    try:
+        antwort = r.json() if r.content else None
+    except ValueError:
+        antwort = {"text": r.text[:500]}
+    return {"http_status": r.status_code, "antwort": antwort}
+
+
+async def call_auth_api_antwort(method: str, pfad: str, **kw: Any) -> Dict[str, Any]:
+    """auth-api dieser Instanz (dieselbe, gegen die das Gateway die Tokens prueft)."""
+    from auth import _auth_api_basis
+    return await _antwort_als_aufrufer(_auth_api_basis(), method, pfad, **kw)
+
+
+async def call_cloud_api_antwort(method: str, pfad: str, **kw: Any) -> Dict[str, Any]:
+    return await _antwort_als_aufrufer(CLOUD_API_BASE, method, pfad, **kw)
+
+
+# Rechte-Werkzeuge fuer den Rechte-Agenten der Instanz (#4809): siehe rechte_tools, sichtbar nur mit Recht.
+from rechte_tools import SICHTBAR_MIT as _RECHTE_SICHTBAR_MIT, WERKZEUGE as _RECHTE_WERKZEUGE  # noqa: E402
+from rechte_tools import register_rechte_tools  # noqa: E402
+from werkzeug_sichtbarkeit import nur_sichtbar_mit  # noqa: E402
+import auth as _sicht_auth  # noqa: E402
+register_rechte_tools(cloud_mcp, call_auth_api_antwort, call_cloud_api_antwort)
+nur_sichtbar_mit(cloud_mcp, _RECHTE_WERKZEUGE, _RECHTE_SICHTBAR_MIT,
+                 lambda: _sicht_auth.current_caller_permissions())
+
+
 @cloud_mcp.tool(
     name="bridge_message_status",
     description=(

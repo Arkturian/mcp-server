@@ -127,6 +127,18 @@ def current_caller_ki_analyse() -> bool:
     return _current_ki_analyse.get()
 
 
+# #4809: Die Rechte aus dem gepruften Token des Aufrufers (_rechte_aus_claims), fuer die Sichtbarkeit
+# einzelner Werkzeuge in tools/list (werkzeug_sichtbarkeit). Keine Schranke: entschieden wird oben.
+_current_permissions: contextvars.ContextVar[tuple] = contextvars.ContextVar(
+    "current_caller_permissions", default=()
+)
+
+
+def current_caller_permissions() -> tuple:
+    """Die Rechte des gepruften Aufrufers aus seinem Token; leer ohne Anmeldung."""
+    return _current_permissions.get()
+
+
 def heimat_mandant_aus_claims(claims: dict) -> str:
     """Der `tenant`-Claim, wenn er wie ein Mandant aussieht, sonst ""."""
     t = str(claims.get("tenant") or "").strip()
@@ -990,6 +1002,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         _home_tenant_token = _current_home_tenant.set(heimat_mandant_aus_claims(claims))
         _privat_token = _current_privat_claim.set(claims.get("privat") is True)       # 6701/I10
         _ki_token = _current_ki_analyse.set(ki_analyse_aus_rechten(agent.permissions))
+        _perms_token = _current_permissions.set(tuple(agent.permissions))           # #4809
 
         # Permission check: server-level + tool-level
         mcp_server = _extract_mcp_server_from_path(request.url.path)
@@ -1125,6 +1138,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 _current_home_tenant.reset(_home_tenant_token)
                 _current_privat_claim.reset(_privat_token)
                 _current_ki_analyse.reset(_ki_token)
+                _current_permissions.reset(_perms_token)
             except (LookupError, NameError):
                 pass
 

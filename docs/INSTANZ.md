@@ -168,15 +168,30 @@ Jeder Rollout startet den Gateway mit `systemctl restart mcp-server` neu (`deplo
 - **Stopp mit Frist.** `shutdown()` schließt die Sitzungsverwalter nacheinander in der Lifespan-Aufgabe. Anders geht es nicht: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie geöffnet hat. Zusammen dauert das höchstens `BEENDEN_FRIST_S = 5` s (dienstlokal). Was dann noch offen ist, steht in einer WARNING „MCP-Sitzungen nach … nicht geschlossen“. Die Frist passt in `TimeoutStopSec=10` nach `--timeout-graceful-shutdown 3`.
 - Die Unit, die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) und `deploy.yml` bleiben unverändert.
 
+### Drei Neustarts in Folge (Lehre vom 02.12.2026)
+- **Solange ein Gateway GET-Ströme hält, sind drei Neustarts in Folge ein Werkzeugverlust.** Die Claude-CLI (Claude Code 2.1.333) zählt bei jedem Neustart, der ihren Strom abreißt, je Transport `Terminal connection error k/3`. Nimmt sie den Strom wieder auf, setzt sie den Zähler nicht zurück. Beim dritten Abriss schließt sie den Transport (`Closing transport (max consecutive terminal errors)`) und baut ihn ganz neu auf: headersHelper, `initialize`, drei Listen. Alle Clients kommen dort gleichzeitig an.
+- **Gemessen am 02.12.2026 am Kern:**
+  - Neustarts mit altem Code um 11:18, 11:49 und 11:56Z. Die Transporte standen danach bei 1648× 1/3, 1627× 2/3 und 1492× 3/3.
+  - Danach kamen 11:57–11:59Z rund 19.000 Anfragen, nginx zählte 8807× `POST 499`, die Clients brachen nach 30 s ab.
+  - 82 Sitzungen am Kern blieben ohne einzelne Server (`mcp-werkzeuge-zaehlen`) und mussten neu gestartet werden.
+  - Der dritte Abriss geschah, als der alte Prozess getötet wurde, also unabhängig davon, welcher Stand danach kam.
+- **Ab #74 gilt das nicht mehr.** Ohne GET-Strom reißt ein Neustart keine Verbindung ab, und der Zähler wächst nicht. Gemessen um 12:11Z: 1 offene Verbindung auf `:8004` statt 2017. Einen 405 beim Wiederaufnehmen zählt die CLI nicht als Terminalfehler: 113 Transporte bekamen ihn um 11:56Z, keiner hatte danach einen weiteren Fehler.
+- **Regel:** Vor jedem Neustart `ss -Htn state established '( sport = :8004 )' | wc -l` am Hub lesen. Hält der Gateway Hunderte Ströme, also ein Stand vor #74 oder ein Rückweg dorthin, keine drei Neustarts in kurzer Folge. Ein Probe-Paar sind schon drei. Danach immer `mcp-werkzeuge-zaehlen` am Kern.
+
 ### Prüfen
-- `tests/test_ohne_get_strom_4646.py`: Die GET-Fälle laufen am echten App-Pfad, einmal mit einem eigenen zustandslosen Server, einmal durch `server.app` samt JWT-Tor und echtem Start für `cloud`. Ergebnis 405 mit `Allow`, am alten Stand 200 `text/event-stream`. POST (`initialize`, `tools/list`) geht unverändert. Alle eingehängten FastMCP-Server tragen die Hülle. Der Stopp schließt in umgekehrter Reihenfolge in derselben Aufgabe und hängt nie über die Frist.
+- `tests/test_ohne_get_strom_4646.py`: Die GET-Fälle laufen am echten App-Pfad, einmal mit einem eigenen zustandslosen Server, einmal durch `server.app` samt JWT-Tor und echtem Start für einen tatsächlich eingehängten Server (`cloud`, in der CI mit `MCP_SERVERS=comm` dieser). Ergebnis 405 mit `Allow`, am alten Stand 200 `text/event-stream`. POST (`initialize`, `tools/list`) geht unverändert. Alle eingehängten FastMCP-Server tragen die Hülle. Der Stopp schließt in umgekehrter Reihenfolge in derselben Aufgabe und hängt nie über die Frist.
 - Am Hub nach dem Ausrollen, nur lesend:
   - `ss -tn state established '( sport = :8004 )' | wc -l` liegt weit unter den 2009 vom 01.12.
   - Im Journal folgt auf einen Stopp kein „Cancel N running task(s)“ mit vierstelligem N und kein `stop-sigterm timed out`.
   - In den 2 min nach einem Neustart kommen kaum GET 200.
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main, Deploy). Keine Daten. Danach öffnen die Clients wieder GET-Ströme, und ein Stopp kann wieder in den SIGKILL laufen. Noch nicht geprobt.
+Revert über ein Release dev → main mit Deploy, seit 02.12.2026 durch den Eigner (Cloud-worker). Keine Daten. Danach öffnen die Clients beim nächsten vollen Aufbau wieder GET-Ströme, und ein Stopp kann wieder in den SIGKILL laufen.
+
+Geprobt am 02.12.2026 durch Cloud-release:
+- vor auf #74, Neustart 11:56:44Z;
+- zurück auf den Baum von `b21ae33a`, Neustart 12:05:36Z. Der Stopp von #74 dauerte 0,2 s, ohne Cancel und ohne SIGKILL. Health 200 um 12:11:36Z.
+- wieder vor auf `b4ece7f6` mit einem einzigen Neustart. Die Zeit steht in #4646.
 
 ### Bekannte Grenzen
 - POSTs, die beim Stopp gerade laufen, brechen nach `--timeout-graceful-shutdown 3` weiter ab. Der Client meldet dann „Connection reset“ und verbindet neu. Das sind wenige statt aller.

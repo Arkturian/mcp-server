@@ -198,4 +198,65 @@ Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimni
 
 Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld, Transport ohne Ausweis). Live: `postfach_liste` mit dem Ausweis eines Agenten ohne Recht ergibt 403 `kein_einrichter`.
 
-Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt: noch nicht.
+Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #71, main b21ae33a): vor 15:58:40Z mit Health 200, zurück auf 3c5953a3 um 16:00:08Z mit Health 200 und ohne `postfach_tools.py`, wieder vor um 16:02:04Z mit Health 200 um 16:02:47Z. Live-Probe Comm 16:13Z: `postfach_liste` 200, mit dem Ausweis vor der Vergabe des Rechts 403 `kein_einrichter`.
+
+## WhatsApp-Gruppen: Bild senden (comm, 02.12.2026)
+
+`whatsapp_send_group_message` nimmt ein Bild als `attachment={"storage_id": <int>, "kind": "image"}` und reicht es an
+comm-api `POST /api/v1/whatsapp/group-send` (Feld `attachment`, `GroupImageRef`) weiter. Mit Bild ist `body` die
+Bildunterschrift und darf leer sein. Ohne Bild und mit leerem Text geht nichts hinaus (`empty_body`). Die Listenform
+`attachments` bleibt abgelehnt, der Fehler nennt den richtigen Aufruf. Ob der Agent in die Gruppe senden darf und ob er
+das Bild lesen darf, prüft comm-api.
+
+Abhängigkeit: comm-api ab f9dc99d, damit die Portal-Zuordnung „antworten“ auch für das Senden aus eigenem Antrieb gilt.
+Rückweg: Revert und Release, keine Daten. Danach lehnt das Werkzeug jedes Bild wieder ab.
+
+## Anhänge über attachment_get (#4721, 02.12.2026)
+
+`attachment_get` holt den von comm signierten Link immer bei der eigenen Storage-Adresse (`ARKTURIAN_API_BASE`). Aus
+dem Link übernimmt es nur die Objekt-ID (Pfad muss auf `/storage/media/<id>` enden) und die Felder `exp`, `kid`, `sig`,
+`tenant`, `scope`. storage-api signiert `id:exp:kid`, Host und Pfad gehören nicht dazu. So geht es auch auf
+Kundeninstanzen, wo comm die öffentliche Adresse nennt und das Gateway storage-api nur intern erreicht (P3:
+`http://127.0.0.1:8002`). Ein fremder Host im Link wird nie aufgerufen. Ein Link ohne `sig` ergibt `unexpected_media_url`.
+Rückweg: Revert und Release, keine Daten.
+
+## Sitzungswerkzeuge der cloud-api: Pfad, Selbstbezug, Fehler (#4712, Projekt 36, 6682/I4)
+
+### Zweck
+Die Werkzeuge des Servers `cloud` rufen Routen der cloud-api mit dem JWT des Aufrufers. Die Werkzeugsperre des Gateways (`_werkzeug_erlaubt`) gibt einem Agenten oft nur einzelne Werkzeuge frei. Bis #4712 setzten ältere Werkzeuge den Namen roh in den Pfad: Mit `?` im Namen (`"Ziel/suspend?"`) wurde der angehängte Teil zum Query-String, und der Aufruf traf eine andere Route derselben Methode, an der Sperre vorbei (Cloud-Security). Namen mit Leerzeichen gingen nicht.
+
+### Regeln
+- **Ein Wert, ein Pfadsegment:** `_sitzung_pfad(name, zusatz)` für `/api/sessions/…` (wie #3695 und PR #46), `_seg(wert)` für alle übrigen Pfade der cloud-api (`/api/agents/…`, `/api/pools/…`, Verlauf, Ergebnisse; `_seg` weist leere Werte, `.` und `..` ab, #2892). Betroffen: `clone_session`, das Projekt nach `create_session`/`clone_session`, `agent_projects_update`, `session_set_project`, `session_set_assignment`, `self_restart`, `session_lifecycle`, `session_config`, `session_mcp_servers`, `session_set_mcp_servers`, `session_restart`, `session_rename`, `set_status`, `get_status`, `turn_initiator`, `read_session`, `read_history`, `history_export`, `history_activity`, `inbox`, `browser_ergebnis`, `geraet_ergebnis` und die Pool-Werkzeuge. Punkt-Segmente fängt zusätzlich `_pfad_sicher` vor jedem Versand ab (#2892).
+- **`self_restart` nur für sich selbst:** Ein Agent kommt nur mit dem eigenen Namen durch (`current_caller_verified_agent`, wie `session_rename`), sonst `nur_eigener_name` ohne Aufruf. Für andere Agenten gibt es `session_restart` mit eigenem Recht. Menschen: Die cloud-api entscheidet am JWT.
+- **Fehler mit Grund:** `_cloud_antwort` gibt einen HTTP-Fehler der cloud-api als `{status, …Grund}` zurück (wie `_verwaltung`), nicht als Ausnahme ohne Rumpf. Scheitert `create_session` oder `clone_session`, wird kein Projekt mehr gesetzt.
+- Rechte prüft weiter allein die cloud-api; die Werkzeuge prüfen nichts nach.
+
+### Prüfen
+`tests/test_sitzungspfad_4712.py` (Pfad je Werkzeug mit `"Ziel/suspend?"`, Leerzeichen im eigenen Namen, `self_restart` für fremde Namen ohne Aufruf, Fehler mit Status und Grund je Werkzeug, kein Projekt nach gescheitertem Clone). Die Vorrichtungen in `test_session_config_parent.py` und `test_session_config_pin_3786.py` lösen die Helfer mit heraus. Live, nur lesend: `self_restart` mit fremdem Namen ergibt `nur_eigener_name`, ohne Eintrag im Journal der cloud-api.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Danach gehen Namen wieder roh in den Pfad. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Die übrigen Server behandelt #4718 (Abschnitt unten).
+
+## Pfadsegmente der übrigen Server (#4718)
+
+### Zweck
+Wie #4712 für `cloud`: Die Werkzeuge von `content`, `comm`, `conversation`, `knowledge`, `log`, `codepilot` und `issue` setzten 75 Text-Werte roh in Pfade der Zieldienste (etwa `section_id`, `guild_id`, `source`). Mit `/` oder `?` im Wert traf ein Aufruf eine andere Route derselben Methode, an der Werkzeugsperre des Gateways vorbei.
+
+### Regeln
+- Jeder Text-Wert im Pfad läuft über `_seg(...)`: ein Segment, prozentkodiert; leer, `.`, `..` und Steuerzeichen werden abgewiesen. Die Zieldienste dekodieren den Pfadparameter wieder, `%40` ist dort `@`.
+- `content_field_map`: `detail` steht in der Abfrage und wird mit `urllib.parse.quote(..., safe="")` kodiert, damit `&` keinen weiteren Parameter anhängt.
+- Ausnahme `comm_whatsapp_group_message_status(idempotency_key)`: Das Muster `^wa-group:[0-9a-f]{64}$` begrenzt den Wert schon vor dem Aufruf.
+- `comm_attachment_get` prüft die Id vorher mit `_ANHANG_ID`; `_seg` steht dort zusätzlich.
+- Zahlen (`int`) bleiben, wie sie sind.
+
+### Prüfen
+`tests/test_pfadsegmente_4718.py`: je Werkzeug Pfad mit `"Ziel/suspend?"`, gültige Werte unverändert, `field_map` ohne angehängten Parameter, Muster von `idempotency_key`. Die Attrappe der Zieldienste bricht nach 20 Aufrufen hart ab und gibt die Ereignisschleife frei. Ohne das lief `ask_human` mit sofort antwortender Attrappe in `while True` und wuchs am 02.12. auf studio bis 19,4 GB.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Gezählt sind f-String-Pfade in `server.py`. Pfade, die in Hilfsmodulen gebaut werden, sind nicht erfasst.

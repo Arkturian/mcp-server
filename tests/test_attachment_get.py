@@ -130,3 +130,29 @@ def test_nur_fuer_agenten(monkeypatch):
     with pytest.raises(Exception):
         asyncio.run(server.comm_attachment_get("a1"))
     assert not calls
+
+
+# -- #4721: Kundeninstanz, storage-api nur intern erreichbar --------------------
+
+def test_p3_oeffentlicher_link_wird_intern_geholt(monkeypatch, als_agent):
+    """P3: comm nennt die öffentliche Adresse der Instanz (mit Pfadpräfix), das Gateway
+    erreicht storage-api nur intern. Geholt wird mit derselben Signatur bei der eigenen Basis."""
+    import server as s
+    monkeypatch.setattr(s, "STORAGE_API_BASE", "http://127.0.0.1:8002")
+    info = {"url": "https://p3.example.test/svc/storage/storage/media/41987?exp=9&kid=k1&sig=abc&x=evil",
+            "mime_type": "image/jpeg", "size_bytes": 104, "filename": "wa.jpg"}
+    server, _, geholt = _setup(monkeypatch, info=info)
+    r = asyncio.run(server.comm_attachment_get("a1"))
+    assert r[0].data == JPEG
+    g = geholt[0].url
+    assert (g.scheme, g.host, g.port, g.path) == ("http", "127.0.0.1", 8002, "/storage/media/41987")
+    assert g.params["sig"] == "abc" and g.params["kid"] == "k1" and "x" not in g.params
+
+
+def test_fremder_host_mit_signatur_geht_nur_an_eigene_basis(monkeypatch, als_agent):
+    import server as s
+    base = httpx.URL(s.STORAGE_API_BASE)
+    server, _, geholt = _setup(monkeypatch, info={"url": "https://evil.example/storage/media/9?sig=s",
+                                                  "mime_type": "image/jpeg"})
+    asyncio.run(server.comm_attachment_get("a1"))
+    assert geholt and geholt[0].url.host == base.host

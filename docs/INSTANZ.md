@@ -220,7 +220,7 @@ Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer` reicht nur d
 
 Rechte prüft comm-api: `comm:quellen:einrichten` wörtlich im JWT, nur im eigenen Mandanten, über AuthAPI.
 
-Dienstkonto und Freigaben (#4796): `postfach_anlegen` nimmt zusätzlich `dienstkonto`, `alias` und `senden`, `postfach_aendern` `alias` und `senden`; nur gesetzt weitergereicht. Regeln und Fehlercodes liegen bei comm-api ab dem Stand mit #4796 (vorher 422 `feld_unbekannt`). Rückweg: Revert und Release, keine Daten.
+Dienstkonto und Freigaben (#4796): `postfach_anlegen` nimmt zusätzlich `dienstkonto`, `alias`, `senden` und `gesendet_ordner`, `postfach_aendern` `alias`, `senden` und `gesendet_ordner`; nur gesetzt weitergereicht. Regeln und Fehlercodes liegen bei comm-api ab dem Stand mit #4796 (vorher 422 `feld_unbekannt`). Rückweg: Revert und Release, keine Daten.
 
 Interne Mailserver (#4785): `postfach_anlegen` und `postfach_aendern` nehmen `intern` (bool) und reichen es nur gesetzt an comm-api weiter. Wirkung und Recht (`comm:quellen:intern`, sonst 403 `kein_intern_recht`) liegen bei comm-api ab dem Stand mit #4785; ein älterer Stand antwortet mit 422 `feld_unbekannt`. Rückweg: Revert und Release, keine Daten.
 

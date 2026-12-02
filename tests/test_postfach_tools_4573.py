@@ -107,6 +107,9 @@ class FreigabeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[1][2]["json_body"], {"version": 1, "alias": "anna"})
         tools = {t.name: t for t in await mcp.list_tools()}
         self.assertIn("besitzer_ist_postfach", tools["postfach_anlegen"].description)
+        await mcp.call_tool("postfach_aendern", {"kennung": "neo_dienst", "version": 3,
+                                                 "gesendet_ordner": "Gesendete Elemente"})
+        self.assertEqual(calls[2][2]["json_body"], {"version": 3, "gesendet_ordner": "Gesendete Elemente"})
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):

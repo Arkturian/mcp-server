@@ -27,7 +27,9 @@ INTERN = ("`intern`: true, wenn der Mailserver im eigenen Netz der Instanz steht
 FREIGABE = ("Exchange im eigenen Haus mit gemeinsamem Dienstkonto: einmal `anbieterweg=\"dienstkonto\"` (Server wie imap, "
             "Kennwort ueber die Karte), je Mitarbeiter `anbieterweg=\"freigabe\"` mit `dienstkonto`, `email`, `besitzer`=[dieselbe "
             "Adresse] (sonst 422 `besitzer_ist_postfach`), optional `alias` (Vorgabe Teil vor dem @, abweichend nur ein Mensch) "
-            "und `senden` (`als` Vorgabe, oder `im_auftrag`). Eine Freigabe oeffnet nur der Besitzer und seine eigenen Agenten.")
+            "und `senden` (`als` Vorgabe, oder `im_auftrag`). Eine Freigabe oeffnet nur der Besitzer und seine eigenen Agenten. "
+            "Kennzeichnet der Mailserver den Ordner Gesendet nicht (SPECIAL-USE), setzt `gesendet_ordner` am "
+            "Dienstkonto bzw. imap-Postfach seinen Namen (sonst Pruefcode `gesendet_unklar`).")
 GRENZEN = ("Server (`imap_host`, `smtp_host`) nur, wenn sie zur Adresse gehören (Domäne, SRV, MX), sonst 403 "
            "`server_passt_nicht`: dann trägt ein Mensch den Server ein. An einem verbundenen Postfach änderst du nur "
            "`anzeigename` (403 `verbundenes_postfach_nur_mensch`). Das Kennwort tippt ein Besitzer ein.")
@@ -69,12 +71,14 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
                                imap_host: Optional[str] = None, imap_port: Optional[int] = None,
                                smtp_host: Optional[str] = None, smtp_port: Optional[int] = None,
                                intern: Optional[bool] = None, dienstkonto: Optional[str] = None,
-                               alias: Optional[str] = None, senden: Optional[str] = None) -> Dict[str, Any]:
+                               alias: Optional[str] = None, senden: Optional[str] = None,
+                               gesendet_ordner: Optional[str] = None) -> Dict[str, Any]:
         return await transport("POST", API, json_body=_ohne_none({
             "kennung": kennung, "mandant": mandant, "anbieterweg": anbieterweg, "email": email,
             "anzeigename": anzeigename, "besitzer": besitzer, "private": private, "oauth_app": oauth_app,
             "imap_host": imap_host, "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port,
-            "intern": intern, "dienstkonto": dienstkonto, "alias": alias, "senden": senden}))
+            "intern": intern, "dienstkonto": dienstkonto, "alias": alias, "senden": senden,
+            "gesendet_ordner": gesendet_ordner}))
 
     @mcp.tool(name="postfach_aendern", description=f"""Ein Postfach ändern; `version` aus postfach_liste
         (409 `version_veraltet` nennt die aktuelle). Nur gesetzte Felder ändern sich. Ändern sich Server, Adresse oder
@@ -85,12 +89,13 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
                                oauth_app: Optional[str] = None, imap_host: Optional[str] = None,
                                imap_port: Optional[int] = None, smtp_host: Optional[str] = None,
                                smtp_port: Optional[int] = None, intern: Optional[bool] = None,
-                               alias: Optional[str] = None, senden: Optional[str] = None) -> Dict[str, Any]:
+                               alias: Optional[str] = None, senden: Optional[str] = None,
+                               gesendet_ordner: Optional[str] = None) -> Dict[str, Any]:
         return await transport("PATCH", f"{API}/{_seg(kennung)}", json_body=_ohne_none({
             "version": version, "anzeigename": anzeigename, "email": email, "anbieterweg": anbieterweg,
             "besitzer": besitzer, "private": private, "oauth_app": oauth_app, "imap_host": imap_host,
             "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port, "intern": intern,
-            "alias": alias, "senden": senden}))
+            "alias": alias, "senden": senden, "gesendet_ordner": gesendet_ordner}))
 
     @mcp.tool(name="postfach_pruefen", description=f"""Den gespeicherten Zugang prüfen: erreichbar, Zertifikat,
         Anmeldung, Lesen (nur lesend) und eine Prüfmail an das Postfach selbst. Antwort `anzeige` („Lesen ok, Senden

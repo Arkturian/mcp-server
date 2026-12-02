@@ -163,23 +163,71 @@ def test_claim_privat_reicht_ohne_abfrage(welt):
     assert _verschluesselt(_uploads(welt)[0]) and welt["abrufe"] == []
 
 
-def test_ausfall_der_auth_api_letzter_stand_dann_claim():
+def _pruefung(live, zeit):
     import privat_agent
-    zeit = [0.0]
-    live = {"wert": True, "fehler": False}
 
     async def _abruf(name, token):
         if live["fehler"]:
             raise privat_agent.AbfrageFehlgeschlagen("Timeout")
-        return live["wert"]
-    p = privat_agent.PrivatPruefung(abruf=_abruf, uhr=lambda: zeit[0], ttl_s=60, notstand_s=900)
+        return live[name]
+    return privat_agent.PrivatPruefung(abruf=_abruf, uhr=lambda: zeit[0], ttl_s=60, notstand_s=900)
+
+
+def test_ausfall_gelernter_privat_stand_haelt_unbefristet():
+    """Cloud-Security M1a: Abschalten geht nur an der auth-api selbst, also nicht, waehrend sie ausfaellt."""
+    zeit, live = [0.0], {PRIVAT: True, OFFEN: False, "fehler": False}
+    p = _pruefung(live, zeit)
     assert _ausfuehren(p.ist_privat(agent=PRIVAT, token="t", claim=False)) is True
     live["fehler"] = True
-    zeit[0] = 300                                         # nach der TTL, im Notstand: letzter Stand
-    assert _ausfuehren(p.ist_privat(agent=PRIVAT, token="t", claim=False)) is True
-    zeit[0] = 1000                                        # danach: der Claim (hier false), die storage-api prueft selbst
-    assert _ausfuehren(p.ist_privat(agent=PRIVAT, token="t", claim=False)) is False
-    assert _ausfuehren(p.ist_privat(agent=PRIVAT, token="t", claim=True)) is True
+    for t in (300, 1000, 86400 * 7):
+        zeit[0] = t
+        assert _ausfuehren(p.ist_privat(agent=PRIVAT, token="t", claim=False)) is True
+
+
+def test_ausfall_nicht_privat_bis_notstand_dann_ungeklaert():
+    zeit, live = [0.0], {PRIVAT: True, OFFEN: False, "fehler": False}
+    p = _pruefung(live, zeit)
+    assert _ausfuehren(p.ist_privat(agent=OFFEN, token="t", claim=False)) is False
+    live["fehler"] = True
+    zeit[0] = 300
+    assert _ausfuehren(p.ist_privat(agent=OFFEN, token="t", claim=False)) is False
+    zeit[0] = 1000
+    assert _ausfuehren(p.ist_privat(agent=OFFEN, token="t", claim=False)) is None
+    assert _ausfuehren(p.ist_privat(agent="Neu", token="t", claim=False)) is None      # kalt: sofort ungeklaert
+    assert _ausfuehren(p.ist_privat(agent="Neu", token="t", claim=True)) is True
+
+
+def test_aufraeumen_behaelt_die_privaten():
+    import privat_agent
+    zeit, live = [0.0], {"fehler": False}
+    p = _pruefung(live, zeit)
+    live[PRIVAT] = True
+    _ausfuehren(p.ist_privat(agent=PRIVAT, token="t", claim=False))
+    for i in range(2001):
+        live[f"a{i}"] = False
+        _ausfuehren(p.ist_privat(agent=f"a{i}", token="t", claim=False))
+    assert PRIVAT in p._stand and p._stand[PRIVAT][1] is True and len(p._stand) < 2001
+
+
+def test_alte_auth_api_ohne_feld_heisst_nicht_privat(monkeypatch):
+    """N1: eine auth-api vor 6701/I3 liefert die Zeile ohne `privat`; das ist kein Ausfall."""
+    import privat_agent
+    echt = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: echt(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"name": OFFEN, "tenant_id": "t"})), **kw))
+    assert _ausfuehren(privat_agent._abruf_auth_api(OFFEN, "t")) is False
+
+
+def test_llmtime_bei_ungeklaertem_status_abgelehnt_storage_nicht(welt):
+    """Cloud-Security M1b: hinter LLM-TIME prueft niemand; dort fail-closed. Storage-Wege fallen auf den Claim,
+    die storage-api prueft selbst (N1)."""
+    welt["fehler"] = True
+    welt["als"](OFFEN)
+    with pytest.raises(Exception, match="privat_status_unbekannt"):
+        _ausfuehren(welt["server"].llmtime_mcp.call_tool("items_list", {"projekt": "cloud-api"}))
+    assert welt["json"] == []
+    _ausfuehren(welt["server"].storage_assets_upload(file_base64=base64.b64encode(PNG).decode(), filename="a.png"))
+    assert len(_uploads(welt)) == 1 and not _verschluesselt(_uploads(welt)[0])
 
 
 def test_ohne_agent_kein_abruf():

@@ -41,11 +41,16 @@ async def _abruf_auth_api(name: str, token: str) -> Optional[bool]:
     if r.status_code != 200:
         raise AbfrageFehlgeschlagen(f"HTTP {r.status_code}")
     try:
-        wert = (r.json() or {}).get("privat")
+        daten = r.json()
     except Exception:
         raise AbfrageFehlgeschlagen("keine JSON-Antwort") from None
+    if not isinstance(daten, dict):
+        raise AbfrageFehlgeschlagen("keine Agentenzeile")
+    if "privat" not in daten:
+        return False          # auth-api vor 6701/I3 kennt das Merkmal nicht: dort ist niemand privat (N1, Cloud-Security)
+    wert = daten.get("privat")
     if not isinstance(wert, bool):
-        raise AbfrageFehlgeschlagen("Feld privat fehlt")
+        raise AbfrageFehlgeschlagen("Feld privat unlesbar")
     return wert
 
 
@@ -60,7 +65,9 @@ class PrivatPruefung:
         self._notstand_s = notstand_s
         self._stand: dict[str, tuple[float, bool]] = {}
 
-    async def ist_privat(self, *, agent: str, token: str, claim: bool) -> bool:
+    async def ist_privat(self, *, agent: str, token: str, claim: bool) -> Optional[bool]:
+        """True/False; None, wenn sich der Status eines Agenten gerade nicht klaeren laesst (auth-api faellt aus,
+        kein verwertbarer Stand). Was der Aufrufer daraus macht, entscheidet er (`aufrufer_privat`)."""
         if claim:
             return True
         if not agent or not token:
@@ -72,15 +79,17 @@ class PrivatPruefung:
         try:
             wert = bool(await self._abruf(agent, token))
         except AbfrageFehlgeschlagen as e:
-            if stand and jetzt - stand[0] < self._notstand_s:
+            # Ein gelernter Stand "privat" gilt unbefristet: Abschalten geht nur an der auth-api selbst (I3, mit TOTP),
+            # also nicht, waehrend sie ausfaellt (Cloud-Security M1a). "Nicht privat" gilt bis NOTSTAND_S.
+            if stand and (stand[1] or jetzt - stand[0] < self._notstand_s):
                 logger.warning("privat-agent: auth-api fuer %s nicht abfragbar (%s), es gilt der Stand von vor "
                                "%.0f s", agent, e, jetzt - stand[0])
                 return stand[1]
-            logger.warning("privat-agent: auth-api fuer %s nicht abfragbar (%s), es gilt der Claim; die storage-api "
-                           "prueft selbst", agent, e)
-            return False
+            logger.warning("privat-agent: auth-api fuer %s nicht abfragbar (%s), Status ungeklaert", agent, e)
+            return None
         if len(self._stand) > 2000:
-            self._stand.clear()
+            # Positive Eintraege bleiben (M1a); geraeumt werden nur die nicht privaten.
+            self._stand = {k: v for k, v in self._stand.items() if v[1]}
         self._stand[agent] = (jetzt, wert)
         return wert
 
@@ -88,11 +97,24 @@ class PrivatPruefung:
 _PRUEFUNG = PrivatPruefung()
 
 
-async def aufrufer_privat() -> bool:
-    """Ist der gepruefte Aufrufer dieser Anfrage privat? (Claim oder, bei Agenten, auth-api live.)"""
+class StatusUngeklaert(Exception):
+    """Der Status des Agenten liess sich nicht klaeren; ein Weg ohne Rueckfall dahinter lehnt dann ab."""
+
+
+async def aufrufer_privat(*, bei_ausfall_abweisen: bool = False) -> bool:
+    """Ist der gepruefte Aufrufer dieser Anfrage privat? (Claim oder, bei Agenten, auth-api live.)
+
+    Ungeklaert (auth-api faellt aus, kein Stand): Fuer Storage-Wege gilt der Claim, denn die storage-api prueft
+    selbst (N1). Wege ohne solchen Rueckfall (LLM-TIME) setzen `bei_ausfall_abweisen` und bekommen
+    StatusUngeklaert (Cloud-Security M1b)."""
     from auth import current_caller_jwt, current_caller_privat_claim, current_caller_verified_agent
-    return await _PRUEFUNG.ist_privat(agent=current_caller_verified_agent(), token=current_caller_jwt(),
+    wert = await _PRUEFUNG.ist_privat(agent=current_caller_verified_agent(), token=current_caller_jwt(),
                                       claim=current_caller_privat_claim())
+    if wert is None:
+        if bei_ausfall_abweisen:
+            raise StatusUngeklaert("privat_status_unbekannt")
+        return False
+    return wert
 
 
 def ablehnung(werkzeug: str, ersatz: str = "assets_upload_ticket") -> ValueError:

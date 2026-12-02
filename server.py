@@ -1004,8 +1004,13 @@ async def call_llmtime_api(
     json_body: Any = None,
 ) -> Any:
     """Call the LLM-TIME-API (see llmtime_tools). 6701/I10: fuer Agenten privater Konten aus."""
-    from privat_agent import aufrufer_privat
-    if await aufrufer_privat():
+    from privat_agent import StatusUngeklaert, aufrufer_privat
+    try:
+        privat = await aufrufer_privat(bei_ausfall_abweisen=True)       # hinter LLM-TIME prueft niemand (M1b)
+    except StatusUngeklaert:
+        raise ValueError("privat_status_unbekannt: Ob dein Konto privat ist, laesst sich gerade nicht pruefen; "
+                         "LLM-TIME ist bis dahin zu. Bitte spaeter noch einmal.") from None
+    if privat:
         raise ValueError("privat_konto: LLM-TIME-Werkzeuge sind fuer Agenten privater Konten aus.")
     return await _fetch_json(
         method,

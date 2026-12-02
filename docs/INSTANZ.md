@@ -157,6 +157,29 @@ Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung.
 - journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
 - Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.
 
+## Belege für gemini_text (#4582, Teil von #4580)
+
+### Zweck
+`gemini_text` nimmt optional `storage_ids` (höchstens 10). Das sind Bilder oder PDFs aus dem Storage, auch private, die das Modell lesen soll, etwa Kassenbons und Rechnungen der P3-Buchhaltung. Vertrag v1 steht im Kommentar an #4580 (AiApi).
+
+### Regeln
+- Signiert wird in einem Aufruf von `POST /api/agents/self/media-urls` mit der Identität des aufrufenden Agenten (Post 5782, wie `transcribe_audio`). Ohne Agent kommt `requires_agent`.
+- Ist eine ID nicht an den Agenten gebunden, kommt `{"error": "<code>", "ids": [...]}` zurück, und die api-ai wird nicht aufgerufen.
+- Die signierten Adressen gehen nur im JSON-Rumpf als `image_paths` an `/ai/gemini`. Spiegelt die api-ai sie doch, ersetzt das Werkzeug sie im Ergebnis durch `[signiert]`.
+- Lokale Pfade nimmt das Werkzeug nicht an: Ein Pfad meint den Gateway-Rechner und hätte keine Bindung an den Aufrufer.
+- PDF-Seiten, Seitengrenze und das Laden der Adressen macht die api-ai (AiApi, #4580). Ohne `storage_ids` ist der Aufruf unverändert.
+
+### Prüfen
+- `tests/test_gemini_belege_4582.py`.
+- Am Ziel: `gemini_text` mit einer fremden `storage_id` ergibt `not_granted`, ohne Aufruf der api-ai.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `gemini_text` `storage_ids` nicht mehr. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #65, main 3c5953a3): zurück auf 75989ed9, Deploy 11:35:32–11:36:46Z, Gateway neu 11:36:33Z, Health 200 11:37:03Z, `_signiere_mehrere_fuer_aufrufer` 0; wieder vor auf 3c5953a3, Deploy 11:37:20–11:38:54Z, Gateway neu 11:38:15Z, Health 200 11:38:58Z, Merkmal 2. Live-Probe 11:40Z: `gemini_text` mit nicht gebundener `storage_id` ergab `{"error": "not_found", "ids": [...]}` ohne Modellaufruf.
+
+### Bekannte Grenzen
+- Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
+- agy braucht auf der Instanz eine Anmeldung (P3: #4166).
+
 ## Agenten privater Konten: Uploads nur verschlüsselt, LLM-TIME aus (Projekt 39, I10, #4685)
 
 Zweck: Was ein Agent eines privaten Kontos über das Gateway in den Storage gibt, landet verschlüsselt oder wird abgelehnt. Die LLM-TIME-Werkzeuge sind für ihn aus.
@@ -182,29 +205,6 @@ Rückweg: Revert und Release über Cloud-release. Keine Daten. Danach verschlüs
 Grenzen:
 - Werkzeuge anderer Server, die selbst in den Storage schreiben (Comm, project-api), deckt N1 ab, nicht dieses Gateway.
 - Ein Mensch mit privatem Konto zählt hier nur über seinen Claim, eine Live-Abfrage gibt es nur für Agenten.
-
-## Belege für gemini_text (#4582, Teil von #4580)
-
-### Zweck
-`gemini_text` nimmt optional `storage_ids` (höchstens 10). Das sind Bilder oder PDFs aus dem Storage, auch private, die das Modell lesen soll, etwa Kassenbons und Rechnungen der P3-Buchhaltung. Vertrag v1 steht im Kommentar an #4580 (AiApi).
-
-### Regeln
-- Signiert wird in einem Aufruf von `POST /api/agents/self/media-urls` mit der Identität des aufrufenden Agenten (Post 5782, wie `transcribe_audio`). Ohne Agent kommt `requires_agent`.
-- Ist eine ID nicht an den Agenten gebunden, kommt `{"error": "<code>", "ids": [...]}` zurück, und die api-ai wird nicht aufgerufen.
-- Die signierten Adressen gehen nur im JSON-Rumpf als `image_paths` an `/ai/gemini`. Spiegelt die api-ai sie doch, ersetzt das Werkzeug sie im Ergebnis durch `[signiert]`.
-- Lokale Pfade nimmt das Werkzeug nicht an: Ein Pfad meint den Gateway-Rechner und hätte keine Bindung an den Aufrufer.
-- PDF-Seiten, Seitengrenze und das Laden der Adressen macht die api-ai (AiApi, #4580). Ohne `storage_ids` ist der Aufruf unverändert.
-
-### Prüfen
-- `tests/test_gemini_belege_4582.py`.
-- Am Ziel: `gemini_text` mit einer fremden `storage_id` ergibt `not_granted`, ohne Aufruf der api-ai.
-
-### Rückweg
-Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `gemini_text` `storage_ids` nicht mehr. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #65, main 3c5953a3): zurück auf 75989ed9, Deploy 11:35:32–11:36:46Z, Gateway neu 11:36:33Z, Health 200 11:37:03Z, `_signiere_mehrere_fuer_aufrufer` 0; wieder vor auf 3c5953a3, Deploy 11:37:20–11:38:54Z, Gateway neu 11:38:15Z, Health 200 11:38:58Z, Merkmal 2. Live-Probe 11:40Z: `gemini_text` mit nicht gebundener `storage_id` ergab `{"error": "not_found", "ids": [...]}` ohne Modellaufruf.
-
-### Bekannte Grenzen
-- Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
-- agy braucht auf der Instanz eine Anmeldung (P3: #4166).
 
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 

@@ -32,7 +32,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import aufgaben_uebergang
 from agent_identity_header import set_agent_name
@@ -10484,9 +10484,16 @@ async def comm_send_message(
 # --- WhatsApp group text (Issue #2440) ---
 
 
+class GroupImageAttachment(BaseModel):
+    """Ein Bild für die Gruppe, wie comm es annimmt (`GroupImageRef`)."""
+    model_config = ConfigDict(extra="forbid")
+    storage_id: Annotated[int, Field(gt=0)]
+    kind: Literal["image"]
+
+
 @comm_mcp.tool(
     name="whatsapp_send_group_message",
-    description="""Send explicitly requested text to an authorized WhatsApp group.
+    description="""Send explicitly requested text, optionally with one image, to an authorized WhatsApp group.
 
     group_token: opaque grp-... token from a received group message; never a JID.
     body: message text, 1..4096 characters.
@@ -10496,7 +10503,12 @@ async def comm_send_message(
         even if its text is identical. Same key with changed text/quote fails.
     in_reply_to: optional wa-api inbox message.id from the SAME group; not the
         protocol ID, queue ID, attachment ID or group token.
-    attachments: unsupported; a non-empty list is rejected without sending text.
+    attachment: optional ONE image for the group: {"storage_id": <int>, "kind": "image"}.
+        PNG or JPEG from Storage that you may read (your own upload or shared
+        with you). With an image, body is the caption (0..1024 characters; may
+        be empty). Comm reads the file with your rights; no URLs.
+    attachments: unsupported list form; use `attachment`. A non-empty list is
+        rejected without sending text.
 
     Comm derives owner, agent, source and account from the authenticated caller
     and server configuration and checks the per-group send allowlist. This tool
@@ -10510,10 +10522,11 @@ async def comm_send_message(
 )
 async def comm_whatsapp_send_group_message(
     group_token: Annotated[str, Field(min_length=4, max_length=32, pattern=r"^grp-[A-Z0-9]+$")],
-    body: Annotated[str, Field(min_length=1, max_length=4096)],
+    body: Annotated[str, Field(min_length=0, max_length=4096)],
     request_key: Annotated[str, Field(min_length=8, max_length=200, pattern=r"^[\x21-\x7e]+$")],
     in_reply_to: Optional[Annotated[str, Field(max_length=128)]] = None,
     attachments: Optional[List[Dict[str, Any]]] = None,
+    attachment: Optional[GroupImageAttachment] = None,
 ) -> Dict[str, Any]:
     from auth import current_caller_jwt, current_caller_verified_agent
 
@@ -10521,7 +10534,9 @@ async def comm_whatsapp_send_group_message(
     if not current_caller_jwt() or not current_caller_verified_agent():
         raise ValueError("agent_identity_required")
     if attachments:
-        raise ValueError("group_media_not_supported")
+        raise ValueError("group_media_not_supported: use attachment={storage_id, kind: 'image'}")
+    if attachment is None and not body.strip():
+        raise ValueError("empty_body")
     payload: Dict[str, Any] = {
         "group_token": group_token,
         "body": body,
@@ -10529,6 +10544,8 @@ async def comm_whatsapp_send_group_message(
     }
     if in_reply_to is not None:
         payload["in_reply_to"] = in_reply_to
+    if attachment is not None:
+        payload["attachment"] = {"storage_id": attachment.storage_id, "kind": attachment.kind}
     return await call_comm_api("POST", "/api/v1/whatsapp/group-send", json_body=payload)
 
 

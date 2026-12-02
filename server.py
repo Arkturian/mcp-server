@@ -1557,23 +1557,28 @@ def _media_view_params(meta: Dict[str, Any], max_px: int) -> Dict[str, Any]:
     return params
 
 
-_STANDARD_PORT = {"https": 443, "http": 80}
+_SIGNATUR_FELDER = ("exp", "kid", "sig", "tenant", "scope")
 
 
-def _media_view_url_ok(url: str, object_id: int) -> bool:
-    """Nur den konfigurierten Storage und genau dieses Objekt holen: Schema, Host und
-    Port wie STORAGE_API_BASE. Bei uns https, auf Kundeninstanzen laeuft storage-api
-    nur intern ueber http://127.0.0.1:8002 (#2815, ELE 13.11.: die feste https-Pflicht
-    schloss dort jedes Bild aus). Ein http-Link zu einer https-Basis bleibt abgelehnt."""
+def _eigener_storage_abruf(url: str, object_id: Optional[int] = None) -> Optional[httpx.URL]:
+    """Aus einem signierten Storage-Link nur Objekt-ID und Signatur nehmen und beim eigenen Storage
+    (STORAGE_API_BASE) holen (#4721 attachment_get, #4746 media_view). storage-api signiert `id:exp:kid`,
+    nicht Host oder Pfad (storage/signing.py). So holt das Gateway nie von einem fremden Host, auch wenn
+    cloud-api bzw. comm die oeffentliche Adresse der Instanz nennt (P3: oeffentlich https://…/svc/storage,
+    intern http://127.0.0.1:8002). Mit `object_id` muss der Link genau dieses Objekt nennen. None: kein
+    signierter Link auf /storage/media/<id>."""
     try:
-        u, base = httpx.URL(url), httpx.URL(STORAGE_API_BASE)
+        u = httpx.URL(url)
     except Exception:  # noqa: BLE001
-        return False
-    if base.scheme not in _STANDARD_PORT or u.scheme != base.scheme or u.host != base.host:
-        return False
-    if (u.port or _STANDARD_PORT[u.scheme]) != (base.port or _STANDARD_PORT[base.scheme]):
-        return False
-    return u.path.rstrip("/").endswith(f"/storage/media/{object_id}")
+        return None
+    pfad = u.path.rstrip("/")
+    teil = pfad.rsplit("/", 1)[-1]
+    if not teil.isdigit() or not pfad.endswith(f"/storage/media/{teil}") or not u.params.get("sig"):
+        return None
+    if object_id is not None and teil != str(object_id):
+        return None
+    params = {k: u.params[k] for k in _SIGNATUR_FELDER if u.params.get(k)}
+    return httpx.URL(f"{STORAGE_API_BASE.rstrip('/')}/storage/media/{teil}", params=params)
 
 
 @storage_mcp.tool(
@@ -1600,8 +1605,8 @@ async def storage_media_view(id: int, max_px: int = 1568):  # noqa: A002
     item = next((i for i in (res or {}).get("items", []) if i.get("id") == id), None)
     if not item or not item.get("url"):
         return {"id": id, "error": (item or {}).get("error") or "not_granted"}
-    url = item["url"]
-    if not _media_view_url_ok(url, id):
+    abruf_basis = _eigener_storage_abruf(item["url"], id)       # #4746: nie der Host aus dem Link
+    if abruf_basis is None:
         return {"id": id, "error": "unexpected_media_url"}
     # Metadaten erst nach erfolgreicher Signatur, wie bei assets_download.
     meta = await call_storage_api("GET", f"/storage/objects/{id}")
@@ -1621,7 +1626,7 @@ async def storage_media_view(id: int, max_px: int = 1568):  # noqa: A002
     echter_name = None
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
         # Anhängen, nicht ersetzen: `params=` würde exp/kid/sig aus dem Link werfen.
-        abruf = httpx.URL(url) if verschl else httpx.URL(url).copy_merge_params(_media_view_params(meta, max_px))
+        abruf = abruf_basis if verschl else abruf_basis.copy_merge_params(_media_view_params(meta, max_px))
         async with client.stream("GET", abruf) as r:
             if r.status_code != 200:
                 return {"id": id, "error": f"storage_{r.status_code}"}
@@ -10986,27 +10991,6 @@ _ANHANG_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANHANG_DATEI_MAX = 5 * 1024 * 1024
 
 
-_SIGNATUR_FELDER = ("exp", "kid", "sig", "tenant", "scope")
-
-
-def _anhang_abruf(url: str) -> Optional[httpx.URL]:
-    """#4721: Aus dem von comm signierten Link nur Objekt-ID und Signatur nehmen und
-    beim eigenen Storage (STORAGE_API_BASE) holen. storage-api signiert `id:exp:kid`,
-    nicht Host oder Pfad (storage/signing.py). So holt das Gateway nie von einem
-    fremden Host, auch wenn comm die öffentliche Adresse der Instanz nennt (P3:
-    öffentlich https://…/svc/storage, intern http://127.0.0.1:8002)."""
-    try:
-        u = httpx.URL(url)
-    except Exception:  # noqa: BLE001
-        return None
-    pfad = u.path.rstrip("/")
-    teil = pfad.rsplit("/", 1)[-1]
-    if not teil.isdigit() or not pfad.endswith(f"/storage/media/{teil}") or not u.params.get("sig"):
-        return None
-    params = {k: u.params[k] for k in _SIGNATUR_FELDER if u.params.get(k)}
-    return httpx.URL(f"{STORAGE_API_BASE.rstrip('/')}/storage/media/{teil}", params=params)
-
-
 @comm_mcp.tool(
     name="attachment_get",
     description="""Open a file that arrived for you via WhatsApp or Discord.
@@ -11033,7 +11017,7 @@ async def comm_attachment_get(attachment_id: str, max_px: int = 1568):
     info = await call_comm_api("GET", f"/api/v1/attachments/{_seg(attachment_id)}",
                                params={"mode": "signed_url"})
     url = str((info or {}).get("url") or "")
-    abruf = _anhang_abruf(url)
+    abruf = _eigener_storage_abruf(url)
     if abruf is None:
         return {"attachment_id": attachment_id, "error": "unexpected_media_url"}
     mime = str(info.get("mime_type") or "").lower()

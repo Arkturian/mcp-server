@@ -237,14 +237,17 @@ das Bild lesen darf, prüft comm-api.
 Abhängigkeit: comm-api ab f9dc99d, damit die Portal-Zuordnung „antworten“ auch für das Senden aus eigenem Antrieb gilt.
 Rückweg: Revert und Release, keine Daten. Danach lehnt das Werkzeug jedes Bild wieder ab.
 
-## Anhänge über attachment_get (#4721, 02.12.2026)
+## Anhänge und Bilder beim eigenen Storage holen (attachment_get #4721, media_view #4746, 02.12.2026)
 
-`attachment_get` holt den von comm signierten Link immer bei der eigenen Storage-Adresse (`ARKTURIAN_API_BASE`). Aus
-dem Link übernimmt es nur die Objekt-ID (Pfad muss auf `/storage/media/<id>` enden) und die Felder `exp`, `kid`, `sig`,
-`tenant`, `scope`. storage-api signiert `id:exp:kid`, Host und Pfad gehören nicht dazu. So geht es auch auf
-Kundeninstanzen, wo comm die öffentliche Adresse nennt und das Gateway storage-api nur intern erreicht (P3:
-`http://127.0.0.1:8002`). Ein fremder Host im Link wird nie aufgerufen. Ein Link ohne `sig` ergibt `unexpected_media_url`.
-Rückweg: Revert und Release, keine Daten.
+`attachment_get` (Link von comm) und `media_view` (Link von cloud-api `/api/agents/self/media-urls`) holen einen
+signierten Link immer bei der eigenen Storage-Adresse (`STORAGE_API_BASE`), über eine gemeinsame Stelle
+(`_eigener_storage_abruf`). Aus dem Link übernehmen sie nur die Objekt-ID (Pfad muss auf `/storage/media/<id>` enden, bei
+`media_view` genau die angefragte ID) und die Felder `exp`, `kid`, `sig`, `tenant`, `scope`. storage-api signiert
+`id:exp:kid`, Host und Pfad gehören nicht dazu. So geht es auch auf Kundeninstanzen, wo comm bzw. cloud-api die
+öffentliche Adresse nennt und das Gateway storage-api nur intern erreicht (P3: `http://127.0.0.1:8002`). Ein fremder
+Host im Link wird nie aufgerufen. Ein Link ohne `sig` oder auf ein anderes Objekt ergibt `unexpected_media_url`.
+Prüfen: `tests/test_media_view.py` (`test_p3_oeffentlicher_link_wird_intern_geholt`,
+`test_link_wird_beim_eigenen_storage_geholt`) und die Tests von `attachment_get`. Rückweg: Revert und Release, keine Daten.
 
 ## Sitzungswerkzeuge der cloud-api: Pfad, Selbstbezug, Fehler (#4712, Projekt 36, 6682/I4)
 

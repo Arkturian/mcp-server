@@ -157,33 +157,6 @@ Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung.
 - journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
 - Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.
 
-## Rollout ohne Abriss: kein GET-Strom, Stopp mit Frist (#4646)
-
-### Zweck
-Jeder Rollout startet den Gateway mit `systemctl restart mcp-server` neu (`deploy.yml`). Bis #4646 hielt jeder Client je Server einen GET-Strom offen, am Hub etwa 2000 Verbindungen (01.12.2026). Im zustandslosen Modus trägt dieser Strom nie eine Nachricht: mcp 1.21 legt je GET einen eigenen Transport an, den kein anderer Aufruf erreicht. Beim Neustart brachen alle Ströme zugleich ab, alle Clients bauten sie gleichzeitig neu auf (1132 GET in 2 min nach 16:02Z), und jeder Neuaufbau rief den headersHelper (cloud-api #4645). Der Stopp brauchte über 10 s und endete mit SIGKILL: 1657 abgebrochene Aufgaben, danach ein Sitzungsverwalter nach dem anderen.
-
-### Regeln
-- **Zustandslose Server bieten keinen GET-Strom.** `server.FastMCP` legt um die App jedes Servers mit `stateless_http=True` die Hülle `strom_sperre.OhneGetStrom`. GET bekommt sofort 405 mit `Allow: POST, DELETE`. Nach der MCP-Spezifikation heißt das „kein Strom“, der Client arbeitet ohne weiter: Claude Code (TS-SDK) und rmcp (`ServerDoesNotSupportSse`) übergehen es. So antworten schon die Durchreiche über ihrer Stromgrenze (#4180) und das Auth-Tor bei einem GET ohne Token. POST und DELETE gehen unverändert durch.
-- Die Durchreiche (`passthrough.py`) bleibt, wie sie ist. Ihre Ziele können Sitzungen führen und brauchen ihren Strom.
-- **Stopp mit Frist.** `shutdown()` schließt die Sitzungsverwalter nacheinander in der Lifespan-Aufgabe. Anders geht es nicht: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie geöffnet hat. Zusammen dauert das höchstens `BEENDEN_FRIST_S = 5` s (dienstlokal). Was dann noch offen ist, steht in einer WARNING „MCP-Sitzungen nach … nicht geschlossen“. Die Frist passt in `TimeoutStopSec=10` nach `--timeout-graceful-shutdown 3`.
-- Die Unit, die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) und `deploy.yml` bleiben unverändert.
-
-### Prüfen
-- `tests/test_ohne_get_strom_4646.py`: Die GET-Fälle laufen am echten App-Pfad, einmal mit einem eigenen zustandslosen Server, einmal durch `server.app` samt JWT-Tor und echtem Start für `cloud`. Ergebnis 405 mit `Allow`, am alten Stand 200 `text/event-stream`. POST (`initialize`, `tools/list`) geht unverändert. Alle eingehängten FastMCP-Server tragen die Hülle. Der Stopp schließt in umgekehrter Reihenfolge in derselben Aufgabe und hängt nie über die Frist.
-- Am Hub nach dem Ausrollen, nur lesend:
-  - `ss -tn state established '( sport = :8004 )' | wc -l` liegt weit unter den 2009 vom 01.12.
-  - Im Journal folgt auf einen Stopp kein „Cancel N running task(s)“ mit vierstelligem N und kein `stop-sigterm timed out`.
-  - In den 2 min nach einem Neustart kommen kaum GET 200.
-
-### Rückweg
-Revert über Cloud-release (Release dev → main, Deploy). Keine Daten. Danach öffnen die Clients wieder GET-Ströme, und ein Stopp kann wieder in den SIGKILL laufen. Noch nicht geprobt.
-
-### Bekannte Grenzen
-- POSTs, die beim Stopp gerade laufen, brechen nach `--timeout-graceful-shutdown 3` weiter ab. Der Client meldet dann „Connection reset“ und verbindet neu. Das sind wenige statt aller.
-- Hängt ein Sitzungsverwalter länger als die Frist, bleiben die folgenden ungeschlossen. Der Prozess endet trotzdem, systemd muss nicht töten.
-- Das Verhalten der Clients ist an den Quellen gelesen: typescript-sdk main (`packages/client/src/client/streamableHttp.ts`: „405 … expected case that should not trigger an error“) und rust-sdk main (`get_stream`: 405 wird `ServerDoesNotSupportSse`, der Client arbeitet weiter). Cloud-Security hat zusätzlich die auf arkserver installierten Programme geprüft: Claude Code 2.1.333 und die Codex CLI (`ServerDoesNotSupportSse`) nehmen 405 auf GET regulär als „kein Strom“ (#4646, Freigabe ffd52c53). Über die Durchreiche (#4180) und das Auth-Tor bekommen Clients 405 ohnehin schon seit Wochen.
-- Bricht der Antwortstrom eines POST beim Neustart ab, versucht ein Client das Fortsetzen per GET. Das gibt jetzt 405, und die Anfrage endet sofort. Fortsetzen ging im zustandslosen Modus ohnehin nie, es gibt keinen Ereignisspeicher. Vorher öffnete das GET einen leeren Strom, und der Aufruf wartete.
-
 ## Belege für gemini_text (#4582, Teil von #4580)
 
 ### Zweck
@@ -206,32 +179,6 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 ### Bekannte Grenzen
 - Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
 - agy braucht auf der Instanz eine Anmeldung (P3: #4166).
-
-## Agenten privater Konten: Uploads nur verschlüsselt, LLM-TIME aus (Projekt 39, I10, #4685)
-
-Zweck: Was ein Agent eines privaten Kontos über das Gateway in den Storage gibt, landet verschlüsselt oder wird abgelehnt. Die LLM-TIME-Werkzeuge sind für ihn aus.
-
-- **Wer privat ist** (`privat_agent.py`): Der Aufrufer ist privat, wenn sein geprüftes JWT `privat: true` trägt (Claim aus 6701/I3, beim Ausstellen gesetzt). Bei Agenten zählt außerdem live `GET /api/v1/auth/rbac/agents/{name}` mit dem JWT des Aufrufers (Feld `privat`), zwischengespeichert 60 s. Fällt die Abfrage aus: Ein gelernter Stand „privat“ gilt unbefristet (abschalten geht nur an der auth-api selbst), „nicht privat“ bis 900 s, danach ist der Status ungeklärt (WARN-Zeile `privat-agent: … nicht abfragbar`). Ungeklärt heißt für die Storage-Werkzeuge: der Claim, denn die storage-api prüft selbst (N1, Inhaber aus den Scopes). Für LLM-TIME, hinter dem niemand prüft: Ablehnung `privat_status_unbekannt`. Eine auth-api vor 6701/I3 (Zeile ohne `privat`) heißt „nicht privat“.
-- **`assets_upload`, `assets_upload_file`, `assets_upload_ticket`** (auch `TICKET`): Für private Aufrufer gilt `encrypted=true`, gleich was sie angeben. Dann laufen die Wege für Verschlüsseltes aus #3234: Bestätigung `encrypted: true`, Anmeldung bei cloud-api, Hinweis.
-- **Abgelehnt mit `privat_konto_unverschluesselt`**, Verweis auf `assets_upload_ticket`: `CHUNK:`, `assets_upload_chunked`, `assets_fetch` und `assets_register_reference`. Außerdem jedes andere Werkzeug, das über `call_storage_upload` unverschlüsselt hochlädt, etwa der Event-Export.
-- **LLM-TIME:** `call_llmtime_api` lehnt private Aufrufer ab (`privat_konto: …`), bevor eine Anfrage hinausgeht. Das gilt für alle llmtime-Werkzeuge.
-
-Konfiguration: keine neue. Es gelten `AUTH_API_JWKS_URL` bzw. `MCP_JWT_BASE_URL` (Basis der auth-api) wie bei den Live-Rechten (#3987).
-
-Prüfen: `tests/test_privat_agent_6701_i10.py`
-- die drei Werkzeuge mit `encrypted=False` → `encrypted=true` (auch über `TICKET`);
-- die vier Ablehnungen ohne jede Anfrage an den Storage;
-- der Rückfall in `call_storage_upload`;
-- `items_list` abgelehnt ohne Anfrage an LLM-TIME;
-- ein offener Agent bleibt unverändert;
-- Claim ohne Abfrage;
-- Ausfall der auth-api: „privat“ hält unbefristet, „nicht privat“ bis 900 s, danach ungeklärt; LLM-TIME lehnt dann ab, Storage-Wege nicht; Aufräumen behält die privaten Einträge; auth-api ohne Feld heißt nicht privat.
-
-Rückweg: Revert und Release über Cloud-release. Keine Daten. Danach verschlüsselt nur noch die storage-api (N1), und die llmtime-Werkzeuge gehen wieder. Zuletzt geprobt: noch nicht.
-
-Grenzen:
-- Werkzeuge anderer Server, die selbst in den Storage schreiben (Comm, project-api), deckt N1 ab, nicht dieses Gateway.
-- Ein Mensch mit privatem Konto zählt hier nur über seinen Claim, eine Live-Abfrage gibt es nur für Agenten.
 
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 

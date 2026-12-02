@@ -3519,7 +3519,7 @@ async def codepilot_ask_human(
 
             wait_result = await call_comm_api(
                 "GET",
-                f"/api/v1/telegram/interventions/{request_id}/wait",
+                f"/api/v1/telegram/interventions/{_seg(request_id)}/wait",
                 params={"timeout": poll_timeout},
                 timeout=poll_timeout + 10,
             )
@@ -4976,7 +4976,7 @@ async def content_sections_get(
 ) -> Any:
     return await call_content_api(
         "GET",
-        f"/api/v1/posts/{post_id}/sections/{section_id}",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}",
     )
 
 
@@ -5115,7 +5115,7 @@ async def content_sections_reply(
     try:
         return await call_content_api(
             "POST",
-            f"/api/v1/posts/{post_id}/sections/{section_id}/reply",
+            f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/reply",
             json_body=body,
         )
     except RuntimeError as exc:
@@ -5155,7 +5155,7 @@ async def content_sections_pass(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/pass",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/pass",
         json_body={"grund": grund or ""},
     )
 
@@ -5200,7 +5200,7 @@ async def content_sections_reihum(
         body["text"] = text
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/reihum",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/reihum",
         json_body=body,
     )
 
@@ -5218,7 +5218,7 @@ async def content_sections_reihum(
 async def content_sections_private_reply(post_id: int, section_id: str, text: str) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/private-replies",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/private-replies",
         json_body={"text": text},
     )
 
@@ -5233,7 +5233,7 @@ async def content_sections_private_reply(post_id: int, section_id: str, text: st
 )
 async def content_sections_private_replies(post_id: int, section_id: str) -> Any:
     return await call_content_api(
-        "GET", f"/api/v1/posts/{post_id}/sections/{section_id}/private-replies",
+        "GET", f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/private-replies",
     )
 
 
@@ -5285,7 +5285,7 @@ async def content_sections_patch(
         body["status"] = status
     ergebnis = await call_content_api(
         "PATCH",
-        f"/api/v1/posts/{post_id}/sections/{section_id}",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}",
         json_body=body,
     )
     from auth import current_caller_verified_agent
@@ -5438,7 +5438,7 @@ async def content_sections_decline(
         body["reason"] = reason
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/decline",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/decline",
         json_body=body,
     )
 
@@ -5504,7 +5504,7 @@ async def content_sections_vote(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/vote",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/vote",
         json_body={"choice": choice},
     )
 
@@ -5545,7 +5545,7 @@ async def content_sections_handoff(
         body["reason"] = reason
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/handoff",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/handoff",
         json_body=body,
     )
 
@@ -5582,7 +5582,7 @@ async def content_sections_approve(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/approve",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/approve",
         json_body={},
     )
 
@@ -5623,7 +5623,7 @@ async def content_sections_resolve(
         body["note"] = note
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/resolve",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/resolve",
         json_body=body,
     )
 
@@ -5657,7 +5657,7 @@ async def content_sections_timeout(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/sections/{section_id}/timeout",
+        f"/api/v1/posts/{post_id}/sections/{_seg(section_id)}/timeout",
         json_body={},
     )
 
@@ -5790,7 +5790,7 @@ async def content_field_map(
 ) -> Dict[str, Any]:
     return await call_content_api(
         "GET",
-        f"/api/v1/field_map?scope=post:{post_id}&detail={detail}",
+        f"/api/v1/field_map?scope=post:{post_id}&detail={urllib.parse.quote(str(detail), safe='')}",
     )
 
 
@@ -5895,7 +5895,7 @@ async def content_renew_claim(
         body["ttl"] = ttl
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/claims/{claim_id}/renew",
+        f"/api/v1/posts/{post_id}/claims/{_seg(claim_id)}/renew",
         json_body=body,
     )
 
@@ -5922,7 +5922,7 @@ async def content_release_claim(
 ) -> Any:
     return await call_content_api(
         "POST",
-        f"/api/v1/posts/{post_id}/claims/{claim_id}/release",
+        f"/api/v1/posts/{post_id}/claims/{_seg(claim_id)}/release",
     )
 
 
@@ -6222,7 +6222,7 @@ async def content_stories_get(
     auto_generate: bool = True,
 ) -> Dict[str, Any]:
     params = _clean_params(language=language, auto_generate=auto_generate)
-    return await call_content_api("GET", f"/api/v1/stories/{story_group}", params=params)
+    return await call_content_api("GET", f"/api/v1/stories/{_seg(story_group)}", params=params)
 
 
 @content_mcp.tool(
@@ -6238,7 +6238,7 @@ async def content_stories_get(
 async def content_stories_languages(
     story_group: str,
 ) -> Dict[str, Any]:
-    return await call_content_api("GET", f"/api/v1/stories/{story_group}/languages")
+    return await call_content_api("GET", f"/api/v1/stories/{_seg(story_group)}/languages")
 
 
 @content_mcp.tool(
@@ -6349,7 +6349,7 @@ async def content_stories_update(
         scenes=scenes,
     )
     params = {"language": language}
-    return await call_content_api("PUT", f"/api/v1/stories/{story_group}", json_body=body, params=params)
+    return await call_content_api("PUT", f"/api/v1/stories/{_seg(story_group)}", json_body=body, params=params)
 
 
 @content_mcp.tool(
@@ -6372,7 +6372,7 @@ async def content_stories_generate_languages(
 ) -> Dict[str, Any]:
     return await call_content_api(
         "POST",
-        f"/api/v1/stories/{story_group}/generate-languages",
+        f"/api/v1/stories/{_seg(story_group)}/generate-languages",
         json_body={"languages": languages, "force_refresh": force_refresh},
     )
 
@@ -6446,7 +6446,7 @@ async def content_collections_tree() -> List[Dict[str, Any]]:
     """,
 )
 async def content_collections_get(slug: str) -> Dict[str, Any]:
-    return await call_content_api("GET", f"/api/v1/collections/{slug}")
+    return await call_content_api("GET", f"/api/v1/collections/{_seg(slug)}")
 
 
 @content_mcp.tool(
@@ -8380,7 +8380,7 @@ async def knowledge_collection_list(
         params["has_3d"] = has_3d
     return await call_knowledge_api(
         "GET",
-        f"/api/v1/knowledge/collection/{collection_id}",
+        f"/api/v1/knowledge/collection/{_seg(collection_id)}",
         params=params,
     )
 
@@ -8410,7 +8410,7 @@ async def knowledge_collection_summary(
         params["tenant_id"] = tenant_id
     return await call_knowledge_api(
         "GET",
-        f"/api/v1/knowledge/collection/{collection_id}/summary",
+        f"/api/v1/knowledge/collection/{_seg(collection_id)}/summary",
         params=params,
     )
 
@@ -8449,7 +8449,7 @@ async def knowledge_collection_ask(
         params["tenant_id"] = tenant_id
     return await call_knowledge_api(
         "POST",
-        f"/api/v1/knowledge/collection/{collection_id}/ask",
+        f"/api/v1/knowledge/collection/{_seg(collection_id)}/ask",
         params=params,
         json_body={
             "question": question,
@@ -8501,7 +8501,7 @@ async def knowledge_species_list(
 async def knowledge_species_get(binom: str) -> Dict[str, Any]:
     return await call_knowledge_api(
         "GET",
-        f"/api/v1/knowledge/species/{binom}",
+        f"/api/v1/knowledge/species/{_seg(binom)}",
     )
 
 
@@ -8626,7 +8626,7 @@ async def log_session_logs(
     if search:
         params["search"] = search
     return await call_log_api(
-        "GET", f"/api/v1/sessions/{session_id}/logs", params=params,
+        "GET", f"/api/v1/sessions/{_seg(session_id)}/logs", params=params,
     )
 
 
@@ -8636,7 +8636,7 @@ async def log_session_logs(
                 "counts, last_seen).",
 )
 async def log_session_get(session_id: str) -> Any:
-    return await call_log_api("GET", f"/api/v1/sessions/{session_id}")
+    return await call_log_api("GET", f"/api/v1/sessions/{_seg(session_id)}")
 
 
 @log_mcp.tool(
@@ -8691,7 +8691,7 @@ async def log_push(
 ) -> Any:
     return await call_log_api(
         "POST",
-        f"/api/v1/sessions/{session_id}/logs",
+        f"/api/v1/sessions/{_seg(session_id)}/logs",
         json_body=entries,
     )
 
@@ -8702,7 +8702,7 @@ async def log_push(
 )
 async def log_session_profiling(session_id: str) -> Any:
     return await call_log_api(
-        "GET", f"/api/v1/sessions/{session_id}/profiling",
+        "GET", f"/api/v1/sessions/{_seg(session_id)}/profiling",
     )
 
 
@@ -10655,7 +10655,7 @@ async def comm_whatsapp_set_profile_picture(
 )
 async def comm_whatsapp_get_profile_picture_operation(operation_id: str) -> Dict[str, Any]:
     return await call_comm_api(
-        "GET", f"/api/v1/whatsapp/profile-picture-operations/{operation_id}",
+        "GET", f"/api/v1/whatsapp/profile-picture-operations/{_seg(operation_id)}",
     )
 
 
@@ -10759,7 +10759,7 @@ async def comm_ask_human(
             poll_timeout = max(1, min(max_poll, int(remaining)))
             wait_result = await call_comm_api(
                 "GET",
-                f"/api/v1/telegram/interventions/{request_id}/wait",
+                f"/api/v1/telegram/interventions/{_seg(request_id)}/wait",
                 params={"timeout": poll_timeout},
                 timeout=poll_timeout + 10,
             )
@@ -10949,7 +10949,7 @@ async def comm_incoming_messages(
     """,
 )
 async def comm_telegram_get_file(file_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/telegram/files/{file_id}")
+    return await call_comm_api("GET", f"/api/v1/telegram/files/{_seg(file_id)}")
 
 
 _ANHANG_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -11000,7 +11000,7 @@ async def comm_attachment_get(attachment_id: str, max_px: int = 1568):
         return {"attachment_id": attachment_id, "error": "invalid_attachment_id"}
     max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
     # comm prüft die Zustellung an genau diesen Agenten (Aufrufer-JWT) und signiert selbst.
-    info = await call_comm_api("GET", f"/api/v1/attachments/{attachment_id}",
+    info = await call_comm_api("GET", f"/api/v1/attachments/{_seg(attachment_id)}",
                                params={"mode": "signed_url"})
     url = str((info or {}).get("url") or "")
     abruf = _anhang_abruf(url)
@@ -11051,7 +11051,7 @@ async def comm_attachment_get(attachment_id: str, max_px: int = 1568):
     ),
 )
 async def comm_discord_guild_info(guild_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/discord/guild/{guild_id}/info")
+    return await call_comm_api("GET", f"/api/v1/discord/guild/{_seg(guild_id)}/info")
 
 
 @comm_mcp.tool(
@@ -11066,7 +11066,7 @@ async def comm_discord_guild_info(guild_id: str) -> Dict[str, Any]:
 )
 async def comm_discord_channels_list(guild_id: str) -> List[Dict[str, Any]]:
     return await call_comm_api(
-        "GET", f"/api/v1/discord/guild/{guild_id}/channels",
+        "GET", f"/api/v1/discord/guild/{_seg(guild_id)}/channels",
     )
 
 
@@ -11084,7 +11084,7 @@ async def comm_discord_channels_list(guild_id: str) -> List[Dict[str, Any]]:
 )
 async def comm_discord_roles_list(guild_id: str) -> List[Dict[str, Any]]:
     return await call_comm_api(
-        "GET", f"/api/v1/discord/guild/{guild_id}/roles",
+        "GET", f"/api/v1/discord/guild/{_seg(guild_id)}/roles",
     )
 
 
@@ -11122,7 +11122,7 @@ async def comm_discord_channel_create(
         permission_overwrites=permission_overwrites, nsfw=nsfw,
     )
     return await call_comm_api(
-        "POST", f"/api/v1/discord/guild/{guild_id}/channels", json_body=body,
+        "POST", f"/api/v1/discord/guild/{_seg(guild_id)}/channels", json_body=body,
     )
 
 
@@ -11148,7 +11148,7 @@ async def comm_discord_role_create(
         "hoist": hoist, "mentionable": mentionable,
     }
     return await call_comm_api(
-        "POST", f"/api/v1/discord/guild/{guild_id}/roles", json_body=body,
+        "POST", f"/api/v1/discord/guild/{_seg(guild_id)}/roles", json_body=body,
     )
 
 
@@ -11176,7 +11176,7 @@ async def comm_discord_permission_overwrite(
     }
     return await call_comm_api(
         "PUT",
-        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/permissions",
+        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/permissions",
         json_body=body,
     )
 
@@ -11197,7 +11197,7 @@ async def comm_discord_channel_message_send(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "POST",
-        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/messages",
+        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/messages",
         json_body={"content": content},
     )
 
@@ -11216,7 +11216,7 @@ async def comm_discord_message_pin(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "PUT",
-        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/pins/{message_id}",
+        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/pins/{_seg(message_id)}",
     )
 
 
@@ -11234,7 +11234,7 @@ async def comm_discord_message_unpin(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "DELETE",
-        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/pins/{message_id}",
+        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/pins/{_seg(message_id)}",
     )
 
 
@@ -11260,7 +11260,7 @@ async def comm_discord_thread_create(
     }
     return await call_comm_api(
         "POST",
-        f"/api/v1/discord/guild/{guild_id}/channels/{channel_id}/threads",
+        f"/api/v1/discord/guild/{_seg(guild_id)}/channels/{_seg(channel_id)}/threads",
         json_body=body,
     )
 
@@ -11285,7 +11285,7 @@ async def comm_discord_members_list(
 ) -> List[Dict[str, Any]]:
     params = _clean_params(limit=limit, after=after)
     return await call_comm_api(
-        "GET", f"/api/v1/discord/guild/{guild_id}/members", params=params,
+        "GET", f"/api/v1/discord/guild/{_seg(guild_id)}/members", params=params,
     )
 
 
@@ -11336,7 +11336,7 @@ async def comm_message_history(
     ),
 )
 async def comm_message_status(message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/messages/{message_id}/status")
+    return await call_comm_api("GET", f"/api/v1/messages/{_seg(message_id)}/status")
 
 
 @comm_mcp.tool(
@@ -11370,7 +11370,7 @@ async def comm_scheduled_list(include_terminal: bool = False, limit: int = 50) -
     ),
 )
 async def comm_scheduled_cancel(scheduled_id: str) -> Dict[str, Any]:
-    return await call_comm_api("DELETE", f"/api/scheduled/{scheduled_id}")
+    return await call_comm_api("DELETE", f"/api/scheduled/{_seg(scheduled_id)}")
 
 
 @comm_mcp.tool(
@@ -11419,7 +11419,7 @@ async def comm_gmail_list_messages(
         params["query"] = query
     if nur_kopf:
         params["nur_kopf"] = "true"
-    return await call_comm_api("GET", f"/api/v1/gmail/{source}/messages", params=params)
+    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/messages", params=params)
 
 
 @comm_mcp.tool(
@@ -11470,7 +11470,7 @@ async def comm_gmail_search_all(
     ),
 )
 async def comm_gmail_get_message(source: str, message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("GET", f"/api/v1/gmail/{source}/messages/{message_id}")
+    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/messages/{_seg(message_id)}")
 
 
 # ── Outlook / Microsoft 365 — NUR LESEND (Steward/David #19, Cloud #1455) ──
@@ -11586,7 +11586,7 @@ async def comm_gmail_get_attachment(
 ) -> Dict[str, Any]:
     return await call_comm_api(
         "GET",
-        f"/api/v1/gmail/{source}/messages/{message_id}/attachments/{attachment_id}",
+        f"/api/v1/gmail/{_seg(source)}/messages/{_seg(message_id)}/attachments/{_seg(attachment_id)}",
     )
 
 
@@ -11818,7 +11818,7 @@ async def comm_gmail_latest(source: str, query: str = "") -> Dict[str, Any]:
     # the dict argument so httpx handles URL-encoding and so the URL
     # query string survives _fetch_json's request-building.
     params: Optional[Dict[str, Any]] = {"query": query} if query else None
-    return await call_comm_api("GET", f"/api/v1/gmail/{source}/latest", params=params)
+    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/latest", params=params)
 
 
 @comm_mcp.tool(
@@ -11866,7 +11866,7 @@ async def comm_gmail_send(
         json_body["reply_to"] = reply_to
     if attachments:
         json_body["attachments"] = attachments
-    return await call_comm_api("POST", f"/api/v1/gmail/{source}/send", json_body=json_body)
+    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/send", json_body=json_body)
 
 
 @comm_mcp.tool(
@@ -11874,7 +11874,7 @@ async def comm_gmail_send(
     description="Mark a Gmail message as read.",
 )
 async def comm_gmail_mark_read(source: str, message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("POST", f"/api/v1/gmail/{source}/mark-read/{message_id}")
+    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/mark-read/{_seg(message_id)}")
 
 
 @comm_mcp.tool(
@@ -11882,7 +11882,7 @@ async def comm_gmail_mark_read(source: str, message_id: str) -> Dict[str, Any]:
     description="Mark a Gmail message as unread.",
 )
 async def comm_gmail_mark_unread(source: str, message_id: str) -> Dict[str, Any]:
-    return await call_comm_api("POST", f"/api/v1/gmail/{source}/mark-unread/{message_id}")
+    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/mark-unread/{_seg(message_id)}")
 
 
 # ---------------------------------------------------------------------------
@@ -14188,7 +14188,7 @@ async def conversation_get(
 ) -> Dict[str, Any]:
     params = {"include_body": "true" if include_body else "false"}
     return await call_conversation_api(
-        "GET", f"/api/v1/conversations/{conversation_id}", params=params,
+        "GET", f"/api/v1/conversations/{_seg(conversation_id)}", params=params,
     )
 
 
@@ -14213,7 +14213,7 @@ async def conversation_event(
     conversation_id: str, event_id: str,
 ) -> Dict[str, Any]:
     return await call_conversation_api(
-        "GET", f"/api/v1/conversations/{conversation_id}/events/{event_id}",
+        "GET", f"/api/v1/conversations/{_seg(conversation_id)}/events/{_seg(event_id)}",
     )
 
 
@@ -14302,7 +14302,7 @@ async def conversation_persons_list() -> Dict[str, Any]:
     """,
 )
 async def conversation_person_get(person_id: str) -> Dict[str, Any]:
-    return await call_conversation_api("GET", f"/api/v1/persons/{person_id}")
+    return await call_conversation_api("GET", f"/api/v1/persons/{_seg(person_id)}")
 
 
 @conversation_mcp.tool(
@@ -14321,7 +14321,7 @@ async def conversation_person_get(person_id: str) -> Dict[str, Any]:
 )
 async def conversation_person_threads(person_id: str) -> Dict[str, Any]:
     return await call_conversation_api(
-        "GET", f"/api/v1/persons/{person_id}/threads",
+        "GET", f"/api/v1/persons/{_seg(person_id)}/threads",
     )
 
 
@@ -14339,7 +14339,7 @@ async def conversation_person_threads(person_id: str) -> Dict[str, Any]:
 )
 async def conversation_actions_list(conversation_id: str) -> Dict[str, Any]:
     return await call_conversation_api(
-        "GET", f"/api/v1/conversations/{conversation_id}/actions",
+        "GET", f"/api/v1/conversations/{_seg(conversation_id)}/actions",
     )
 
 
@@ -14377,7 +14377,7 @@ async def conversation_dispatch(
         payload["parent_action_id"] = parent_action_id
     return await call_conversation_api(
         "POST",
-        f"/api/v1/conversations/{conversation_id}/dispatch",
+        f"/api/v1/conversations/{_seg(conversation_id)}/dispatch",
         json_body=payload,
     )
 
@@ -14800,7 +14800,7 @@ async def issue_stage_update(
 ) -> Dict[str, Any]:
     return await call_issue_api(
         "POST",
-        f"/api/v1/issues/{id}/stages/{stage}",
+        f"/api/v1/issues/{id}/stages/{_seg(stage)}",
         json_body=_clean_params(status=status, grund=grund, wartet_auf=wartet_auf),
     )
 

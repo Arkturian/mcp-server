@@ -238,4 +238,25 @@ Die Werkzeuge des Servers `cloud` rufen Routen der cloud-api mit dem JWT des Auf
 Revert über Cloud-release (Release dev → main), keine Daten. Danach gehen Namen wieder roh in den Pfad. Zuletzt geprobt: noch nicht.
 
 ### Bekannte Grenzen
-- Die Server `content`, `storage` und weitere setzen Werte ebenfalls in Pfade (etwa `section_id`). Das ist nicht Teil von #4712 und wird getrennt geprüft.
+- Die übrigen Server behandelt #4718 (Abschnitt unten).
+
+## Pfadsegmente der übrigen Server (#4718)
+
+### Zweck
+Wie #4712 für `cloud`: Die Werkzeuge von `content`, `comm`, `conversation`, `knowledge`, `log`, `codepilot` und `issue` setzten 75 Text-Werte roh in Pfade der Zieldienste (etwa `section_id`, `guild_id`, `source`). Mit `/` oder `?` im Wert traf ein Aufruf eine andere Route derselben Methode, an der Werkzeugsperre des Gateways vorbei.
+
+### Regeln
+- Jeder Text-Wert im Pfad läuft über `_seg(...)`: ein Segment, prozentkodiert; leer, `.`, `..` und Steuerzeichen werden abgewiesen. Die Zieldienste dekodieren den Pfadparameter wieder, `%40` ist dort `@`.
+- `content_field_map`: `detail` steht in der Abfrage und wird mit `urllib.parse.quote(..., safe="")` kodiert, damit `&` keinen weiteren Parameter anhängt.
+- Ausnahme `comm_whatsapp_group_message_status(idempotency_key)`: Das Muster `^wa-group:[0-9a-f]{64}$` begrenzt den Wert schon vor dem Aufruf.
+- `comm_attachment_get` prüft die Id vorher mit `_ANHANG_ID`; `_seg` steht dort zusätzlich.
+- Zahlen (`int`) bleiben, wie sie sind.
+
+### Prüfen
+`tests/test_pfadsegmente_4718.py`: je Werkzeug Pfad mit `"Ziel/suspend?"`, gültige Werte unverändert, `field_map` ohne angehängten Parameter, Muster von `idempotency_key`. Die Attrappe der Zieldienste bricht nach 20 Aufrufen hart ab und gibt die Ereignisschleife frei. Ohne das lief `ask_human` mit sofort antwortender Attrappe in `while True` und wuchs am 02.12. auf studio bis 19,4 GB.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Gezählt sind f-String-Pfade in `server.py`. Pfade, die in Hilfsmodulen gebaut werden, sind nicht erfasst.

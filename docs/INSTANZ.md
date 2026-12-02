@@ -219,3 +219,23 @@ dem Link übernimmt es nur die Objekt-ID (Pfad muss auf `/storage/media/<id>` en
 Kundeninstanzen, wo comm die öffentliche Adresse nennt und das Gateway storage-api nur intern erreicht (P3:
 `http://127.0.0.1:8002`). Ein fremder Host im Link wird nie aufgerufen. Ein Link ohne `sig` ergibt `unexpected_media_url`.
 Rückweg: Revert und Release, keine Daten.
+
+## Sitzungswerkzeuge der cloud-api: Pfad, Selbstbezug, Fehler (#4712, Projekt 36, 6682/I4)
+
+### Zweck
+Die Werkzeuge des Servers `cloud` rufen Routen der cloud-api mit dem JWT des Aufrufers. Die Werkzeugsperre des Gateways (`_werkzeug_erlaubt`) gibt einem Agenten oft nur einzelne Werkzeuge frei. Bis #4712 setzten ältere Werkzeuge den Namen roh in den Pfad: Mit `?` im Namen (`"Ziel/suspend?"`) wurde der angehängte Teil zum Query-String, und der Aufruf traf eine andere Route derselben Methode, an der Sperre vorbei (Cloud-Security). Namen mit Leerzeichen gingen nicht.
+
+### Regeln
+- **Ein Wert, ein Pfadsegment:** `_sitzung_pfad(name, zusatz)` für `/api/sessions/…` (wie #3695 und PR #46), `_seg(wert)` für alle übrigen Pfade der cloud-api (`/api/agents/…`, `/api/pools/…`, Verlauf, Ergebnisse; `_seg` weist leere Werte, `.` und `..` ab, #2892). Betroffen: `clone_session`, das Projekt nach `create_session`/`clone_session`, `agent_projects_update`, `session_set_project`, `session_set_assignment`, `self_restart`, `session_lifecycle`, `session_config`, `session_mcp_servers`, `session_set_mcp_servers`, `session_restart`, `session_rename`, `set_status`, `get_status`, `turn_initiator`, `read_session`, `read_history`, `history_export`, `history_activity`, `inbox`, `browser_ergebnis`, `geraet_ergebnis` und die Pool-Werkzeuge. Punkt-Segmente fängt zusätzlich `_pfad_sicher` vor jedem Versand ab (#2892).
+- **`self_restart` nur für sich selbst:** Ein Agent kommt nur mit dem eigenen Namen durch (`current_caller_verified_agent`, wie `session_rename`), sonst `nur_eigener_name` ohne Aufruf. Für andere Agenten gibt es `session_restart` mit eigenem Recht. Menschen: Die cloud-api entscheidet am JWT.
+- **Fehler mit Grund:** `_cloud_antwort` gibt einen HTTP-Fehler der cloud-api als `{status, …Grund}` zurück (wie `_verwaltung`), nicht als Ausnahme ohne Rumpf. Scheitert `create_session` oder `clone_session`, wird kein Projekt mehr gesetzt.
+- Rechte prüft weiter allein die cloud-api; die Werkzeuge prüfen nichts nach.
+
+### Prüfen
+`tests/test_sitzungspfad_4712.py` (Pfad je Werkzeug mit `"Ziel/suspend?"`, Leerzeichen im eigenen Namen, `self_restart` für fremde Namen ohne Aufruf, Fehler mit Status und Grund je Werkzeug, kein Projekt nach gescheitertem Clone). Die Vorrichtungen in `test_session_config_parent.py` und `test_session_config_pin_3786.py` lösen die Helfer mit heraus. Live, nur lesend: `self_restart` mit fremdem Namen ergibt `nur_eigener_name`, ohne Eintrag im Journal der cloud-api.
+
+### Rückweg
+Revert über Cloud-release (Release dev → main), keine Daten. Danach gehen Namen wieder roh in den Pfad. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Die Server `content`, `storage` und weitere setzen Werte ebenfalls in Pfade (etwa `section_id`). Das ist nicht Teil von #4712 und wird getrennt geprüft.

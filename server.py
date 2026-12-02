@@ -12717,7 +12717,7 @@ async def cloud_set_status(
     next: str = "",
 ) -> Dict[str, Any]:
     return await call_cloud_api(
-        "POST", f"/api/agents/{session_name}/status",
+        "POST", f"/api/agents/{_seg(session_name)}/status",
         json_body={"state": state, "summary": summary, "task_id": task_id, "next": next},
     )
 
@@ -12733,7 +12733,7 @@ async def cloud_set_status(
     ),
 )
 async def cloud_get_status(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/agents/{session_name}/status")
+    return await call_cloud_api("GET", f"/api/agents/{_seg(session_name)}/status")
 
 
 @cloud_mcp.tool(
@@ -12751,7 +12751,7 @@ async def cloud_get_status(session_name: str) -> Dict[str, Any]:
     ),
 )
 async def cloud_turn_initiator(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/sessions/{session_name}/initiator")
+    return await call_cloud_api("GET", f"/api/sessions/{_seg(session_name)}/initiator")
 
 
 @cloud_mcp.tool(
@@ -12821,7 +12821,7 @@ async def cloud_browser_anfrage(art: str, grund: str, selector: str = "", adress
     ),
 )
 async def cloud_browser_ergebnis(request_id: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/browser/requests/{request_id}")
+    return await call_cloud_api("GET", f"/api/browser/requests/{_seg(request_id)}")
 
 
 @cloud_mcp.tool(
@@ -12967,7 +12967,7 @@ async def cloud_geraet_aufruf(methode: str, parameter: Optional[Dict[str, Any]] 
     description="Ergebnis eines geraet_aufruf, der mit status=offen zurueckkam (nur dein eigener Aufruf).",
 )
 async def cloud_geraet_ergebnis(aufruf_id: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/agents/self/geraet-aufrufe/{aufruf_id}", timeout=40.0)
+    return await call_cloud_api("GET", f"/api/agents/self/geraet-aufrufe/{_seg(aufruf_id)}", timeout=40.0)
 
 
 @cloud_mcp.tool(
@@ -13003,7 +13003,7 @@ async def cloud_browser_freigabe_beenden(sitzung: str = "aktiv") -> Dict[str, An
     description="Read the current screen content of any agent's tmux session across all servers. Returns plain text, no ANSI codes.",
 )
 async def cloud_read_session(session_name: str, lines: int = 50) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/agents/read/{session_name}", params={"lines": lines})
+    return await call_cloud_api("GET", f"/api/agents/read/{_seg(session_name)}", params={"lines": lines})
 
 
 @cloud_mcp.tool(
@@ -13025,7 +13025,7 @@ async def cloud_read_history(
 ) -> Dict[str, Any]:
     return await call_cloud_api(
         "GET",
-        f"/api/sessions/{session_name}/history",
+        f"/api/sessions/{_seg(session_name)}/history",
         params={"before": before, "limit": limit, "requester": from_session},
     )
 
@@ -13055,7 +13055,7 @@ async def cloud_history_export(
 ) -> Dict[str, Any]:
     return await call_cloud_api(
         "GET",
-        f"/api/sessions/{session_name}/history/export",
+        f"/api/sessions/{_seg(session_name)}/history/export",
         params={"since": since, "until": until, "format": format, "tools": tools,
                 "thinking": 1 if thinking else 0, "deliver": deliver or "auto",
                 "requester": from_session},
@@ -13084,7 +13084,7 @@ async def cloud_history_activity(
 ) -> Dict[str, Any]:
     return await call_cloud_api(
         "GET",
-        f"/api/sessions/{session_name}/history/activity",
+        f"/api/sessions/{_seg(session_name)}/history/activity",
         params={"since": since, "until": until, "requester": from_session},
         timeout=90,
     )
@@ -13155,7 +13155,7 @@ async def cloud_inbox(session_name: str, msg_id: str = "") -> Dict[str, Any]:
     if (msg_id or "").strip():
         from urllib.parse import quote
         return await call_cloud_api("GET", f"/api/agents/self/eingang/{quote(msg_id.strip(), safe='')}")
-    return await call_cloud_api("GET", f"/api/agents/inbox/{session_name}")
+    return await call_cloud_api("GET", f"/api/agents/inbox/{_seg(session_name)}")
 
 
 @cloud_mcp.tool(
@@ -13246,7 +13246,7 @@ async def cloud_create_session(
         body["ttl_hours"] = ttl_hours
     if claude_md_source:
         body["claude_md_source"] = claude_md_source
-    result = await call_cloud_api("POST", "/api/sessions", json_body=body)
+    result = await _cloud_antwort("POST", "/api/sessions", json_body=body)   # #4712 N1
     return await _with_project(result, name, project_id)
 
 
@@ -13310,7 +13310,7 @@ async def cloud_clone_session(
         body["ttl_hours"] = ttl_hours
     if tenant_id:
         body["tenant_id"] = tenant_id
-    result = await call_cloud_api("POST", f"/api/sessions/{source}/clone", json_body=body)
+    result = await _cloud_antwort("POST", _sitzung_pfad(source, "clone"), json_body=body)   # #4712 M1, N1
     return await _with_project(result, new_name, project_id)
 
 
@@ -13320,11 +13320,11 @@ async def _with_project(result: Any, name: str, project_id: str) -> Any:
     Separate call on purpose: PUT /api/sessions/{name}/project runs the same
     owner gate as in the portal (owner of the target project, agent visible to
     them). A failed assignment does not undo the agent; it is reported."""
-    if not project_id or not isinstance(result, dict) or result.get("error"):
+    if not project_id or not isinstance(result, dict) or result.get("error") or _ist_fehler(result):
         return result
     try:
         result["project"] = await call_cloud_api(
-            "PUT", f"/api/sessions/{name}/project", json_body={"project_id": project_id})
+            "PUT", _sitzung_pfad(name, "project"), json_body={"project_id": project_id})   # #4712 M1
     except Exception as e:  # noqa: BLE001
         result["project"] = {"error": f"project assignment failed: {e}"}
     return result
@@ -13373,7 +13373,9 @@ async def cloud_agent_projects_update(project_id: str, name: str = "", parent_id
         body["parent_id"] = "" if parent_id == "-" else parent_id
     if not body:
         return {"error": "nothing to change: pass name and/or parent_id"}
-    return await call_cloud_api("PATCH", f"/api/projects/{project_id}", json_body=body)
+    # #4712 M1: die ID ist ein Pfadsegment, "../x?" trifft keinen anderen Weg
+    return await _cloud_antwort("PATCH", "/api/projects/" + urllib.parse.quote(str(project_id), safe=""),
+                                json_body=body)
 
 
 @cloud_mcp.tool(
@@ -13386,7 +13388,7 @@ async def cloud_agent_projects_update(project_id: str, name: str = "", parent_id
     ),
 )
 async def cloud_session_set_project(session_name: str, project_id: str = "") -> Dict[str, Any]:
-    return await call_cloud_api("PUT", f"/api/sessions/{session_name}/project",
+    return await _cloud_antwort("PUT", _sitzung_pfad(session_name, "project"),   # #4712 M1
                                 json_body={"project_id": project_id or None})
 
 
@@ -13420,17 +13422,8 @@ async def cloud_session_set_assignment(
                  ("tenant_id", tenant_id), ("project_id", project_id)):
         if v is not None:
             body[k] = v
-    try:
-        return await call_cloud_api("POST", f"/api/sessions/{session_name}/zuordnung",
-                                    json_body=body)
-    except httpx.HTTPStatusError as e:
-        # Die Begruendung steht im Rumpf; ohne sie raet der Agent.
-        try:
-            detail = e.response.json()
-        except Exception:
-            detail = {"error": e.response.text[:300]}
-        return {"status": e.response.status_code,
-                **(detail if isinstance(detail, dict) else {"detail": detail})}
+    # Die Begruendung steht im Rumpf; ohne sie raet der Agent (_cloud_antwort). #4712 M1: Pfadsegment.
+    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "zuordnung"), json_body=body)
 
 
 @cloud_mcp.tool(
@@ -13451,7 +13444,15 @@ async def cloud_session_set_assignment(
     ),
 )
 async def cloud_self_restart(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("POST", f"/api/sessions/{session_name}/restart")
+    """#4712 M2 (Cloud-Security, 6682/I4): Ein Agent startet hiermit nur sich selbst neu, wie session_rename. Fuer
+    fremde Agenten gibt es session_restart mit eigenem Recht. Menschen: cloud-api entscheidet am JWT."""
+    from auth import current_caller_verified_agent
+    ich = current_caller_verified_agent()
+    if ich and (session_name or "") != ich:
+        return {"status": "error", "error": "nur_eigener_name",
+                "message": f"self_restart startet nur dich selbst neu ('{ich}'), nicht '{session_name}'. "
+                           "Fuer andere Agenten gibt es session_restart."}
+    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"))
 
 
 @cloud_mcp.tool(
@@ -13570,7 +13571,7 @@ async def cloud_create_pool(
     description="Delete a session pool and kill all its instances.",
 )
 async def cloud_delete_pool(name: str) -> Dict[str, Any]:
-    return await call_cloud_api("DELETE", f"/api/pools/{name}")
+    return await call_cloud_api("DELETE", f"/api/pools/{_seg(name)}")
 
 
 @cloud_mcp.tool(
@@ -13594,7 +13595,7 @@ async def cloud_pool_config(
         body["idle_timeout_minutes"] = idle_timeout_minutes
     if pool_public is not None:
         body["pool_public"] = bool(pool_public)   # #1617: anonyme Widget-Belegung je Pool
-    return await call_cloud_api("PATCH", f"/api/pools/{name}/config", json_body=body)
+    return await call_cloud_api("PATCH", f"/api/pools/{_seg(name)}/config", json_body=body)
 
 
 @cloud_mcp.tool(
@@ -13610,7 +13611,7 @@ async def cloud_acquire_pool(
     user_id: str = "",
 ) -> Dict[str, Any]:
     return await call_cloud_api(
-        "POST", f"/api/pools/{pool_name}/acquire",
+        "POST", f"/api/pools/{_seg(pool_name)}/acquire",
         json_body={"user_id": user_id},
     )
 
@@ -13626,7 +13627,7 @@ async def cloud_release_pool(
     pool_name: str,
     instance_name: str,
 ) -> Dict[str, Any]:
-    return await call_cloud_api("POST", f"/api/pools/{pool_name}/release/{instance_name}")
+    return await call_cloud_api("POST", f"/api/pools/{_seg(pool_name)}/release/{_seg(instance_name)}")
 
 
 @cloud_mcp.tool(
@@ -13641,7 +13642,7 @@ async def cloud_release_pool(
     ),
 )
 async def cloud_pool_get_collection_subscriptions(pool_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/pools/{pool_name}/collection-subscriptions")
+    return await call_cloud_api("GET", f"/api/pools/{_seg(pool_name)}/collection-subscriptions")
 
 
 @cloud_mcp.tool(
@@ -13659,7 +13660,7 @@ async def cloud_pool_set_collection_subscriptions(
     collection_ids: List[int],
 ) -> Dict[str, Any]:
     return await call_cloud_api(
-        "POST", f"/api/pools/{pool_name}/collection-subscriptions",
+        "POST", f"/api/pools/{_seg(pool_name)}/collection-subscriptions",
         json_body={"collection_ids": list(collection_ids)},
     )
 
@@ -13677,7 +13678,7 @@ async def cloud_pool_set_collection_subscriptions(
     ),
 )
 async def cloud_session_lifecycle(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/sessions/{session_name}/lifecycle")
+    return await _cloud_antwort("GET", _sitzung_pfad(session_name, "lifecycle"))   # #4712 M1
 
 
 @cloud_mcp.tool(
@@ -13750,7 +13751,7 @@ async def cloud_session_config(
         body["codex_laufart"] = codex_laufart
         if neu_starten:
             body["restart"] = True
-    antwort = await call_cloud_api("PATCH", f"/api/sessions/{session_name}/config", json_body=body)
+    antwort = await _cloud_antwort("PATCH", _sitzung_pfad(session_name, "config"), json_body=body)   # #4712
     if (pinned_resume_session_id is not None and isinstance(antwort, dict)
             and antwort.get("action") == "updated" and "pinned_resume_session_id" not in antwort):
         antwort["hinweis"] = ("Pin gesetzt; den alten Wert meldet erst cloud-api ab #3786. "
@@ -13784,7 +13785,7 @@ async def cloud_session_config_bulk(
         body["model"] = model
     if effort is not None:
         body["effort"] = effort
-    return await call_cloud_api("POST", "/api/konfig-sammel", json_body=body)
+    return await _cloud_antwort("POST", "/api/konfig-sammel", json_body=body)   # #4712 N1
 
 
 # ── MCP-Zuweisung + Neustart als Werkzeuge (Steward/David, 2026-08-28) ──────
@@ -13803,7 +13804,7 @@ async def cloud_session_config_bulk(
     ),
 )
 async def cloud_session_mcp_servers(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("GET", f"/api/sessions/{session_name}/mcp-servers")
+    return await _cloud_antwort("GET", _sitzung_pfad(session_name, "mcp-servers"))   # #4712 M1
 
 
 @cloud_mcp.tool(
@@ -13818,7 +13819,8 @@ async def cloud_session_mcp_servers(session_name: str) -> Dict[str, Any]:
     ),
 )
 async def cloud_session_set_mcp_servers(session_name: str, servers: List[str]) -> Dict[str, Any]:
-    return await call_cloud_api("PUT", f"/api/sessions/{session_name}/mcp-servers", json_body={"servers": list(servers)})
+    return await _cloud_antwort("PUT", _sitzung_pfad(session_name, "mcp-servers"),   # #4712 M1
+                                json_body={"servers": list(servers)})
 
 
 @cloud_mcp.tool(
@@ -13830,7 +13832,7 @@ async def cloud_session_set_mcp_servers(session_name: str, servers: List[str]) -
     ),
 )
 async def cloud_session_restart(session_name: str) -> Dict[str, Any]:
-    return await call_cloud_api("POST", f"/api/sessions/{session_name}/restart")
+    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"))   # #4712 M1
 
 
 @cloud_mcp.tool(
@@ -13862,7 +13864,7 @@ async def cloud_session_rename(session_name: str, new_name: str) -> Dict[str, An
     if not neu or neu == ich:
         return {"status": "error", "error": "neuer_name_fehlt",
                 "message": "new_name fehlt oder ist dein jetziger Name."}
-    return await call_cloud_api("POST", f"/api/sessions/{ich}/rename", json_body={"new_name": neu},
+    return await _cloud_antwort("POST", _sitzung_pfad(ich, "rename"), json_body={"new_name": neu},   # #4712
                                 timeout=240.0)
 
 
@@ -13882,16 +13884,8 @@ async def cloud_session_rename(session_name: str, new_name: str) -> Dict[str, An
 async def cloud_session_delete(session_name: str, purge: bool = True) -> Dict[str, Any]:
     # #3695: Der Name wird ein Pfadsegment. Kodiert, damit "X/restart" oder "../x" nie einen
     # anderen Weg der cloud-api trifft. Die Rechte prueft allein cloud-api am JWT des Aufrufers.
-    pfad = "/api/sessions/" + urllib.parse.quote(str(session_name), safe="")
-    try:
-        return await call_cloud_api("DELETE", pfad, params={"purge": "true" if purge else "false"})
-    except httpx.HTTPStatusError as e:
-        try:
-            detail = e.response.json()
-        except Exception:
-            detail = {"error": e.response.text[:300]}
-        return {"status": e.response.status_code,
-                **(detail if isinstance(detail, dict) else {"detail": detail})}
+    return await _cloud_antwort("DELETE", _sitzung_pfad(session_name),
+                                params={"purge": "true" if purge else "false"})
 
 # ── #4324 (Alex 29.11.): Grundfunktionen per MCP wie im Portal ───────────────
 # Jedes Werkzeug ruft genau die Route, die das Portal ruft, mit dem JWT des Aufrufers (nie dem Gateway-
@@ -13903,6 +13897,33 @@ async def cloud_session_delete(session_name: str, purge: bool = True) -> Dict[st
 def _sitzung_pfad(name: str, zusatz: str = "") -> str:
     """Name als EIN Pfadsegment (#3695): "X/restart" oder "../x" trifft nie einen anderen Weg."""
     return "/api/sessions/" + urllib.parse.quote(str(name), safe="") + (f"/{zusatz}" if zusatz else "")
+
+
+def _ist_fehler(antwort: Any) -> bool:
+    """Eine von _cloud_antwort umgewandelte HTTP-Ablehnung ({status: 4xx/5xx, ...})."""
+    return isinstance(antwort, dict) and isinstance(antwort.get("status"), int) and antwort["status"] >= 400
+
+
+async def _cloud_antwort(method: str, pfad: str, *, json_body: Optional[Dict[str, Any]] = None,
+                         params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
+    """#4712 N1: call_cloud_api, ein HTTP-Fehler kommt als {status, ...Grund} zurueck statt als Ausnahme, damit
+    Aufrufer und Pruefungen den Ablehnungsgrund sehen (recht_fehlt, privat_konto, no_lifecycle_right ...). Nur
+    gesetzte Angaben gehen weiter; sonst gelten die Vorgaben von call_cloud_api wie bisher."""
+    kw: Dict[str, Any] = {}
+    if params is not None:
+        kw["params"] = params
+    if json_body is not None:
+        kw["json_body"] = json_body
+    if timeout is not None:
+        kw["timeout"] = timeout
+    try:
+        return await call_cloud_api(method, pfad, **kw)
+    except httpx.HTTPStatusError as e:
+        try:
+            detail = e.response.json()
+        except Exception:
+            detail = {"error": e.response.text[:300]}
+        return {"status": e.response.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
 
 
 def _nicht_selbst(session_name: str, werkzeug: str, statt: str) -> Optional[Dict[str, Any]]:
@@ -13918,19 +13939,11 @@ def _nicht_selbst(session_name: str, werkzeug: str, statt: str) -> Optional[Dict
 async def _verwaltung(method: str, session_name: str, zusatz: str, json_body: Optional[Dict[str, Any]] = None,
                       timeout: float = 180.0) -> Any:
     """Aufruf der Portal-Route; ein HTTP-Fehler kommt als {status, ...Grund} zurueck, nicht als Ausnahme."""
-    try:
-        return await call_cloud_api(method, _sitzung_pfad(session_name, zusatz), json_body=json_body,
-                                    timeout=timeout)
-    except httpx.HTTPStatusError as e:
-        try:
-            detail = e.response.json()
-        except Exception:
-            detail = {"error": e.response.text[:300]}
-        aus = {"status": e.response.status_code, **(detail if isinstance(detail, dict) else {"detail": detail})}
-        if (zusatz == "stop-work" and e.response.status_code in (404, 405)
-                and str(aus.get("detail") or "").lower() in ("not found", "method not allowed")):
-            aus["hinweis"] = "Die cloud-api dieses Knotens kennt stop-work noch nicht (ab #4324, 04eb958c)."
-        return aus
+    aus = await _cloud_antwort(method, _sitzung_pfad(session_name, zusatz), json_body=json_body, timeout=timeout)
+    if (zusatz == "stop-work" and _ist_fehler(aus) and aus["status"] in (404, 405)
+            and str(aus.get("detail") or "").lower() in ("not found", "method not allowed")):
+        aus["hinweis"] = "Die cloud-api dieses Knotens kennt stop-work noch nicht (ab #4324, 04eb958c)."
+    return aus
 
 
 @cloud_mcp.tool(

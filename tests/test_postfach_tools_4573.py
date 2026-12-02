@@ -63,6 +63,29 @@ class PostfachWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         ])
 
 
+class InternTests(unittest.IsolatedAsyncioTestCase):
+    """#4785: `intern` geht als Feld an comm, nur wenn gesetzt."""
+
+    async def test_intern_wird_durchgereicht(self):
+        calls = []
+
+        async def transport(method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            return {}
+        mcp = FastMCP("isolated-intern")
+        register_postfach_tools(mcp, transport)
+        await mcp.call_tool("postfach_anlegen", {"kennung": "neo_heinz", "mandant": "neo", "anbieterweg": "imap",
+                                                 "email": "h@neo.example", "imap_host": "webmail.neo.example",
+                                                 "intern": True})
+        await mcp.call_tool("postfach_aendern", {"kennung": "neo_heinz", "version": 2, "intern": False})
+        self.assertEqual(calls[0][2]["json_body"]["intern"], True)
+        self.assertEqual(calls[1][2]["json_body"], {"version": 2, "intern": False})
+        tools = {t.name: t for t in await mcp.list_tools()}
+        for name in ("postfach_anlegen", "postfach_aendern"):
+            self.assertIn("intern", tools[name].inputSchema["properties"])
+            self.assertIn("comm:quellen:intern", tools[name].description)
+
+
 class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_ohne_ausweis_keine_anfrage(self):
         with patch("auth.current_caller_jwt", return_value=None), \

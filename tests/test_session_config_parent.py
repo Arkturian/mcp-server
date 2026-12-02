@@ -7,22 +7,29 @@ mit ersetztem call_cloud_api.
 import ast
 import asyncio
 import pathlib
-from typing import Any, Dict
+import urllib.parse
+from typing import Any, Dict, Optional
+
+import httpx
 
 QUELLE = pathlib.Path(__file__).resolve().parents[1] / "server.py"
 
 
 def _werkzeug():
     baum = ast.parse(QUELLE.read_text())
-    fn = next(n for n in baum.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "cloud_session_config")
-    fn.decorator_list = []
+    # #4712: session_config ruft _cloud_antwort und _sitzung_pfad; sie werden mit herausgeloest.
+    fns = [n for n in baum.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+           and n.name in ("cloud_session_config", "_sitzung_pfad", "_ist_fehler", "_cloud_antwort")]
+    for fn in fns:
+        fn.decorator_list = []
     rufe = []
 
     async def call_cloud_api(method, path, json_body=None, **k):
         rufe.append((method, path, json_body))
         return {"ok": True}
-    ns = {"Dict": Dict, "Any": Any, "call_cloud_api": call_cloud_api}
-    exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), str(QUELLE), "exec"), ns)
+    ns = {"Dict": Dict, "Any": Any, "Optional": Optional, "urllib": urllib, "httpx": httpx,
+          "call_cloud_api": call_cloud_api}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=fns, type_ignores=[])), str(QUELLE), "exec"), ns)
     return ns["cloud_session_config"], rufe
 
 
@@ -46,16 +53,20 @@ def test_beschreibung_nennt_parent():
 
 def _sammel():
     baum = ast.parse(QUELLE.read_text())
-    fn = next(n for n in baum.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "cloud_session_config_bulk")
-    fn.decorator_list = []
+    # #4712: session_config_bulk ruft _cloud_antwort; sie wird mit herausgeloest.
+    fns = [n for n in baum.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+           and n.name in ("cloud_session_config_bulk", "_ist_fehler", "_cloud_antwort")]
+    for fn in fns:
+        fn.decorator_list = []
     rufe = []
 
     async def call_cloud_api(method, path, json_body=None, **k):
         rufe.append((method, path, json_body))
         return {"state": "freigabe_angefragt", "interaction_id": "ix-1"}   # 202 kommt als Rumpf durch
     from typing import List, Optional
-    ns = {"Dict": Dict, "Any": Any, "List": List, "Optional": Optional, "call_cloud_api": call_cloud_api}
-    exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), str(QUELLE), "exec"), ns)
+    ns = {"Dict": Dict, "Any": Any, "List": List, "Optional": Optional, "httpx": httpx,
+          "call_cloud_api": call_cloud_api}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=fns, type_ignores=[])), str(QUELLE), "exec"), ns)
     return ns["cloud_session_config_bulk"], rufe
 
 

@@ -319,3 +319,46 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 ### Bekannte Grenzen
 - Einbettung (kg_embed) ist nicht erfasst.
 - Dienste mit eigenem Storage-Schlüssel entscheiden selbst über `ai_mode`.
+
+## Rechte-Werkzeuge für den Rechte-Agenten der Instanz (#4809, Anlass #4765)
+
+### Zweck
+Der Rechte-Agent einer Instanz (Steward auf einer Kundeninstanz, AuthAPI am Kern) arbeitet über MCP statt mit dem eigenen Token gegen REST. Sechs Werkzeuge im Server `cloud` (`rechte_tools.py`) reichen nur durch, mit dem Ausweis des Aufrufers:
+
+| Werkzeug | Weg |
+|---|---|
+| `rechte_anfordern` | auth-api `POST /api/v1/auth/rbac/rechte/anfordern` |
+| `rechte_entziehen` | auth-api `POST /api/v1/auth/rbac/rechte/entziehen` |
+| `rechte_rolle` | auth-api `POST /api/v1/auth/rbac/rechte/rolle` |
+| `rechte_vermerke` | auth-api `GET /api/v1/auth/rbac/rechte/vermerke` |
+| `rbac_freigabe_anlegen` | cloud-api `POST /api/rbac-freigaben` |
+| `rechte_nach_ja_setzen` | auth-api `GET`, dann `PUT /api/v1/auth/rbac/agents/{agent}/permissions` |
+
+### Abhängigkeiten
+- auth-api der Instanz: `auth._auth_api_basis()`, also dieselbe Adresse, gegen die das Gateway die Tokens prüft.
+- cloud-api der Instanz: `CLOUD_API_BASE`.
+
+### Regeln
+- **Das Gateway prüft keine Rechte.** Das tun die auth-api (`rechte:verwalten` aus der Datenbank, `nur_authapi`, `rights:audit:read`, der Guard mit der Freigabe) und die cloud-api (`rbac:approvals:request`).
+- **Antwort immer `{http_status, antwort}`**, unverändert von oben, auch 201, 202, 409 mit `entscheidet` und 403 mit Grund (`_antwort_als_aufrufer`). Eine Ausnahme gibt es nur bei einem Verbindungsfehler.
+- **Nur mit dem Ausweis des Aufrufers.** Ohne ihn geht keine Anfrage hinaus (`caller_identity_required`), und es gibt keinen Dienstschlüssel als Ersatz. Ein Agentenname wird ein einzelnes Pfadsegment.
+- **`rechte_nach_ja_setzen(agent, change)`** nimmt denselben `change` wie die Karte (`add_permission:<r>` oder `remove_permission:<r>`):
+  - Es liest `extra_permissions` und schreibt die Liste mit genau dieser einen Änderung zurück.
+  - Ändert sich die Liste dazwischen, leitet der Guard eine andere Änderung ab und antwortet 403.
+  - Ist der Zustand schon erreicht, geht nichts hinaus (`{gesendet: false, status: "unveraendert"}`).
+  - Ein anders geformter `change` ergibt einen Fehler ohne Anfrage.
+- **Sichtbarkeit** (`werkzeug_sichtbarkeit.py`):
+  - In `tools/list` erscheinen die sechs Werkzeuge nur, wenn das Token des Aufrufers `rechte:verwalten` oder `rbac:approvals:request` **wörtlich** trägt. Platzhalter wie `*` zählen nicht.
+  - Gelesen wird aus `auth.current_caller_permissions()`, den Rechten aus dem geprüften Token.
+  - Das ist keine Schranke: Ein Aufruf geht auch ohne Sichtbarkeit nach oben, dort wird entschieden.
+
+### Prüfen
+- `tests/test_rechte_tools_4809.py`, am echten Pfad über `server.app`.
+- Live nach dem Ausrollen: `mcp-werkzeuge-zaehlen` zeigt die Werkzeuge nur beim Rechte-Agenten. Eine Lesung `rechte_vermerke` durch ihn ergibt `http_status` 200.
+
+### Rückweg
+Revert und Release, keine Daten. Bis dahin bleiben die REST-Zeilen im Baustein des Rechte-Agenten.
+
+### Bekannte Grenzen
+- Die Sichtbarkeit folgt dem Token. Ein neu ernannter Rechte-Agent sieht die Werkzeuge erst nach dem Neuverbinden.
+- Der `_tool_cache` des Low-Level-Servers gilt für alle Aufrufer. Fehlt ein Werkzeug darin, lädt er im Kontext des Aufrufers nach. Schlimmstenfalls ruft er es ohne Prüfung des Schemas, mit der Warnung „not listed, no validation“.

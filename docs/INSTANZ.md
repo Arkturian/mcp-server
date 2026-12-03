@@ -224,7 +224,7 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 - `abschnitt` ohne `gruppe` ergibt den Fehler `abschnitt_ohne_gruppe` ohne Anfrage.
 - **Abhängigkeit:** project-api ab 642e279 (Project Manager). Ein älterer Stand ignoriert das Feld, das Projekt wird trotzdem angelegt.
 - **Prüfen:** `tests/test_projekt_tools.py` (Fälle zu `gruppe`).
-- **Rückweg:** Revert und Release, keine Daten.
+- **Rückweg:** Revert und Release, keine Daten. Zuletzt geprobt am 03.12.2026 mit dem Release main 6612d53: vor 07:42:28Z, zurück auf 6467d08 07:43:49Z, wieder vor 07:45:05Z, Health je 200, Merkmal `abschnitt_ohne_gruppe` in `projekt_tools.py` 1/0/1.
 
 ## Agenten privater Konten: Uploads nur verschlüsselt, LLM-TIME aus (Projekt 39, I10, #4685)
 

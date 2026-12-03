@@ -523,7 +523,7 @@ def _storage_restrict_scope() -> str:
 
 
 _STORAGE_IDENTITAETS_KOEPFE = ("x-api-key", "x-grant-scope-restrict", "x-grant-scope-tenants", "x-caller-tenant",
-                               "x-caller-ki-analyse")
+                               "x-caller-ki-analyse", "x-caller-person")
 
 
 def _storage_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -555,6 +555,9 @@ def _storage_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     headers = {k: v for k, v in (extra or {}).items()
                if str(k).lower() not in _STORAGE_IDENTITAETS_KOEPFE}
     headers["X-API-KEY"] = STORAGE_API_KEY
+    person = _storage_person()
+    if person:
+        headers["X-Caller-Person"] = person
     if current_caller_ki_analyse():
         headers["X-Caller-Ki-Analyse"] = "1"
     heimat = current_caller_home_tenant()
@@ -567,6 +570,19 @@ def _storage_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         if mandanten:
             headers["X-Grant-Scope-Tenants"] = ",".join(mandanten)
     return headers
+
+
+def _storage_person() -> str:
+    """#4969: E-Mail des geprueften Menschen, wenn der Aufrufer kein Agent ist.
+
+    storage-api bindet dessen Uploads damit an `cloud-user:<n>` eines
+    bestehenden Principals (glaubt den Kopf nur vom Gateway-Schluessel).
+    Das Lesen bleibt eingeschraenkt (_storage_restrict_scope)."""
+    from auth import current_caller_person, current_caller_verified_agent
+
+    if current_caller_verified_agent():
+        return ""
+    return current_caller_person()
 
 
 def _agent_private(is_public: bool) -> bool:
@@ -590,6 +606,10 @@ def _with_grant_scope(
     scope = _storage_grant_scope()
     if scope:
         out["grant_scope"] = ",".join(dict.fromkeys([scope, *(share_scopes or [])]))
+    elif share_scopes and _storage_person():
+        # #4969: ein Mensch hat keinen Agenten-Scope; seinen eigenen
+        # (cloud-user:<n>) setzt storage-api aus X-Caller-Person dazu.
+        out["grant_scope"] = ",".join(dict.fromkeys(share_scopes))
     return out
 
 
@@ -618,8 +638,9 @@ async def _share_with_scopes(share_with: Optional[Any]) -> List[str]:
     if not names:
         return []
     caller = current_caller_verified_agent()
-    if not caller:
-        raise ValueError("share_with_requires_agent: only an agent identity can share an upload")
+    person = "" if caller else _storage_person()
+    if not caller and not person:
+        raise ValueError("share_with_requires_agent: only an agent or a person can share an upload")
     if len(names) > _SHARE_WITH_MAX:
         raise ValueError(f"share_with_too_many: at most {_SHARE_WITH_MAX} agents")
     if not AUTH_API_BASE:
@@ -638,15 +659,22 @@ async def _share_with_scopes(share_with: Optional[Any]) -> List[str]:
             r.raise_for_status()
             return r.json()
 
-        me = await _agent(caller)
-        if not me or not me.get("tenant_id"):
-            raise ValueError("share_with_unavailable: caller not found in auth-api")
+        if caller:
+            me = await _agent(caller)
+            if not me or not me.get("tenant_id"):
+                raise ValueError("share_with_unavailable: caller not found in auth-api")
+            erlaubt = {me["tenant_id"]}
+        else:
+            # #4969: ein Mensch teilt nur mit Agenten seiner Mandanten. auth-api
+            # zeigt ihm ohnehin nur Agenten, die er sehen darf (sonst 404).
+            from auth import current_caller_tenants
+            erlaubt = set(current_caller_tenants())
         scopes: List[str] = []
         for name in names:
             row = await _agent(name)
             if not row or row.get("is_active") is not True:
                 raise ValueError(f"share_with_unknown_agent: {name}")
-            if row.get("tenant_id") != me["tenant_id"]:
+            if row.get("tenant_id") not in erlaubt:
                 raise ValueError(f"share_with_foreign_tenant: {name}")
             scopes.append(storage_grant_scope_for(row.get("name") or name))
     return scopes

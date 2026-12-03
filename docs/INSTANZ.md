@@ -372,6 +372,24 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 - Einbettung (kg_embed) ist nicht erfasst.
 - Dienste mit eigenem Storage-Schlüssel entscheiden selbst über `ai_mode`.
 
+## Uploads eines Menschen gehören dem Menschen (#4969, 03.12.2026)
+
+**Zweck:** Ein Mensch über das Gateway, per Login, OAuth-Connector wie ChatGPT oder delegiertem Token, hatte keinen Storage-Scope. Seine Uploads waren an niemanden gebunden (Anlass 138517). Ja von Alex am 03.12. für Stufe 1.
+
+**Wie:**
+- `auth.person_aus_claims` nimmt die E-Mail aus dem geprüften JWT, nur bei `type` `user`, `oauth_access` oder `delegated`.
+- `_storage_headers` schickt sie als `X-Caller-Person`, nie für Agenten. Der Kopf gehört zu `_STORAGE_IDENTITAETS_KOEPFE`, Werkzeug-Argumente können ihn nicht setzen.
+- Die storage-api bindet damit `cloud-user:<n>` eines bestehenden Principals (storage-api `docs/INSTANZ.md` #4969).
+- `share_with` geht auch für einen Menschen. Erlaubt sind nur aktive Agenten seiner Mandanten (`current_caller_tenants`), geprüft in auth-api mit seinem JWT.
+
+**Nicht geändert:** Lesen. `X-Grant-Scope-Restrict` bleibt für Menschen `mcp-gateway:ohne storage-scope`, Superadmin wie bisher ohne Einschränkung. Stufe 2 ist nicht freigegeben.
+
+**Reihenfolge:** zuerst storage-api mit `X-Caller-Person`, dann dieses Gateway. Eine alte storage-api ignoriert den Kopf, dann bleibt ein Upload wie bisher ungebunden.
+
+**Prüfen:** `tests/test_connector_person_4969.py`. Live: ChatGPT lädt mit `share_with=["CloudV2"]` hoch, die Antwort trägt `grant_scope` mit `cloud-user:<n>` und `cloud-session:CloudV2`.
+
+**Rückweg:** Revert. Neue Uploads von Menschen sind dann wieder ungebunden, gesetzte Grants bleiben.
+
 ## Rechte-Werkzeuge für den Rechte-Agenten der Instanz (#4809, Anlass #4765)
 
 ### Zweck

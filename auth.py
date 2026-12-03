@@ -104,6 +104,27 @@ def current_caller_privat_claim() -> bool:
     return _current_privat_claim.get()
 
 
+# #4969: E-Mail des Menschen hinter dem Aufruf (Login, OAuth-Connector wie
+# ChatGPT, delegiertes Token). Agenten und Dienste haben keine. storage-api
+# bindet damit Uploads an den Menschen (X-Caller-Person).
+_MENSCH_TYPEN = ("user", "oauth_access", "delegated")
+_EMAIL_RE = re.compile(r"^[^@\s,;]{1,200}@[^@\s,;]{1,118}$")
+_current_person: contextvars.ContextVar[str] = contextvars.ContextVar("current_caller_person", default="")
+
+
+def person_aus_claims(claims: dict) -> str:
+    """Kleingeschriebene E-Mail eines Menschen-Tokens, sonst ""."""
+    if claims.get("type") not in _MENSCH_TYPEN:
+        return ""
+    email = str(claims.get("email") or "").strip().lower()
+    return email if _EMAIL_RE.match(email) else ""
+
+
+def current_caller_person() -> str:
+    """E-Mail des geprueften Menschen hinter dem Aufruf (person_aus_claims), sonst ""."""
+    return _current_person.get()
+
+
 # #4763: KI-Analyse im Storage kostet Geld. Das Gateway sagt storage-api per
 # X-Caller-Ki-Analyse, ob der gepruefte Aufrufer sie anfordern darf: mit dem
 # Recht storage:ki:analyse (auch ueber einen Platzhalter, der es deckt) oder mit
@@ -1001,6 +1022,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         _tenants_token = _current_tenants.set(mandanten_aus_claims(claims))
         _home_tenant_token = _current_home_tenant.set(heimat_mandant_aus_claims(claims))
         _privat_token = _current_privat_claim.set(claims.get("privat") is True)       # 6701/I10
+        _person_token = _current_person.set(person_aus_claims(claims))             # #4969
         _ki_token = _current_ki_analyse.set(ki_analyse_aus_rechten(agent.permissions))
         _perms_token = _current_permissions.set(tuple(agent.permissions))           # #4809
 
@@ -1137,6 +1159,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 _current_tenants.reset(_tenants_token)
                 _current_home_tenant.reset(_home_tenant_token)
                 _current_privat_claim.reset(_privat_token)
+                _current_person.reset(_person_token)
                 _current_ki_analyse.reset(_ki_token)
                 _current_permissions.reset(_perms_token)
             except (LookupError, NameError):

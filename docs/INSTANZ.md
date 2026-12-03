@@ -215,6 +215,17 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 - Ob die api-ai einer Instanz PDFs und Storage-Adressen schon selbst lädt, hängt an ihrem Stand (#4580). Ältere api-ai bekommt die Adressen nur als `image_paths` und lehnt private Dateien ohne Signatur ab.
 - agy braucht auf der Instanz eine Anmeldung (P3: #4166).
 
+## Projekt aus einer Gruppe anlegen (#4865)
+
+`vorgabe_anlegen` (Server `projekt`, `projekt_tools.py`) nimmt zusätzlich `gruppe` (Beitrag der Gruppe im Portal) und `abschnitt` (die Zeilen „Gruppe:“ und „Abschnitt:“ der Projektzeile). Sie gehen als `gruppe: {post_id, abschnitt}` an die project-api.
+
+- Die project-api antwortet nach dem Anlegen im Abschnitt der Gruppe mit dem Canvas-Link. Ohne Abschnitt antwortet sie in der jüngsten offenen Frage und merkt sich die Gruppe als Herkunft.
+- Ob die Antwort ankam, steht in `gruppe_rueckmeldung`.
+- `abschnitt` ohne `gruppe` ergibt den Fehler `abschnitt_ohne_gruppe` ohne Anfrage.
+- **Abhängigkeit:** project-api ab 642e279 (Project Manager). Ein älterer Stand ignoriert das Feld, das Projekt wird trotzdem angelegt.
+- **Prüfen:** `tests/test_projekt_tools.py` (Fälle zu `gruppe`).
+- **Rückweg:** Revert und Release, keine Daten.
+
 ## Agenten privater Konten: Uploads nur verschlüsselt, LLM-TIME aus (Projekt 39, I10, #4685)
 
 Zweck: Was ein Agent eines privaten Kontos über das Gateway in den Storage gibt, landet verschlüsselt oder wird abgelehnt. Die LLM-TIME-Werkzeuge sind für ihn aus.

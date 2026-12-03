@@ -185,6 +185,10 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - `umfang` (`klein`, `normal`, `gross`; leer heißt `normal`) sagt dem Planer, wie groß das Projekt werden darf:
           `klein` plant höchstens drei Pakete ohne eigene Prüfpakete und schaltet die Leitung sparsam, `gross` warnt
           nicht über 25 Pakete.
+        - `gruppe` und `abschnitt` (Zeilen „Gruppe:“ und „Abschnitt:“ der Projektzeile aus einer Gruppe im Portal,
+          #4865): Die project-api antwortet nach dem Anlegen in diesem Abschnitt des Gruppenbeitrags mit dem
+          Canvas-Link, ohne Abschnitt in der jüngsten offenen Frage, und merkt sich die Gruppe als Herkunft. Ob die
+          Antwort ankam, steht in `gruppe_rueckmeldung` („ok“ oder „fehler:<code>“); das Projekt gilt in jedem Fall.
         - Die Projektleitung stellst du danach mit `projektleitung_schalten` ein, im selben Zug.
         {RECHT}""",
     )
@@ -206,7 +210,12 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         plan: Optional[Dict[str, Any]] = None,
         test: Optional[bool] = None,
         umfang: Optional[str] = None,
+        gruppe: Optional[int] = None,
+        abschnitt: Optional[str] = None,
     ) -> Any:
+        if abschnitt and not gruppe:
+            return {"fehler": "abschnitt_ohne_gruppe",
+                    "text": "`abschnitt` gilt nur zusammen mit `gruppe` (Beitrag der Gruppe)."}
         if plan is not None and (skizzieren or analyse_partner or start == "sofort"):
             return {"fehler": "plan_nicht_kombinierbar",
                     "text": "Ein fertiger Plan geht nicht zusammen mit Analyse, Skizze oder start=sofort."}
@@ -218,6 +227,8 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
                                             "start": start, "test": test, "umfang": umfang})
         if anhaenge:
             rumpf["anhaenge"] = [int(a) for a in anhaenge]
+        if gruppe:
+            rumpf["gruppe"] = _drop_none({"post_id": int(gruppe), "abschnitt": (abschnitt or "").strip() or None})
         if space not in (None, ""):
             liste = await transport("GET", f"{API}/spaces")
             if not isinstance(liste, list):

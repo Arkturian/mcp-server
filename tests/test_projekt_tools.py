@@ -65,6 +65,22 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
         await self.rufe("vorgabe_anlegen", {"text": "Echt"})
         self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {"text": "Echt"}})])
 
+    async def test_vorgabe_aus_gruppe_geht_als_gruppe_durch(self):
+        """#4865: Gruppe und Abschnitt aus der Projektzeile gehen als `gruppe` an POST /vorgaben."""
+        await self.rufe("vorgabe_anlegen", {"text": "Karte", "gruppe": 6819, "abschnitt": "q-1191d3978f9b"})
+        self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {
+            "text": "Karte", "gruppe": {"post_id": 6819, "abschnitt": "q-1191d3978f9b"}}})])
+
+    async def test_vorgabe_aus_gruppe_ohne_abschnitt(self):
+        await self.rufe("vorgabe_anlegen", {"text": "Karte", "gruppe": 6819})
+        self.assertEqual(self.calls, [("POST", "/api/v1/vorgaben", {"json_body": {
+            "text": "Karte", "gruppe": {"post_id": 6819}}})])
+
+    async def test_abschnitt_ohne_gruppe_wird_abgewiesen(self):
+        ergebnis = await self.rufe("vorgabe_anlegen", {"text": "Karte", "abschnitt": "q-1191d3978f9b"})
+        self.assertIn("abschnitt_ohne_gruppe", str(ergebnis))
+        self.assertEqual(self.calls, [])
+
     async def test_vorgabe_anlegen_beschreibt_test_und_umfang(self):
         tools = {t.name: t for t in await self.mcp.list_tools()}
         d = tools["vorgabe_anlegen"].description

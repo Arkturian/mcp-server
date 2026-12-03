@@ -176,7 +176,15 @@ Jeder Rollout startet den Gateway mit `systemctl restart mcp-server` neu (`deplo
   - In den 2 min nach einem Neustart kommen kaum GET 200.
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main, Deploy). Keine Daten. Danach öffnen die Clients wieder GET-Ströme, und ein Stopp kann wieder in den SIGKILL laufen. Noch nicht geprobt.
+Revert über Cloud-release (Release dev → main, Deploy). Keine Daten. Danach öffnen die Clients wieder GET-Ströme, und ein Stopp kann wieder in den SIGKILL laufen.
+
+Zuletzt geprobt am 03.12.2026 mit dem Release main 6467d08 (#4646, Kommentar 17614 und Fertigmeldung):
+- **Vor** 06:20:54Z, Health 200 06:21:12Z. Der Stopp des alten Prozesses lief ein letztes Mal in `Cancel 1990 running task(s)` und SIGKILL (06:21:04Z). `ss :8004` 1990 → 0. In den 2 min danach 1990 `GET 200` (alte Ströme, beim Ende protokolliert) und 1955 `GET 405` (Wiederaufbau gegen #74), kein Go-Client mit GET.
+- **Zurück** auf main 80859f9 (Release 1, ohne `strom_sperre.py`) 06:24:26Z: Stopp 0,16 s, kein Cancel, kein SIGKILL. Health 200 06:24:31Z.
+- **Wieder vor** auf 6467d08 06:25:43Z: Stopp 0,16 s, Health 200 06:25:48Z, `strom_sperre.py` da, `ss :8004` 0.
+- Der Rückweg wird per Deploy-Auftrag gefahren (`gh workflow run deploy.yml --ref <zweig> -f target=arkturian -f revision=<sha>`, wie `release.sh --target`). main bleibt dabei stehen.
+
+Client-Test mit echten Clients gegen einen lokalen Gateway (02./03.12.2026, #4646 Kommentare 17033 und 17614): Claude Code 2.1.334, agy 1.5.21 und Codex 0.173.0. Im Fall #74 → #74 bricht keiner. Im Übergang alt → #74 schließt agy die Verbindung einmal (`standalone SSE stream: Method Not Allowed`) und baut sie beim nächsten Aufruf neu auf. Codex öffnet bei zustandslosen Servern gar keinen GET-Strom.
 
 ### Bekannte Grenzen
 - POSTs, die beim Stopp gerade laufen, brechen nach `--timeout-graceful-shutdown 3` weiter ab. Der Client meldet dann „Connection reset“ und verbindet neu. Das sind wenige statt aller.
@@ -227,7 +235,7 @@ Prüfen: `tests/test_privat_agent_6701_i10.py`
 - Claim ohne Abfrage;
 - Ausfall der auth-api: „privat“ hält unbefristet, „nicht privat“ bis 900 s, danach ungeklärt; LLM-TIME lehnt dann ab, Storage-Wege nicht; Aufräumen behält die privaten Einträge; auth-api ohne Feld heißt nicht privat.
 
-Rückweg: Revert und Release über Cloud-release. Keine Daten. Danach verschlüsselt nur noch die storage-api (N1), und die llmtime-Werkzeuge gehen wieder. Zuletzt geprobt: noch nicht.
+Rückweg: Revert und Release über Cloud-release. Keine Daten. Danach verschlüsselt nur noch die storage-api (N1), und die llmtime-Werkzeuge gehen wieder. Zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 (Baum ohne `privat_agent.py`) 06:24:26Z, Health 200 06:24:31Z. Wieder vor 06:25:43Z, Health 200 06:25:48Z.
 
 Grenzen:
 - Werkzeuge anderer Server, die selbst in den Storage schreiben (Comm, project-api), deckt N1 ab, nicht dieses Gateway.
@@ -250,6 +258,8 @@ Rechte prüft comm-api: `comm:quellen:einrichten` wörtlich im JWT, nur im eigen
 Dienstkonto und Freigaben (#4796): `postfach_anlegen` nimmt zusätzlich `dienstkonto`, `alias`, `senden` und `gesendet_ordner`, `postfach_aendern` `alias`, `senden` und `gesendet_ordner`; nur gesetzt weitergereicht. Regeln und Fehlercodes liegen bei comm-api ab dem Stand mit #4796 (vorher 422 `feld_unbekannt`). Rückweg: Revert und Release, keine Daten.
 
 Interne Mailserver (#4785): `postfach_anlegen` und `postfach_aendern` nehmen `intern` (bool) und reichen es nur gesetzt an comm-api weiter. Wirkung und Recht (`comm:quellen:intern`, sonst 403 `kein_intern_recht`) liegen bei comm-api ab dem Stand mit #4785; ein älterer Stand antwortet mit 422 `feld_unbekannt`. Rückweg: Revert und Release, keine Daten.
+
+Rückweg von #4785 und #4796 zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 06:24:26Z, Health 200 06:24:31Z; dort fehlen `intern` und `gesendet_ordner` (`git grep` im Baum: 0). Wieder vor 06:25:43Z, Health 200 06:25:48Z. Die Gegenprobe vor dem Release: `postfach_tools.py` aus 6214f2c, 406065c bzw. f03a147 gibt 2, 1 bzw. 1 rote Tests, am Release 8 grün.
 
 Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimnis_anfordern(art="generisch", ziel="comm:imap:<kennung>")` ein. Trennen bleibt dem Menschen: Ein Werkzeug dafür gibt es nicht, und comm-api antwortet einem Agenten mit 403 `trennen_nur_mensch`.
 
@@ -279,6 +289,9 @@ signierten Link immer bei der eigenen Storage-Adresse (`STORAGE_API_BASE`), übe
 Host im Link wird nie aufgerufen. Ein Link ohne `sig` oder auf ein anderes Objekt ergibt `unexpected_media_url`.
 Prüfen: `tests/test_media_view.py` (`test_p3_oeffentlicher_link_wird_intern_geholt`,
 `test_link_wird_beim_eigenen_storage_geholt`) und die Tests von `attachment_get`. Rückweg: Revert und Release, keine Daten.
+Zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z.
+Zurück auf main 80859f9 (Baum ohne `_eigener_storage_abruf`) 06:24:26Z, Health 200 06:24:31Z. Wieder vor 06:25:43Z,
+Health 200 06:25:48Z.
 
 ## Sitzungswerkzeuge der cloud-api: Pfad, Selbstbezug, Fehler (#4712, Projekt 36, 6682/I4)
 
@@ -295,7 +308,7 @@ Die Werkzeuge des Servers `cloud` rufen Routen der cloud-api mit dem JWT des Auf
 `tests/test_ablehnungsgrund_4812.py` (echter Weg `_cloud_antwort` → `call_cloud_api` → `_fetch_json` mit MockTransport: 403 mit Grund, 502 ohne JSON, Netzfehler, stop-work-Rückfall) und `tests/test_sitzungspfad_4712.py` (Pfad je Werkzeug mit `"Ziel/suspend?"`, Leerzeichen im eigenen Namen, `self_restart` für fremde Namen ohne Aufruf, Fehler mit Status und Grund je Werkzeug, kein Projekt nach gescheitertem Clone). Die Vorrichtungen in `test_session_config_parent.py` und `test_session_config_pin_3786.py` lösen die Helfer mit heraus. Live, nur lesend: `self_restart` mit fremdem Namen ergibt `nur_eigener_name`, ohne Eintrag im Journal der cloud-api.
 
 ### Rückweg
-Revert über Cloud-release (Release dev → main), keine Daten. Danach gehen Namen wieder roh in den Pfad. Zuletzt geprobt: noch nicht.
+Revert über Cloud-release (Release dev → main), keine Daten. Danach gehen Namen wieder roh in den Pfad. Der Teil aus #4812 (Grund aus der Ursache) zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 (Baum ohne `tests/test_ablehnungsgrund_4812.py`) 06:24:26Z, Health 200 06:24:31Z. Wieder vor 06:25:43Z, Health 200 06:25:48Z. Der Teil aus #4712 ist nicht eigens geprobt; er lag schon in Release 1 und damit in beiden Ständen.
 
 ### Bekannte Grenzen
 - Die übrigen Server behandelt #4718 (Abschnitt unten).
@@ -342,6 +355,7 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 ### Rückweg
 - **Reihenfolge beachten:** Muss das Gateway hinter diesen Stand zurück, wird **vorher** die storage-api auf den Stand vor 48810af zurückgestellt. Sonst bekommen alle Berechtigten 403.
 - **Ohne Sperre in der storage-api** ist der Kopf wirkungslos.
+- **Zuletzt geprobt am 03.12.2026** mit dem mcp-server-Release main 6467d08 (#4646), noch vor dem Ausrollen der storage-api mit der Sperre, also ohne Risiko für Berechtigte. Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 (Baum ohne `X-Caller-Ki-Analyse`) 06:24:26Z, Health 200 06:24:31Z. Wieder vor 06:25:43Z, Health 200 06:25:48Z.
 
 ### Bekannte Grenzen
 - Einbettung (kg_embed) ist nicht erfasst.
@@ -384,7 +398,7 @@ Der Rechte-Agent einer Instanz (Steward auf einer Kundeninstanz, AuthAPI am Kern
 - Live nach dem Ausrollen: `mcp-werkzeuge-zaehlen` zeigt die Werkzeuge nur beim Rechte-Agenten. Eine Lesung `rechte_vermerke` durch ihn ergibt `http_status` 200.
 
 ### Rückweg
-Revert und Release, keine Daten. Bis dahin bleiben die REST-Zeilen im Baustein des Rechte-Agenten.
+Revert und Release, keine Daten. Bis dahin bleiben die REST-Zeilen im Baustein des Rechte-Agenten. Zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 06:24:26Z, Health 200 06:24:31Z, am Hub ohne `werkzeug_sichtbarkeit.py`. Wieder vor 06:25:43Z, Health 200 06:25:48Z, Datei da.
 
 ### Bekannte Grenzen
 - Die Sichtbarkeit folgt dem Token. Ein neu ernannter Rechte-Agent sieht die Werkzeuge erst nach dem Neuverbinden.
@@ -416,7 +430,11 @@ Revert und Release, keine Daten. Bis dahin bleiben die REST-Zeilen im Baustein d
 - Auf einer Kundeninstanz nach Gateway **und** storage-api mit #4830: `{"status":"healthy","checks":{…,"storage":"ok"}}` ohne `storage_kg`.
 
 ### Rückweg
-Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und Kundeninstanzen zeigen wieder `storage: fehler`. Noch nicht geprobt; das Probe-Paar des Release-Tags deckt es ab.
+Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und Kundeninstanzen zeigen wieder `storage: fehler`. Zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646):
+- **Vor** 06:20:54Z: `curl -s 127.0.0.1:8004/health` am Hub zeigte 06:21:28Z `"storage":"ok","storage_kg":"ok"`.
+- **Zurück** auf main 80859f9 06:24:26Z: 06:24:49Z `"storage":"ok"` ohne `storage_kg`.
+- **Wieder vor** 06:25:43Z: 06:26:00Z `"storage":"ok","storage_kg":"ok"`.
+- Health je 200.
 
 ### Bekannte Grenzen
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.

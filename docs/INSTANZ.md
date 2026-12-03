@@ -395,7 +395,10 @@ Der Rechte-Agent einer Instanz (Steward auf einer Kundeninstanz, AuthAPI am Kern
 
 ### Prüfen
 - `tests/test_rechte_tools_4809.py`, am echten Pfad über `server.app`.
-- Live nach dem Ausrollen: `mcp-werkzeuge-zaehlen` zeigt die Werkzeuge nur beim Rechte-Agenten. Eine Lesung `rechte_vermerke` durch ihn ergibt `http_status` 200.
+- Live nach dem Ausrollen:
+  - Der Rechte-Agent sieht die sechs Werkzeuge in seiner Werkzeugliste, erst nach dem Neustart seiner Sitzung, denn der Client speichert die Liste. `mcp-werkzeuge-zaehlen` zählt nur fehlende Server, nicht einzelne Werkzeuge.
+  - Eine Lesung `rechte_vermerke` kommt mit dem Status von auth-api zurück: 200 nur mit `rights:audit:read` wörtlich im Token (oder als Superadmin bzw. Betreiber-Inhaber), sonst 403 `forbidden`.
+  - Am Kern am 03.12.2026: AuthAPI sah alle sechs Werkzeuge, `rechte_vermerke` ergab 403 `forbidden`, weil sein Token `rights:audit:read` nicht trägt (#4809).
 
 ### Rückweg
 Revert und Release, keine Daten. Bis dahin bleiben die REST-Zeilen im Baustein des Rechte-Agenten. Zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 06:24:26Z, Health 200 06:24:31Z, am Hub ohne `werkzeug_sichtbarkeit.py`. Wieder vor 06:25:43Z, Health 200 06:25:48Z, Datei da.

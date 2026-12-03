@@ -453,3 +453,26 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 ### Bekannte Grenzen
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
 - Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.
+
+## Geräte-Hand: OpenCloud-Datei im Finder zeigen (#4947)
+
+### Zweck
+Fragt ein Mensch, wo eine OpenCloud-Datei liegt, zeigt der Agent sie im Finder seines Macs, statt einen Link in den Chat zu schreiben. Der Werkzeugtext von `geraet_aufruf` nennt dafür die Methode `opencloud_zeigen{id}` und den Rückfall.
+
+### Abhängigkeiten
+- cloud-api mit #4947: Die Methode steht in `geraet.METHODEN` (Stufe `zeigen`), und der Fehlercode `journal_belegt` steht in `geraet.FEHLER`. Vorher antwortet die cloud-api mit 422 `methode`.
+- App „Arkturian Zeit“ mit der Methode (#4946).
+
+### Regeln
+- `id` ist der Teil nach `/f/` im Drive-Link. Die cloud-api prüft das Muster, das Werkzeug reicht die Parameter unverändert weiter.
+- Es gibt keinen Rückfall-Parameter `web`: Das Öffnen einer Adresse ist Stufe `steuern` (Cloud-worker2, 18184). Kommt `wurzel_fehlt` oder `pfad` zurück, ruft der Agent selbst `url_oeffnen` mit dem Drive-Link.
+- Bei `journal_belegt` schreibt der OpenCloud-Client gerade, der Agent versucht es später noch einmal.
+
+### Prüfen
+`tests/test_geraet_tools_3297.py`: Die Beschreibung nennt Methode, Kennung, Rückfall und `journal_belegt` und keinen Parameter `web`.
+
+### Rückweg
+Revert und Release, keine Daten. Der Werkzeugtext nennt die Methode dann nicht mehr, die cloud-api nimmt sie trotzdem an.
+
+### Bekannte Grenzen
+Auf einer Instanz, deren cloud-api #4947 noch nicht hat, nennt der Text eine Methode, die mit 422 `methode` endet. Ausgerollt wird deshalb nach der cloud-api.

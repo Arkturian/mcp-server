@@ -48,6 +48,15 @@ class GeraetToolTests(unittest.TestCase):
                   "zwischenablage_setzen", "geraet_info", "status=offen", "geraet_waehlen", "kein_zugriff"):
             self.assertIn(m, beschr)
 
+    def test_beschreibung_nennt_opencloud_zeigen_mit_rueckfall(self):
+        """#4947 (Vertrag 18187): Methode, Kennung aus dem Drive-Link, Rueckfall ueber url_oeffnen, journal_belegt."""
+        tools = asyncio.run(server.cloud_mcp.list_tools())
+        beschr = {t.name: t.description for t in tools}["geraet_aufruf"]
+        for m in ("opencloud_zeigen{id}", "/f/", "wurzel_fehlt oder pfad", "url_oeffnen mit dem Drive-Link",
+                  "journal_belegt"):
+            self.assertIn(m, beschr)
+        self.assertNotIn("web}", beschr)                       # kein Rueckfall-Parameter (18184)
+
 
 if __name__ == "__main__":
     unittest.main()

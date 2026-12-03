@@ -10495,8 +10495,8 @@ async def comm_kanal_antworten(
             text send cap is 4096 chars, rate-limit is 12 messages/minute).
             For WhatsApp-media (image/document/video) the body is used as caption,
             max 1024 chars including the agent-header line.
-        source: Source identity (default: "arkturian"; for WhatsApp use
-            source="whatsapp")
+        source: Source identity. Leave it out for the channel's default:
+            WhatsApp → "whatsapp", everything else → "arkturian".
         subject: Email subject (required for email, ignored otherwise)
         template: Optional template name
         template_data: Optional template rendering data
@@ -10543,7 +10543,7 @@ async def comm_send_message(
     channel: str,
     to: str,
     body: str,
-    source: str = "arkturian",
+    source: Optional[str] = None,
     subject: Optional[str] = None,
     template: Optional[str] = None,
     template_data: Optional[Dict[str, Any]] = None,
@@ -10554,10 +10554,13 @@ async def comm_send_message(
 ) -> Dict[str, Any]:
     json_body: Dict[str, Any] = {
         "channel": channel,
-        "source": source,
         "to": to,
         "body": body,
     }
+    # Ohne Angabe wählt comm-api die Quelle des Kanals (whatsapp bzw.
+    # arkturian). Eine feste Vorgabe hier ließ WhatsApp mit 422 scheitern.
+    if source:
+        json_body["source"] = source
     if not_before:
         json_body["not_before"] = not_before
     if subject:

@@ -50,16 +50,16 @@ class GeraetToolTests(unittest.TestCase):
 
     def test_beschreibung_nennt_opencloud_zeigen_mit_rueckfall(self):
         """#4947 (Vertrag 18187, Nachtrag ArkturianMacApp-Studio 2dda6c04): Die App uebergibt an AgentOS Drive;
-        `{ort: 'lokal'}` heisst uebergeben, `wurzel_fehlt` heisst kein AgentOS Drive -> url_oeffnen. `pfad` und
-        `journal_belegt` kommen bei dieser Methode nicht mehr."""
+        `{ort: 'lokal'}` heisst uebergeben, `wurzel_fehlt` heisst kein AgentOS Drive und `intern` eine gescheiterte
+        Uebergabe -> url_oeffnen. `pfad` und `journal_belegt` nur noch von aelteren Zeit-Fassungen."""
         tools = asyncio.run(server.cloud_mcp.list_tools())
         beschr = {t.name: t.description for t in tools}["geraet_aufruf"]
         for m in ("opencloud_zeigen{id}", "/f/", "AgentOS Drive", "an AgentOS Drive uebergeben",
-                  "wurzel_fehlt zurueck (kein AgentOS Drive", "url_oeffnen mit dem Drive-Link"):
+                  "wurzel_fehlt (kein AgentOS Drive auf dem Mac)", "oder intern (Uebergabe gescheitert)",
+                  "url_oeffnen mit dem Drive-Link", "aeltere Zeit-Fassungen", "journal_belegt"):
             self.assertIn(m, beschr)
         self.assertNotIn("web}", beschr)                       # kein Rueckfall-Parameter (18184)
-        self.assertNotIn("wurzel_fehlt oder pfad", beschr)
-        self.assertNotIn("journal_belegt", beschr)
+        self.assertNotIn("wurzel_fehlt oder pfad zurueck", beschr)   # alte Bedeutung (Ordner am Mac)
 
 
 if __name__ == "__main__":

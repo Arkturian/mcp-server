@@ -13026,13 +13026,14 @@ async def cloud_geraet_sitzungen() -> Dict[str, Any]:
         "geraet_info{}, opencloud_zeigen{id} (Stufe zeigen). Fragt der Mensch, wo eine OpenCloud-Datei liegt: "
         "opencloud_zeigen mit `id` = der Teil nach /f/ im Drive-Link statt eines Links im Chat. Die App uebergibt "
         "die Kennung an AgentOS Drive, das die Datei im Finder zeigt oder selbst den Drive-Link oeffnet; Ergebnis "
-        "{ort: 'lokal'} heisst: an AgentOS Drive uebergeben. Kommt wurzel_fehlt zurueck (kein AgentOS Drive auf "
-        "dem Mac), ruf selbst url_oeffnen mit dem Drive-Link auf. "
+        "{ort: 'lokal'} heisst: an AgentOS Drive uebergeben. Kommt wurzel_fehlt (kein AgentOS Drive auf dem Mac) "
+        "oder intern (Uebergabe gescheitert) zurueck, ruf selbst url_oeffnen mit dem Drive-Link auf; aeltere "
+        "Zeit-Fassungen melden statt dessen pfad (ebenso url_oeffnen) oder journal_belegt (spaeter noch einmal). "
         "`wurzel` ist einer der gemeldeten logischen Namen (agentos, downloads ...), `pfad` relativ, "
         "ohne '..'. Eine Datei aus dem Storage geht nur, wenn du sie signieren darfst (sonst 403 kein_zugriff), "
         "hoechstens 250 MB. Bei mehreren wachen Geraeten `geraet` angeben (sonst 409 geraet_waehlen). "
         "Fehler vom Geraet: abgelehnt, gestoppt, geraet_aus, nicht_erlaubt, wurzel_fehlt, pfad, pruefsumme, "
-        "zu_gross, zeit, intern. Fuer 'schau dir das an' ist geraet_mitteilung der Hauptweg: "
+        "zu_gross, zeit, intern, journal_belegt. Fuer 'schau dir das an' ist geraet_mitteilung der Hauptweg: "
         "der Mensch klickt."
     ),
 )

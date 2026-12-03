@@ -475,19 +475,20 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 ## Geräte-Hand: OpenCloud-Datei im Finder zeigen (#4947)
 
 ### Zweck
-Fragt ein Mensch, wo eine OpenCloud-Datei liegt, zeigt der Agent sie im Finder seines Macs, statt einen Link in den Chat zu schreiben. Der Werkzeugtext von `geraet_aufruf` nennt dafür die Methode `opencloud_zeigen{id}` und den Rückfall.
+Fragt ein Mensch, wo eine OpenCloud-Datei liegt, zeigt der Agent sie auf seinem Mac, statt einen Link in den Chat zu schreiben. Der Werkzeugtext von `geraet_aufruf` nennt dafür die Methode `opencloud_zeigen{id}` und den Rückfall. Seit dem Umbau in Zeit (Commits a3feeca2 und 05fc1329) übergibt die App die Kennung an AgentOS Drive (`agentosdrive://zeigen?id=…`); AgentOS Drive zeigt die Datei im Finder oder öffnet selbst den Drive-Link.
 
 ### Abhängigkeiten
-- cloud-api mit #4947: Die Methode steht in `geraet.METHODEN` (Stufe `zeigen`), und der Fehlercode `journal_belegt` steht in `geraet.FEHLER`. Vorher antwortet die cloud-api mit 422 `methode`.
-- App „Arkturian Zeit“ mit der Methode (#4946).
+- cloud-api mit #4947: Die Methode steht in `geraet.METHODEN` (Stufe `zeigen`), und `journal_belegt` steht in `geraet.FEHLER` (für ältere Zeit-Fassungen). Vorher antwortet die cloud-api mit 422 `methode`.
+- App „Arkturian Zeit“ mit der Methode (#4946) und AgentOS Drive auf dem Mac.
 
 ### Regeln
 - `id` ist der Teil nach `/f/` im Drive-Link. Die cloud-api prüft das Muster, das Werkzeug reicht die Parameter unverändert weiter.
-- Es gibt keinen Rückfall-Parameter `web`: Das Öffnen einer Adresse ist Stufe `steuern` (Cloud-worker2, 18184). Kommt `wurzel_fehlt` oder `pfad` zurück, ruft der Agent selbst `url_oeffnen` mit dem Drive-Link.
-- Bei `journal_belegt` schreibt der OpenCloud-Client gerade, der Agent versucht es später noch einmal.
+- Es gibt keinen Rückfall-Parameter `web`: Das Öffnen einer Adresse ist Stufe `steuern` (Cloud-worker2, 18184).
+- `{ort: 'lokal'}` heißt: an AgentOS Drive übergeben. `wurzel_fehlt` heißt: kein AgentOS Drive auf dem Mac (kein Programm mit dessen Bundle-ID); `intern` heißt: die Übergabe ist gescheitert. In beiden Fällen ruft der Agent selbst `url_oeffnen` mit dem Drive-Link.
+- Ältere Zeit-Fassungen (vor a3feeca2) mit Journal-Lesen melden noch `pfad` (ebenfalls `url_oeffnen`) und `journal_belegt` (später noch einmal); der Text nennt beides deshalb weiter.
 
 ### Prüfen
-`tests/test_geraet_tools_3297.py`: Die Beschreibung nennt Methode, Kennung, Rückfall und `journal_belegt` und keinen Parameter `web`.
+`tests/test_geraet_tools_3297.py`: Die Beschreibung nennt Methode, Kennung, AgentOS Drive, den Rückfall bei `wurzel_fehlt` und `intern` und die Meldungen älterer Fassungen, aber keinen Parameter `web`.
 
 ### Rückweg
 Revert und Release, keine Daten. Der Werkzeugtext nennt die Methode dann nicht mehr, die cloud-api nimmt sie trotzdem an.

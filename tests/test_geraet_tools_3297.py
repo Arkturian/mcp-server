@@ -49,13 +49,17 @@ class GeraetToolTests(unittest.TestCase):
             self.assertIn(m, beschr)
 
     def test_beschreibung_nennt_opencloud_zeigen_mit_rueckfall(self):
-        """#4947 (Vertrag 18187): Methode, Kennung aus dem Drive-Link, Rueckfall ueber url_oeffnen, journal_belegt."""
+        """#4947 (Vertrag 18187, Nachtrag ArkturianMacApp-Studio 2dda6c04): Die App uebergibt an AgentOS Drive;
+        `{ort: 'lokal'}` heisst uebergeben, `wurzel_fehlt` heisst kein AgentOS Drive -> url_oeffnen. `pfad` und
+        `journal_belegt` kommen bei dieser Methode nicht mehr."""
         tools = asyncio.run(server.cloud_mcp.list_tools())
         beschr = {t.name: t.description for t in tools}["geraet_aufruf"]
-        for m in ("opencloud_zeigen{id}", "/f/", "wurzel_fehlt oder pfad", "url_oeffnen mit dem Drive-Link",
-                  "journal_belegt"):
+        for m in ("opencloud_zeigen{id}", "/f/", "AgentOS Drive", "an AgentOS Drive uebergeben",
+                  "wurzel_fehlt zurueck (kein AgentOS Drive", "url_oeffnen mit dem Drive-Link"):
             self.assertIn(m, beschr)
         self.assertNotIn("web}", beschr)                       # kein Rueckfall-Parameter (18184)
+        self.assertNotIn("wurzel_fehlt oder pfad", beschr)
+        self.assertNotIn("journal_belegt", beschr)
 
 
 if __name__ == "__main__":

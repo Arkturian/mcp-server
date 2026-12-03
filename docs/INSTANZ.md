@@ -475,19 +475,19 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 ## Geräte-Hand: OpenCloud-Datei im Finder zeigen (#4947)
 
 ### Zweck
-Fragt ein Mensch, wo eine OpenCloud-Datei liegt, zeigt der Agent sie im Finder seines Macs, statt einen Link in den Chat zu schreiben. Der Werkzeugtext von `geraet_aufruf` nennt dafür die Methode `opencloud_zeigen{id}` und den Rückfall.
+Fragt ein Mensch, wo eine OpenCloud-Datei liegt, zeigt der Agent sie auf seinem Mac, statt einen Link in den Chat zu schreiben. Der Werkzeugtext von `geraet_aufruf` nennt dafür die Methode `opencloud_zeigen{id}` und den Rückfall. Seit dem Umbau in Zeit (a3feeca2, 05fc1329) übergibt die App die Kennung an AgentOS Drive (`agentosdrive://zeigen?id=…`); AgentOS Drive zeigt die Datei im Finder oder öffnet selbst den Drive-Link.
 
 ### Abhängigkeiten
 - cloud-api mit #4947: Die Methode steht in `geraet.METHODEN` (Stufe `zeigen`), und der Fehlercode `journal_belegt` steht in `geraet.FEHLER`. Vorher antwortet die cloud-api mit 422 `methode`.
-- App „Arkturian Zeit“ mit der Methode (#4946).
+- App „Arkturian Zeit“ mit der Methode (#4946) und AgentOS Drive auf dem Mac.
 
 ### Regeln
 - `id` ist der Teil nach `/f/` im Drive-Link. Die cloud-api prüft das Muster, das Werkzeug reicht die Parameter unverändert weiter.
-- Es gibt keinen Rückfall-Parameter `web`: Das Öffnen einer Adresse ist Stufe `steuern` (Cloud-worker2, 18184). Kommt `wurzel_fehlt` oder `pfad` zurück, ruft der Agent selbst `url_oeffnen` mit dem Drive-Link.
-- Bei `journal_belegt` schreibt der OpenCloud-Client gerade, der Agent versucht es später noch einmal.
+- Es gibt keinen Rückfall-Parameter `web`: Das Öffnen einer Adresse ist Stufe `steuern` (Cloud-worker2, 18184).
+- `{ort: 'lokal'}` heißt: an AgentOS Drive übergeben. `wurzel_fehlt` heißt: kein AgentOS Drive auf dem Mac; dann ruft der Agent selbst `url_oeffnen` mit dem Drive-Link. `pfad` und `journal_belegt` kommen bei dieser Methode nicht mehr (ArkturianMacApp-Studio 2dda6c04), der Text nennt sie deshalb nicht.
 
 ### Prüfen
-`tests/test_geraet_tools_3297.py`: Die Beschreibung nennt Methode, Kennung, Rückfall und `journal_belegt` und keinen Parameter `web`.
+`tests/test_geraet_tools_3297.py`: Die Beschreibung nennt Methode, Kennung, AgentOS Drive und den Rückfall bei `wurzel_fehlt`, aber keinen Parameter `web`, kein `pfad` als Rückfall und kein `journal_belegt`.
 
 ### Rückweg
 Revert und Release, keine Daten. Der Werkzeugtext nennt die Methode dann nicht mehr, die cloud-api nimmt sie trotzdem an.

@@ -182,7 +182,42 @@ TOOLS_API_BASE = os.getenv("TOOLS_API_BASE", "https://tools-api.arkturian.com")
 
 # Business API
 BUSINESS_API_BASE = os.getenv("BUSINESS_API_BASE", "https://business-api.arkturian.com")
-BUSINESS_API_KEY = os.getenv("BUSINESS_API_KEY", "")
+
+
+def _business_schluessel_lesen(roh: str) -> Dict[str, str]:
+    """#5046: ``BUSINESS_API_KEYS`` als ``{"<AgentOS-Mandant>": "<business-Schluessel>"}``.
+
+    business-api bindet den Mandanten an den Schluessel. Jeder AgentOS-Mandant,
+    der eine Buchhaltung hat, bekommt deshalb seinen eigenen Schluessel. Ungueltiges
+    (kein JSON, kein Objekt, Mandant ausserhalb ``[a-z0-9_-]``, leerer Schluessel)
+    wird verworfen und als Fehler gemeldet, nie still. Der Schluessel selbst steht
+    nie im Log."""
+    from auth import MANDANT_RE
+
+    roh = (roh or "").strip()
+    if not roh:
+        return {}
+    try:
+        daten = json.loads(roh)
+    except ValueError:
+        logger.error("BUSINESS_API_KEYS ist kein gueltiges JSON, business ist nicht eingerichtet (#5046)")
+        return {}
+    if not isinstance(daten, dict):
+        logger.error("BUSINESS_API_KEYS ist kein JSON-Objekt, business ist nicht eingerichtet (#5046)")
+        return {}
+    zuordnung: Dict[str, str] = {}
+    for mandant, schluessel in daten.items():
+        if (isinstance(mandant, str) and MANDANT_RE.match(mandant)
+                and isinstance(schluessel, str) and schluessel.strip()):
+            zuordnung[mandant] = schluessel.strip()
+        else:
+            name = mandant if isinstance(mandant, str) and MANDANT_RE.match(mandant) else "(ungueltiger Name)"
+            logger.error("BUSINESS_API_KEYS: Eintrag %s verworfen, Mandant [a-z0-9_-] und Schluessel noetig (#5046)",
+                         name)
+    return zuordnung
+
+
+BUSINESS_API_KEYS: Dict[str, str] = _business_schluessel_lesen(os.getenv("BUSINESS_API_KEYS", ""))
 
 # Comm API
 COMM_API_BASE = os.getenv("COMM_API_BASE", "https://comm-api.arkturian.com")
@@ -1247,17 +1282,39 @@ async def call_business_api(
 ) -> Any:
     """Call Business API for invoicing, clients, transactions, and documents.
 
-    #2894: Immer mit dem Schluessel des Gateways. Der fruehere Werkzeug-Parameter
+    #2894: Den Schluessel waehlt nur das Gateway. Der fruehere Werkzeug-Parameter
     api_key liess jeden Aufrufer einen fremden Mandanten-Schluessel einsetzen
-    (business-api bindet den Mandanten an den Schluessel)."""
-    effective_key = BUSINESS_API_KEY
+    (business-api bindet den Mandanten an den Schluessel).
+
+    #5046: Der Schluessel gehoert zum Heimat-Mandanten des geprueften Aufrufers
+    (_business_schluessel). ``extra_headers`` koennen ihn in keiner Schreibweise
+    ersetzen."""
+    effective_key = _business_schluessel()
+    kopf = {k: v for k, v in (extra_headers or {}).items() if k.lower() != "x-api-key"}
     return await _fetch_json(
         method,
         f"{BUSINESS_API_BASE}{endpoint}",
-        headers={**(extra_headers or {}), "X-API-Key": effective_key},
+        headers={**kopf, "X-API-Key": effective_key},
         params=params,
         json_body=json_body,
     )
+
+
+def _business_schluessel() -> str:
+    """#5046: Schluessel zum Heimat-Mandanten des geprueften Aufrufers (`tenant`-Claim, #3811).
+
+    Ohne Heimat-Mandant oder ohne Eintrag in ``BUSINESS_API_KEYS`` geht keine Anfrage
+    hinaus. Das Gateway faellt nie auf die Buchhaltung eines anderen Mandanten zurueck."""
+    from auth import current_caller_home_tenant
+
+    mandant = current_caller_home_tenant()
+    schluessel = BUSINESS_API_KEYS.get(mandant) if mandant else None
+    if not schluessel:
+        raise PermissionError(
+            "business_mandant_nicht_eingerichtet: Fuer den Mandanten "
+            f"'{mandant or '-'}' ist keine Buchhaltung eingerichtet."
+        )
+    return schluessel
 
 
 def _business_agent_token_header() -> Dict[str, str]:
@@ -1269,7 +1326,9 @@ def _business_agent_token_header() -> Dict[str, str]:
     from auth import current_caller_jwt, current_caller_verified_agent
 
     # Ohne konfigurierten Schluessel darf ein Vorgabe-Ziel nie ein Token sehen.
-    if not BUSINESS_API_KEY or not current_caller_verified_agent():
+    # Ohne Eintrag fuer den Mandanten bricht call_business_api ohnehin vor dem
+    # Versand ab (#5046).
+    if not BUSINESS_API_KEYS or not current_caller_verified_agent():
         return {}
     jwt_str = current_caller_jwt()
     return {"X-Agent-Token": jwt_str} if jwt_str else {}
@@ -10033,7 +10092,9 @@ async def business_reminders_delete(rem_id: int) -> Dict[str, str]:
     description="Health check for Business API.",
 )
 async def business_service_health() -> Dict[str, Any]:
-    return await call_business_api("GET", "/health")
+    # /health ist in business-api oeffentlich; die Probe laeuft auch ohne
+    # Aufrufer und braucht deshalb keinen Mandanten-Schluessel (#5046).
+    return await _fetch_json("GET", f"{BUSINESS_API_BASE}/health", headers={})
 
 
 business_app = business_mcp.streamable_http_app()
@@ -15508,7 +15569,7 @@ def _health_probes() -> List[tuple]:
         ("content", "content", content_service_health),
         ("tree", "tree", tree_service_health),
     ]
-    if BUSINESS_API_KEY:
+    if BUSINESS_API_KEYS:
         probes.append(("business", "business", business_service_health))
     if COMM_API_KEY:
         probes.append(("comm", "comm", comm_service_health))

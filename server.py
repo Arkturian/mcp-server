@@ -7840,24 +7840,25 @@ async def ai_transcribe_audio(
     name="genimage",
     description="""Bild erzeugen über api-ai, Ergebnis liegt im Storage.
 
-    Rückgabe: image_url, storage_object_id, model, width, height
-    (bei model=gpt-image-* zusätzlich routed_via: subscription | api).
+    Rückgabe: image_url, storage_object_id, model, width, height, routed_via (subscription | api).
 
-    Abo (0 EUR, ChatGPT-Abo über codex image_gen):
-    - model="codex-imagegen" — erzwingt das Abo. Bis ~2048x1152 (16:9), damit
-      auch Full-HD 1920x1080. Referenzbilder erlaubt (reference_image_urls),
-      z. B. ein eigenes Rendering als Vorlage, das GPT-Image überarbeitet.
-    - model="gpt-image-2" mit route="auto" (Vorgabe): kleine Größen (Kante
-      <= 1536, <= 1024x1536, ohne Referenzbilder) laufen über das Abo, alles
-      darüber über die bezahlte API.
+    Wege:
+    - Abo (ChatGPT über codex image_gen, 0 EUR): nur wenn auf dieser Instanz ein ChatGPT-Abo angemeldet ist.
+      route="auto" (Vorgabe) nimmt es für kleine gpt-image-Aufträge (Kante <= 1536, <= 1024x1536, ohne
+      Referenzbilder). Ohne Abo geht route="auto" direkt über die API.
+      model="codex-imagegen" oder route="subscription" erzwingen das Abo und scheitern ohne Abo mit Fehler.
+    - API (OpenAI-Schlüssel der Instanz, je Bild bezahlt): route="api", große Formate, 2K/4K, Transparenz,
+      Referenzbilder unter route="auto".
 
-    Bezahlt (OpenAI-Schlüssel, pro Bild): route="api" oder große Formate
-    (2048x2048, 3840x2160) bzw. gpt-image-1/1.5/-mini. Für MiniMax-Modelle ist
-    confirm_api_billing=True Pflicht. nano-banana/imagen-4 sind abgeschaltet (503).
+    Kostenbremse: confirm_api_billing=True ist für JEDES bezahlte Bild Pflicht (OpenAI und MiniMax).
+    Ohne das Flag kommt 403 api_billing_confirmation_required. Monatsgrenze erreicht: 429 monthly_api_cap_reached.
+    Ein Aufruf ohne Flag ist kein Test ohne Wirkung: Auf dem Abo-Weg entsteht ein echtes Bild.
+    nano-banana/imagen-4 sind hier abgeschaltet (503), Nano Banana über genimage_flow.
 
     Parameter:
-    - reference_image_urls: bis 16 HTTPS-URLs (Storage-Links gehen), Bild-zu-Bild
-    - background="transparent": nur gpt-image-1 (bezahlt), PNG mit Alpha
+    - reference_image_urls: bis 16 https-Adressen (Abo-Weg höchstens 4). Private Storage-Datei: die signierte
+      Adresse aus assets_download unverändert übergeben (gilt ~15 min).
+    - background="transparent": PNG mit Alpha
     - private=True: Ergebnis vertraulich ablegen (anonym nicht abrufbar)
 
     Beispiel Rendering überarbeiten (Abo, Full-HD):

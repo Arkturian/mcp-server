@@ -48,8 +48,7 @@ def test_business_aufruf_mit_dem_schluessel_des_gateways(monkeypatch):
         gesehen.append(kw.get("headers"))
         return {}
     monkeypatch.setattr(server, "_fetch_json", _fetch)
-    monkeypatch.setattr(server, "BUSINESS_API_KEYS", {"kunde": "GATEWAY"})  # #5046
-    monkeypatch.setattr(auth, "current_caller_home_tenant", lambda: "kunde")
+    monkeypatch.setattr(server, "BUSINESS_API_KEY", "GATEWAY")
     asyncio.run(server.call_business_api("GET", "/api/v1/clients"))
     assert gesehen == [{"X-API-Key": "GATEWAY"}]
     assert "api_key" not in inspect.signature(server.call_business_api).parameters

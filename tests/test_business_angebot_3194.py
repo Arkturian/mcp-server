@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 for _k in ("ARKTURIAN_API_KEY", "ONEAL_STORAGE_API_KEY", "JWT_PUBLIC_KEY", "COMM_API_KEY"):
     os.environ.setdefault(_k, "test-only")
 
+import auth  # noqa: E402
 import server  # noqa: E402
 
 
@@ -57,7 +58,8 @@ def anfragen(monkeypatch):
         gesehen.append({"method": method, "url": url, **kw})
         return {"id": 77, "doc_type": "angebot", "status": "draft"}
     monkeypatch.setattr(server, "_fetch_json", _fetch)
-    monkeypatch.setattr(server, "BUSINESS_API_KEY", "GATEWAY")
+    monkeypatch.setattr(server, "BUSINESS_API_KEYS", {"kunde": "GATEWAY"})  # #5046
+    monkeypatch.setattr(auth, "current_caller_home_tenant", lambda: "kunde")
     monkeypatch.setattr(server, "BUSINESS_API_BASE", "https://business.test")
     return gesehen
 

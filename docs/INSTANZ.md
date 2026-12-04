@@ -242,6 +242,31 @@ Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung.
 - journald verwirft beim Start des Gateways viele Zeilen (siehe Mandanten-Schranke). Ein `grep -c` auf die Marke über einen Zeitraum ist nur eine Untergrenze.
 - Die Warnzeile erkennt Aufgaben-Abschnitte an ihren Attributen in der Antwort der content-api. Ein Abschnitt, dem die project-api diese Attribute nicht gesetzt hat, wird nicht gezählt.
 
+## Öffentlicher Weg einer Instanz: keine anonymen Ausnahmen (#5096)
+
+### Zweck
+Entfernte Knoten einer Instanz (etwa ein Laptop im LAN der Kundin) erreichen das Gateway über das Portal unter `/svc/mcp/` (cloud-api #5096, nginx). Am Ort lässt das Gateway einiges ohne Anmeldung zu (#2893): `PUBLIC_PATHS` (`/`, `/health`, `/.well-known/mcp.json`), GET auf `/.well-known/*` und den Handshake (`initialize`, `notifications/initialized`, `ping`). Von außen verriet das die Namen der Server, `serverInfo` und die Instructions der Instanz (Befund Cloud-Operator und P3-Cloud, 04.12.2026). nginx sperrt dort Anfragen ohne Bearer sowie `/` und `/health`. Ein erfundenes `Bearer x` kam aber am Handshake vorbei.
+
+### Regel
+- nginx setzt auf dem öffentlichen Weg fest `X-AgentOS-Weg: oeffentlich`. Ein Wert des Clients wird überschrieben.
+- Mit diesem Kopf (jeder Wert) gelten weder `PUBLIC_PATHS` noch das GET-Präfix `/.well-known/` noch `OHNE_ANMELDUNG`. Jede Anfrage außer `OPTIONS` braucht ein gültiges JWT mit Recht am Server: ohne Token 403 (GET 405), mit ungültigem 401, bei nicht prüfbaren Schlüsseln 503. Das gilt auch bei `AUTH_REQUIRE_JWT=false`.
+- Ohne den Kopf bleibt alles wie bisher: `require_health`, `mcp_katalog` und die Agenten am Ort gehen direkt auf `127.0.0.1:8080`.
+- Der Kopf macht nur strenger. Wer ihn selbst setzt, verliert nur die anonymen Wege.
+
+### Konfiguration
+Keine. Der Kopf kommt aus dem nginx-Block der cloud-api (`svc_weiterleitung.py`, `MCP_KOPF`).
+
+### Prüfen
+- `tests/test_oeffentlicher_weg_5096.py`.
+- Von außen: `POST /svc/mcp/<server>/` mit `initialize` und `Authorization: Bearer x` gibt 401, ohne Token 403.
+
+### Rückweg
+Revert. Dann gilt nur noch die Sperre in nginx: Ohne Bearer, für `/` und für `/health` bleibt es zu, nur der Handshake mit erfundenem Token wäre wieder offen. Zuletzt geprobt: noch nicht (mit dem Probe-Paar des Tages).
+
+### Bekannte Grenzen
+- Mit gültigem Token laufen `/health` und `/.well-known/…` über den öffentlichen Weg durch die normale Rechteprüfung (erster Pfadteil als Server), also meist 403. nginx lässt beide ohnehin nicht durch.
+- Ein Gateway ohne diese Fassung übergeht den Kopf. Dann ist nur der Handshake mit erfundenem Token offen.
+
 ## Rollout ohne Abriss: kein GET-Strom, Stopp mit Frist (#4646)
 
 ### Zweck

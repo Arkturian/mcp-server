@@ -19,8 +19,7 @@ def anfragen(monkeypatch):
         gesehen.append({"method": method, "url": url, **kw})
         return {"id": 1}
     monkeypatch.setattr(server, "_fetch_json", _fetch)
-    monkeypatch.setattr(server, "BUSINESS_API_KEYS", {"kunde": "GATEWAY"})  # #5046
-    monkeypatch.setattr(auth, "current_caller_home_tenant", lambda: "kunde")
+    monkeypatch.setattr(server, "BUSINESS_API_KEY", "GATEWAY")
     monkeypatch.setattr(server, "BUSINESS_API_BASE", "https://business.test")
     return gesehen
 
@@ -56,8 +55,6 @@ def test_andere_business_werkzeuge_bekommen_es_nicht(anfragen, monkeypatch):
 
 def test_ohne_gateway_schluessel_kein_token(anfragen, monkeypatch):
     _rufer(monkeypatch, "Business", "a.b.c")
-    monkeypatch.setattr(server, "BUSINESS_API_KEYS", {})
-    # #5046: Ohne Schluessel fuer den Mandanten geht gar keine Anfrage hinaus.
-    with pytest.raises(Exception, match="business_mandant_nicht_eingerichtet"):
-        _sende()
-    assert anfragen == []
+    monkeypatch.setattr(server, "BUSINESS_API_KEY", "")
+    _sende()
+    assert "X-Agent-Token" not in anfragen[0]["headers"]

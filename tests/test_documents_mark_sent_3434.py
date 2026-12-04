@@ -13,7 +13,6 @@ import pytest
 for _k in ("ARKTURIAN_API_KEY", "ONEAL_STORAGE_API_KEY", "JWT_PUBLIC_KEY", "COMM_API_KEY"):
     os.environ.setdefault(_k, "test-only")
 
-import auth  # noqa: E402
 import server  # noqa: E402
 
 
@@ -34,8 +33,7 @@ def business(monkeypatch):
         return echt(*a, **kw)
     monkeypatch.setattr(server.httpx, "AsyncClient", _client)
     monkeypatch.setattr(server, "BUSINESS_API_BASE", "https://business.invalid")
-    monkeypatch.setattr(server, "BUSINESS_API_KEYS", {"kunde": "gateway-schluessel"})  # #5046
-    monkeypatch.setattr(auth, "current_caller_home_tenant", lambda: "kunde")
+    monkeypatch.setattr(server, "BUSINESS_API_KEY", "gateway-schluessel")
     return gesehen, antwort
 
 

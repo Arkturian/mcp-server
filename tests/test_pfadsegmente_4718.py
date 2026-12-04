@@ -105,6 +105,16 @@ class _ZuVieleAufrufe(BaseException):
     """Das Werkzeug ruft den Zieldienst oefter als MAX_AUFRUFE; die Pruefung bricht ab."""
 
 
+def _schluessel():
+    """#5042: Dienstschluessel, die ein Werkzeug vor dem Aufruf prueft (etwa `COMM_API_KEY` in `*_ask_human`), sind
+    Modulkonstanten von `server`, gelesen beim ERSTEN Import. Wer `server` zuerst laedt, bestimmt sie: In einem
+    nackten `pytest` sind das die Testdateien im Wurzelordner, die COMM_API_KEY nicht setzen, und `*_ask_human`
+    brach dann vor jedem Aufruf ab ("kein Aufruf eines Zieldienstes"). Der Test setzt die Schluessel, die er
+    braucht, deshalb selbst, nur fuer die Dauer des Aufrufs und nur, wo sie leer sind."""
+    return {n: "test-only" for n in dir(server)
+            if n.endswith("_API_KEY") and isinstance(getattr(server, n), str) and not getattr(server, n)}
+
+
 def _aufrufen(name, werte, antwort=None):
     """Werkzeug `name` mit `werte` ausfuehren; liefert alle Pfade, die an einen Zieldienst gingen."""
     fn = getattr(server, name)
@@ -129,7 +139,7 @@ def _aufrufen(name, werte, antwort=None):
     namen = [n for n in dir(server) if n.startswith("call_") and "api" in n and callable(getattr(server, n))]
     t = (auth._current_agent_name.set("Cloud-worker2"), auth._current_is_agent.set(True))
     try:
-        with patch.multiple(server, **{n: attrappe for n in namen}):
+        with patch.multiple(server, **{n: attrappe for n in namen}, **_schluessel()):
             try:
                 asyncio.run(asyncio.wait_for(fn(**kw), timeout=5))
             except _ZuVieleAufrufe:
@@ -205,3 +215,13 @@ def test_attachment_id_prueft_das_werkzeug_selbst():
         auth._current_agent_name.reset(t[0])
         auth._current_is_agent.reset(t[1])
     assert pfade == [] and out[0]["error"] == "invalid_attachment_id"
+
+
+@pytest.mark.parametrize("name", ["comm_ask_human", "codepilot_ask_human"])
+def test_schluessel_kommen_vom_test_nicht_vom_import(name, monkeypatch):
+    """#5042: Auch wenn `server` ohne COMM_API_KEY importiert wurde (nacktes `pytest`, Wurzel-Testdateien zuerst),
+    erreicht das Werkzeug die Attrappe. Vorher: `COMM_API_KEY not configured`, kein Aufruf."""
+    monkeypatch.setattr(server, "COMM_API_KEY", "")
+    pfade = _aufrufen(name, {})
+    assert pfade, f"{name}: kein Aufruf eines Zieldienstes"
+    assert server.COMM_API_KEY == "", "der Test stellt den Schluessel nach dem Aufruf wieder her"

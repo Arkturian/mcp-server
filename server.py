@@ -7847,7 +7847,9 @@ async def ai_transcribe_audio(
       route="auto" (Vorgabe) nimmt es für kleine gpt-image-Aufträge (Kante <= 1536, <= 1024x1536, ohne
       Referenzbilder). Ohne Abo geht route="auto" direkt über die API.
       model="codex-imagegen" oder route="subscription" erzwingen das Abo und scheitern ohne Abo mit Fehler.
-    - API (OpenAI-Schlüssel der Instanz, je Bild bezahlt): route="api", große Formate, 2K/4K, Transparenz,
+      Scheitert unter route="auto" das Abo, geht es nur mit confirm_api_billing=True bezahlt weiter, sonst kommt
+      ein Fehler mit routed_via=subscription.
+    - API (OpenAI-Schlüssel der Instanz, je Bild bezahlt): route="api", große Formate, 2K/4K,
       Referenzbilder unter route="auto".
 
     Kostenbremse: confirm_api_billing=True ist für JEDES bezahlte Bild Pflicht (OpenAI und MiniMax).

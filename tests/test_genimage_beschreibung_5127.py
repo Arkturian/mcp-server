@@ -33,6 +33,13 @@ def test_auto_nennt_die_bedingung_des_abos():
     assert 'route="auto"' in text and "ChatGPT-Abo angemeldet" in text
 
 
+def test_transparenz_nicht_nur_ueber_die_api():
+    """T1 (Cloud-worker2 42737dcd): _abo_geeignet prueft background nicht, ein kleiner transparenter Auftrag laeuft
+    unter auto ueber das Abo. T2: Scheitert das Abo unter auto, geht es nur mit dem Flag bezahlt weiter."""
+    text = _beschreibung()
+    assert "Transparenz" not in text and "routed_via=subscription" in text
+
+
 def test_rueckgabe_und_private_vorlagen():
     text = _beschreibung()
     assert "routed_via" in text and "assets_download" in text

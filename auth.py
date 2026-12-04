@@ -20,7 +20,9 @@ Configuration:
                         auf arkturian http://localhost:8050.
   MCP_JWT_STATE_DIR   — Widerrufszustand des Pruefmoduls (Vorgabe /var/lib/mcp-server/agentos_jwt,
                         0700/0600). Pflicht, weil Agenten- und Dienst-Tokens angenommen werden.
-  AUTH_REQUIRE_JWT    — If "true", reject requests without JWT (default: "true", fail-closed)
+  AUTH_REQUIRE_JWT    — If "true", reject requests without JWT (default: "true", fail-closed).
+                        Mit dem Kopf X-AgentOS-Weg (oeffentlicher Weg /svc/mcp/, #5096) gilt der strenge
+                        Modus immer, ohne Ausnahmen fuer PUBLIC_PATHS und den Handshake.
   MCP_ERLAUBTE_AUD    — OAuth-Zielgruppen (genaue client_ids, kommagetrennt), die das
                         Gateway als oauth_access annimmt (#2976, #3161). Jedes andere aud gibt
                         401, auch bei leerer Liste: dann gelten nur Tokens ohne aud.
@@ -252,6 +254,19 @@ if os.getenv("MCP_DOCS", "aus").strip().lower() in ("an", "1", "true", "yes"):
 # Alles andere -- tools/list, resources/*, prompts/*, andere HTTP-Verben,
 # Rumpf ohne JSON -- braucht ein gueltiges JWT mit Recht am Server.
 OHNE_ANMELDUNG = {"initialize", "notifications/initialized", "ping"}
+
+# #5096 (Befund Cloud-Operator 04.12., CW2 S1): Kopf, den nginx auf dem oeffentlichen Weg /svc/mcp/ einer Instanz
+# fest setzt (`proxy_set_header X-AgentOS-Weg oeffentlich;`, ein Wert des Clients wird ueberschrieben). Mit ihm gelten
+# weder PUBLIC_PATHS noch das GET-Praefix /.well-known/ noch OHNE_ANMELDUNG, und der strenge Modus gilt unabhaengig
+# von AUTH_REQUIRE_JWT: Von aussen braucht jede Anfrage ausser OPTIONS ein gueltiges JWT. Ohne den Kopf (direkt auf
+# 127.0.0.1:8080: require_health, mcp_katalog, Agenten am Ort) bleibt alles wie bisher. Jeder Wert zaehlt: der Kopf
+# macht nur strenger, wer ihn selbst setzt, verliert nur die anonymen Wege.
+OEFFENTLICH_KOPF = "x-agentos-weg"
+
+
+def oeffentlicher_weg(request) -> bool:
+    """Kam die Anfrage ueber den oeffentlichen Weg der Instanz (#5096)?"""
+    return OEFFENTLICH_KOPF in request.headers
 
 
 # ──────────────────────────────────────────────────────────────
@@ -907,8 +922,10 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         # Skip auth for public paths
         pfad = request.url.path
-        if pfad in PUBLIC_PATHS or (request.method == "GET" and pfad.startswith("/.well-known/")) \
-                or request.method == "OPTIONS":
+        oeffentlich = oeffentlicher_weg(request)
+        streng = AUTH_REQUIRE_JWT or oeffentlich
+        if request.method == "OPTIONS" or (not oeffentlich and (
+                pfad in PUBLIC_PATHS or (request.method == "GET" and pfad.startswith("/.well-known/")))):
             request.state.agent = AgentContext()
             return await call_next(request)
 
@@ -947,7 +964,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 return JSONResponse({"jsonrpc": "2.0",
                                      "id": _koerper.get("id") if isinstance(_koerper, dict) else None,
                                      "error": {"code": -32602, "message": _grund}}, status_code=400)
-        if request.method == "POST" and methoden and all(m in OHNE_ANMELDUNG for m in methoden):
+        if not oeffentlich and request.method == "POST" and methoden and all(m in OHNE_ANMELDUNG for m in methoden):
             request.state.agent = AgentContext()
             return await call_next(request)
 
@@ -958,7 +975,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             token = auth_header[7:]
 
         if not token:
-            if AUTH_REQUIRE_JWT:
+            if streng:
                 if request.method == "GET":
                     return JSONResponse({"error": "Method Not Allowed"}, status_code=405)
                 return JSONResponse(
@@ -995,7 +1012,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             # Schluessel oder Widerrufsstand fehlen (auth-api nicht erreichbar):
             # im strikten Modus 503, sonst wie bisher anonym (Uebergangsmodus).
             logger.error("JWT nicht pruefbar: %s", type(e).__name__)
-            if AUTH_REQUIRE_JWT:
+            if streng:
                 return JSONResponse({"error": "Auth service unavailable",
                                      "reason": type(e).__name__}, status_code=503)
             request.state.agent = AgentContext()

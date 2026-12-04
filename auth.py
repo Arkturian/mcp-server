@@ -619,7 +619,9 @@ def _stufen_fuer(mcp_server: str, tool_name: str) -> list[str]:
 # fuer die Agenten des Mandanten lesser gelten (Alex 27.11.), die Rolle customer-agent traegt aber
 # mcp:cloud:* auch in anderen Mandanten. Form "server:werkzeug", kommagetrennt; MCP_NUR_AUSDRUECKLICH
 # ersetzt die Vorgabe (leer setzen schaltet sie ab).
-_NUR_AUSDRUECKLICH_VORGABE = "cloud:session_rename"
+# business:tenant_update (#5095) aendert u. a. die Bankverbindung auf allen Rechnungen eines
+# Mandanten. Ein Platzhalter-Recht wie mcp:business:* soll das nicht nebenbei mitbringen.
+_NUR_AUSDRUECKLICH_VORGABE = "cloud:session_rename,business:tenant_update"
 NUR_AUSDRUECKLICH_WERKZEUGE: set[tuple[str, str]] = {
     (t.split(":", 1)[0].strip().lower(), t.split(":", 1)[1].strip())
     for t in os.getenv("MCP_NUR_AUSDRUECKLICH", _NUR_AUSDRUECKLICH_VORGABE).split(",")

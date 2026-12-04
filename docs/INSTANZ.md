@@ -127,7 +127,8 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 - Code: `git revert` des Commits, dann `./devops release`. Der alte Stand liest `BUSINESS_API_KEY`. Die Variable bleibt
   deshalb neben `BUSINESS_API_KEYS` stehen, bis der Rückweg geprobt ist.
 - Daten sind nicht betroffen.
-- **Zuletzt geprobt am:** noch nicht (folgt mit dem Release von #5046).
+- **Zuletzt geprobt am:** 04.12.2026, Probe-Paar mcp-server durch Cloud-worker (PR #111 zurück, PR #112 vor,
+  Health beide Male grün).
 
 ### Bekannte Grenzen
 
@@ -135,6 +136,27 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
   `business_mandant_nicht_eingerichtet`.
 - Zwei Mandanten mit demselben Schlüssel teilen sich eine Buchhaltung. Der Gateway warnt davor nicht.
 - Eine Änderung an `BUSINESS_API_KEYS` wirkt erst nach einem Neustart.
+
+### Firmendaten des Mandanten (#5095)
+
+- **Zweck:** Eine Instanz mit eigener business-api pflegt ihre Firmendaten selbst: Firmenwortlaut, Anschrift,
+  UID, Firmenbuch, Bank, Steuersatz, Präfixe und Startnummern der Belege. Felder und Regeln stehen in
+  `business-api/docs/INSTANZ.md`, Abschnitt 7.
+- **Werkzeuge:**
+  - `business.tenant_get` ruft `GET /api/v1/tenants/me`.
+  - `business.tenant_update` ruft `PATCH /api/v1/tenants/me` und schickt nur die genannten Felder. Ohne Feld geht
+    keine Anfrage hinaus.
+  - Beide nehmen den Schlüssel des eigenen Mandanten aus `BUSINESS_API_KEYS`.
+- **Recht:** `tenant_update` ändert auch die Bankverbindung auf allen Rechnungen. Deshalb steht
+  `business:tenant_update` in der Vorgabe von `MCP_NUR_AUSDRUECKLICH`: Nur das wörtliche Recht
+  `mcp:business:tenant_update` öffnet es, `mcp:business:*`, `mcp:*` und `*` nicht. Wer `MCP_NUR_AUSDRUECKLICH`
+  setzt, ersetzt die Vorgabe und muss den Eintrag mitnehmen. `tenant_get` öffnet wie jedes Werkzeug auch der
+  Platzhalter.
+- **Prüfen:** Tests in `tests/test_business_firmendaten_5095.py` (Pfad und Schlüssel, nur genannte Felder, Gateway
+  mit Platzhalter gesperrt, mit ausdrücklichem Recht offen). Am Kern: `business.tenant_get` als Business liefert
+  den Mandanten `arkturian`.
+- **Rückweg:** `git revert` des Commits, dann `./devops release`. Daten sind nicht betroffen. Zuletzt geprobt am:
+  noch nicht.
 
 ## Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12)
 

@@ -9251,9 +9251,81 @@ Use clients_list() to get current list with IDs.
 - documents_send() uses the client's email by default. Override with recipient_email param.
 - documents_regenerate_pdf() after template changes to update existing PDFs.
 - dashboard_summary() gives a quick financial overview.
+- tenant_get() shows your own company data; tenant_update() changes it (explicit right, bank data only on the owner's instruction).
 - All monetary amounts are in EUR.
 - Dates use YYYY-MM-DD format.
 """
+
+
+# --- Firmendaten des Mandanten (#5095) ---
+
+
+@business_mcp.tool(
+    name="tenant_get",
+    description=(
+        "Read the company data of your own business tenant: name (printed as sender on every "
+        "document), address, UID, Firmenbuch (number, court), bank, VAT settings, number prefixes "
+        "and the next running numbers."
+    ),
+)
+async def business_tenant_get() -> Dict[str, Any]:
+    return await call_business_api("GET", "/api/v1/tenants/me")
+
+
+@business_mcp.tool(
+    name="tenant_update",
+    description=(
+        "Change the company data of your own business tenant. Pass only the fields to change. "
+        "name is the legal company name printed as sender; city is also printed as seat (Sitz). "
+        "firmenbuch_nummer/firmenbuch_gericht and uid_number are printed in the footer of every "
+        "document unless is_kleinunternehmer is true. Prefixes: letters, digits, '-', max 12. "
+        "next_*_number can only go up (422 startnummer_zu_klein), use it to continue an existing "
+        "number range. Bank data changes what customers pay to: only on the owner's instruction. "
+        "Needs the explicit right mcp:business:tenant_update."
+    ),
+)
+async def business_tenant_update(
+    name: Optional[str] = None,
+    company: Optional[str] = None,
+    address: Optional[str] = None,
+    zip: Optional[str] = None,
+    city: Optional[str] = None,
+    country: Optional[str] = None,
+    uid_number: Optional[str] = None,
+    firmenbuch_nummer: Optional[str] = None,
+    firmenbuch_gericht: Optional[str] = None,
+    email: Optional[str] = None,
+    phone: Optional[str] = None,
+    bank_name: Optional[str] = None,
+    bank_iban: Optional[str] = None,
+    bank_bic: Optional[str] = None,
+    default_vat_rate: Optional[float] = None,
+    is_kleinunternehmer: Optional[bool] = None,
+    invoice_prefix: Optional[str] = None,
+    angebot_prefix: Optional[str] = None,
+    honorarnote_prefix: Optional[str] = None,
+    proposal_prefix: Optional[str] = None,
+    next_invoice_number: Optional[int] = None,
+    next_angebot_number: Optional[int] = None,
+    next_honorarnote_number: Optional[int] = None,
+    next_proposal_number: Optional[int] = None,
+) -> Dict[str, Any]:
+    felder = {
+        "name": name, "company": company, "address": address, "zip": zip, "city": city,
+        "country": country, "uid_number": uid_number, "firmenbuch_nummer": firmenbuch_nummer,
+        "firmenbuch_gericht": firmenbuch_gericht, "email": email, "phone": phone,
+        "bank_name": bank_name, "bank_iban": bank_iban, "bank_bic": bank_bic,
+        "default_vat_rate": default_vat_rate, "is_kleinunternehmer": is_kleinunternehmer,
+        "invoice_prefix": invoice_prefix, "angebot_prefix": angebot_prefix,
+        "honorarnote_prefix": honorarnote_prefix, "proposal_prefix": proposal_prefix,
+        "next_invoice_number": next_invoice_number, "next_angebot_number": next_angebot_number,
+        "next_honorarnote_number": next_honorarnote_number,
+        "next_proposal_number": next_proposal_number,
+    }
+    body = {k: v for k, v in felder.items() if v is not None}
+    if not body:
+        raise ValueError("tenant_update: kein Feld angegeben")
+    return await call_business_api("PATCH", "/api/v1/tenants/me", json_body=body)
 
 
 # --- Dashboard ---

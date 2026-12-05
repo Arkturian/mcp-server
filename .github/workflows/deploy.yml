@@ -49,7 +49,7 @@ jobs:
       - name: Build-Probe (venv + Compile)
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/pip install -q -r requirements.txt -c constraints.txt   # #5140: Fassungen wie am Kern
           .venv/bin/python -m py_compile auth.py server.py
 
       - name: Guard - private DEPLOY_HOST braucht self-hosted Runner
@@ -107,7 +107,8 @@ jobs:
               source venv/bin/activate
             fi
             pip install --upgrade pip --quiet
-            pip install -r requirements.txt --quiet
+            # #5140: dieselben Fassungen, die die CI geprueft hat (constraints.txt)
+            pip install -r requirements.txt -c constraints.txt --quiet
 
             # Restart service
             echo "Restarting $SERVICE_NAME service..."

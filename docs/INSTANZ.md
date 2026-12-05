@@ -6,6 +6,30 @@ Muster: `docs/INSTANZ.md` der project-api und der Config-API.
 **Stand:** Bisher beschreibt das Dokument nur die Mandanten-Schranke (#4378). Die übrigen Teile des Gateways (Rechte,
 Durchreichen, Werkzeuge der einzelnen Server) kommen nach und nach dazu.
 
+## Paketfassungen festgelegt (#5140)
+
+### Zweck
+
+`constraints.txt` nennt die Fassungen, die am Kern laufen (`/var/www/mcp.arkturian.com/.venv`, Python 3.11.9, `pip freeze` vom 05.12.2026). Dev-CI (`dev.yml`), Build-Probe und Deploy (`deploy.yml`) installieren mit `-r requirements.txt -c constraints.txt`. Die CI prüft damit genau den Stand, der ausgerollt wird. Vorher zog jeder CI-Lauf die neuesten Fassungen; seit `opentelemetry-api` 1.46.0 warf fastapi 0.165.1 beim Anfragen `TypeError`, und die CI war rot, unabhängig vom Code.
+
+### Konfiguration
+
+Keine Werte. Die Datei liegt im Repo.
+
+### Einrichten und Anheben
+
+- Am Kern ändert der Deploy nichts, solange `.venv` die Fassungen schon hat.
+- Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben, im selben Commit. Nie die Datei allein anheben.
+- Kundeninstanzen: Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway noch ohne diese Datei und pinnt `mcp==1.27.1`, der Kern läuft mit 1.21.0. Den Abgleich klärt #5165.
+
+### Prüfen
+
+Dev-CI grün mit den Fassungen aus `constraints.txt`; im Lauf stehen fastapi 0.121.0 und kein `opentelemetry-api`.
+
+### Rückweg
+
+Revert, danach wieder freie Fassungen in CI und Deploy.
+
 ## Mandanten-Schranke (#4378)
 
 ### Zweck

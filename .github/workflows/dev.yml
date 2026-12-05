@@ -19,7 +19,8 @@ jobs:
       - name: Install dependencies
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -r requirements.txt pytest
+          # #5140: Fassungen wie am Kern (constraints.txt), sonst zieht jeder Lauf die neuesten.
+          .venv/bin/pip install -r requirements.txt -c constraints.txt pytest
 
       - name: Syntax check
         run: .venv/bin/python -m py_compile server.py

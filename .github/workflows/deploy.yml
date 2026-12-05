@@ -49,7 +49,7 @@ jobs:
       - name: Build-Probe (venv + Compile)
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/pip install -q -r requirements.txt -c constraints.txt   # #5140: Fassungen wie am Kern
           .venv/bin/python -m py_compile auth.py server.py
 
       - name: Guard - private DEPLOY_HOST braucht self-hosted Runner
@@ -97,17 +97,20 @@ jobs:
 
             # Install/update Python dependencies
             echo "Installing dependencies..."
-            if [ -f "venv/bin/activate" ]; then
-              source venv/bin/activate
-            elif [ -f ".venv/bin/activate" ]; then
+            # #5140 (Cloud-worker2 H1): zuerst .venv -- daraus startet mcp-server.service. Am Kern liegt daneben ein
+            # leerer Ordner venv/; bekaeme er je ein bin/activate, installierte der Deploy sonst am Dienst vorbei.
+            if [ -f ".venv/bin/activate" ]; then
               source .venv/bin/activate
+            elif [ -f "venv/bin/activate" ]; then
+              source venv/bin/activate
             else
               echo "No virtualenv found, creating one..."
               python3 -m venv venv
               source venv/bin/activate
             fi
             pip install --upgrade pip --quiet
-            pip install -r requirements.txt --quiet
+            # #5140: dieselben Fassungen, die die CI geprueft hat (constraints.txt)
+            pip install -r requirements.txt -c constraints.txt --quiet
 
             # Restart service
             echo "Restarting $SERVICE_NAME service..."

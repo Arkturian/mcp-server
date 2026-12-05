@@ -135,6 +135,12 @@ jobs:
               exit 1
             fi
 
+            # #5168: dieselbe Anfrage wie ein Agent, ueber nginx und den oeffentlichen Namen. Health fragt localhost
+            # und sieht die Host-Pruefung von mcp >= 1.24 nicht (05.12.2026: 421 fuer jeden Aufruf bei Health 200,
+            # am Hub fehlte MCP_ALLOWED_HOSTS). Rot heisst: der neue Stand laeuft schon, Rueckweg sofort fahren
+            # (docs/INSTANZ.md, Abschnitt #5168).
+            bash "$DEPLOY_PATH/scripts/oeffentlich_pruefen.sh" "https://mcp.arkturian.com/cloud/"
+
             echo "Deployment completed!"
 
       - name: Notify on success

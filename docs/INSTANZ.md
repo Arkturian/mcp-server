@@ -20,7 +20,7 @@ Keine Werte. Die Datei liegt im Repo.
 
 - Am Kern ändert der Deploy nichts, solange `.venv` die Fassungen schon hat.
 - Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben, im selben Commit. Nie die Datei allein anheben.
-- mcp: 1.27.1 auf Kern und Kundeninstanzen (#5165). Die übrigen Fassungen erfüllen alle Untergrenzen von mcp 1.27.1 schon. Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway mit dieser Datei; der Kundenlauf zieht weiter `mcp==1.27.1` nach, passend dazu.
+- Kundeninstanzen: Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway noch ohne diese Datei und pinnt `mcp==1.27.1`, der Kern läuft mit 1.21.0. Den Abgleich klärt #5165.
 
 ### Prüfen
 

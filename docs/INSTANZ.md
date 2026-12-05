@@ -20,7 +20,7 @@ Keine Werte. Die Datei liegt im Repo.
 
 - Am Kern ändert der Deploy nichts, solange `.venv` die Fassungen schon hat.
 - Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben, im selben Commit. Nie die Datei allein anheben.
-- mcp: 1.27.1 auf Kern und Kundeninstanzen (#5165). Die übrigen Fassungen erfüllen alle Untergrenzen von mcp 1.27.1 schon. Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway mit dieser Datei; der Kundenlauf zieht weiter `mcp==1.27.1` nach, passend dazu.
+- mcp: 1.27.1 auf Kern und Kundeninstanzen (#5165). Am Kern braucht 1.27.1 `MCP_ALLOWED_HOSTS` (#5168, Abschnitt unten). Die übrigen Fassungen erfüllen alle Untergrenzen von mcp 1.27.1 schon. Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway mit dieser Datei; der Kundenlauf zieht weiter `mcp==1.27.1` nach, passend dazu.
 
 ### Prüfen
 
@@ -29,6 +29,42 @@ Dev-CI grün mit den Fassungen aus `constraints.txt`; im Lauf stehen fastapi 0.1
 ### Rückweg
 
 Revert, danach wieder freie Fassungen in CI und Deploy.
+
+## Host-Prüfung am öffentlichen Namen (#5168)
+
+### Zweck
+
+Ab mcp 1.24 schaltet FastMCP den Schutz gegen DNS-Rebinding selbst ein, sobald der Server auf 127.0.0.1 lauscht, und lässt dann nur localhost als `Host` zu. Am Hub reicht nginx `Host $host` durch (`mcp.arkturian.com`). Ohne Freigabe bekommt dort jeder MCP-Aufruf 421 „Invalid Host header“, während Health (localhost) 200 meldet. So geschehen am 05.12.2026, 17:05:52Z–17:13:57Z mit Unterbrechung, beim ersten Ausrollen von mcp 1.27.1.
+
+`MCP_ALLOWED_HOSTS` gibt die öffentlichen Namen frei, der Schutz bleibt an (`server.py` `_transport_security`). Der Deploy prüft danach den öffentlichen Namen (`scripts/oeffentlich_pruefen.sh`).
+
+### Konfiguration
+
+| Wert | Quelle | Ohne Wert |
+|---|---|---|
+| `MCP_ALLOWED_HOSTS` | Umgebung des Prozesses. Am Hub `/etc/mcp-server/mcp-server.env` (systemd, pflegt Cloud), Wert `mcp.arkturian.com`, gesetzt am 05.12.2026 um 17:17:19Z. Kundeninstanzen setzen ihn nicht: Ihr nginx gibt keinen `Host $host` weiter (cloud-api Bootstrap, CW2 N1). | Schutz nur für localhost (ab mcp 1.24); das Journal warnt beim Start „MCP_ALLOWED_HOSTS ist nicht gesetzt“ |
+
+Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt `transport_security` selbst).
+
+### Einrichten
+
+- Neuer öffentlicher Name für das Gateway: zuerst in `MCP_ALLOWED_HOSTS` (Komma-Liste), Dienst neu starten, dann den vhost umstellen.
+- Der Deploy (`deploy.yml`) ruft nach dem Health-Check `scripts/oeffentlich_pruefen.sh https://mcp.arkturian.com/cloud/`: ein anonymer JSON-RPC-`ping`, nur 2xx gilt. Bei 421 oder bei „Invalid Host/Origin header“ wird der Deploy rot.
+
+### Prüfen
+
+- `bash scripts/oeffentlich_pruefen.sh https://mcp.arkturian.com/cloud/` → `200`, Exit 0.
+- Journal seit dem Neustart ohne `Invalid Host header`, `Invalid Origin header` und ohne die Warnung zu `MCP_ALLOWED_HOSTS`.
+
+### Rückweg
+
+- Wert: Zeile aus der Env-Datei entfernen (Backup `mcp-server.env.vor-5168-20261205T171719Z`), Dienst neu starten.
+- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 05.12.2026 um 17:13:57Z** (eccf0df → a77430c, Lauf 47546530437; Health 200, öffentlicher POST 200).
+
+### Bekannte Grenzen
+
+- Mit dem Schutz bekommen Anfragen mit einem `Origin`-Kopf, der nicht in der Liste steht, 403 „Invalid Origin header“, also Aufrufe direkt aus einem Browser. Erlaubt sind `https://<name>` und localhost.
+- Ein roter Deploy rollt nicht selbst zurück. Der neue Stand läuft dann schon, der Rückweg oben ist von Hand zu fahren.
 
 ## Mandanten-Schranke (#4378)
 

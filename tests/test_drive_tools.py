@@ -206,6 +206,16 @@ class DriveServerTests(unittest.TestCase):
         self.assertEqual(server.DRIVE_API_BASE, "")
         self.assertEqual(server.drive_klient._basis, "")
 
+    def test_server_kopf_ohne_jwt_wirft(self):
+        """H3: Ohne JWT des Aufrufers (kein Anfrage-Kontext) gibt es keinen Kopf und damit keinen Aufruf."""
+        import os
+        for k in ("ARKTURIAN_API_KEY", "ONEAL_STORAGE_API_KEY", "JWT_PUBLIC_KEY", "COMM_API_KEY"):
+            os.environ.setdefault(k, "test-only")
+        import server
+        with self.assertRaises(ValueError) as f:
+            server._drive_headers()
+        self.assertIn("drive_requires_caller", str(f.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

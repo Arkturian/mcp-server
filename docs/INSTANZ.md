@@ -283,16 +283,23 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server. Agenten se
 - `kanal_liste` mit dem Ausweis eines Agenten gibt dessen Kanäle zurück (bzw. 404 `menschen_chat_aus`, wenn Chat auf der Instanz aus ist).
 - Ohne Agenten-Ausweis bricht das Werkzeug mit `kanal_requires_caller` ab, und es geht keine Anfrage hinaus.
 - `kanal_kontext` mit dem Ausweis eines Mitglieds liefert `kanal`, `nachrichten`, `faeden` und `offen`; als Nichtmitglied kommt 404 `kanal_unbekannt` unverändert zurück.
-- Am Hub zählt `mcp-werkzeuge-zaehlen` nach dem Release von P3 zwei Werkzeuge mehr als davor.
+- Am Hub listet der Server `content` über den MCP-Weg (`tools/list` mit dem Ausweis eines Agenten) nach dem Release von P3 zwei Werkzeuge mehr als davor (06.12.2026: 83 auf c40b217, 85 auf 1224ac4). `mcp-werkzeuge-zaehlen` zählt dagegen Sitzungen ohne Werkzeuge, nicht Werkzeuge.
 
 ### Rückweg
 Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen.
+
+`kanal_kontext` und `akte_abschnitt_anlegen` (6957/P3): Release `1224ac4` mit Probe-Paar am 06.12.2026, von Cloud-worker selbst gefahren:
+- vor 12:25:56Z (Lauf 47648866700, Push auf main);
+- zurück auf `c40b217` 12:28:11Z (Lauf 47649345884, `workflow_dispatch`): 83 Werkzeuge am Server `content`, beide neuen fehlten;
+- wieder vor 12:29:22Z (Lauf 47649450598): 85 Werkzeuge, beide da, als Nichtmitglied je 404 `kanal_unbekannt`.
+
+Je Schritt Health beim ersten Versuch und öffentliche Probe 200.
 
 ### Bekannte Grenzen
 - Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
 - Das Werkzeug prüft vorher nur die festen Werte (`stufe`, `limit`, ein Anker), den Rest die content-api.
 - Kennungen werden als ein Pfadsegment kodiert. Punkt-Segmente weist `_fetch_json` vor dem Senden ab.
-- `akte_abschnitt_anlegen` nimmt den Pfad aus dem Code der content-api (`/kanal-akte/{id}/abschnitte`), nicht den aus dem Spezifikationstext (`/kanaele/{id}/akte/abschnitte`). Ändert die content-api den Pfad, muss das Werkzeug mit.
+- `akte_abschnitt_anlegen` nimmt den Pfad aus dem Code der content-api (`/kanal-akte/{id}/abschnitte`), nicht den aus dem Spezifikationstext (`/kanaele/{id}/akte/abschnitte`). Es gilt der Chat-Vertrag 6737 §16: Abschnitte schreibt nur der Hauptprozess der content-api. Ändert die content-api den Pfad, muss das Werkzeug mit.
 - `als_gelesen` von `kanal_kontext` ist am Dienst Vorgabe true: Der Lesestand rückt vor. Wer nur schauen will, setzt false.
 - Woher die Kennungen für `beteiligte` kommen, steht in der Beschreibung (Feld `autor` einer Nachricht). Ein eigenes Werkzeug für die Mitgliederliste gibt es nicht.
 
@@ -708,3 +715,23 @@ Revert und Release, keine Daten. Der Werkzeugtext nennt die Methode dann nicht m
 
 ### Bekannte Grenzen
 Auf einer Instanz, deren cloud-api #4947 noch nicht hat, nennt der Text eine Methode, die mit 422 `methode` endet. Ausgerollt wird deshalb nach der cloud-api.
+
+## Gmail-Regeln (#5239)
+
+### Zweck
+Werkzeuge `gmail_rules`, `gmail_rule_create`, `gmail_rule_delete`, `gmail_labels`, `gmail_label_create` und `gmail_cleanup`
+im comm-Server. Sie reichen nur an comm-api weiter (`/api/v1/gmail/<quelle>/regeln|labels|bereinigen`).
+
+### Konfiguration
+Nichts im mcp-server. Ob eine Quelle Regeln hat (`regeln: true`) und wer sie nutzen darf (Besitzer bzw. Agent eines Besitzers
+mit `comm:gmail:regeln`), entscheidet comm-api (siehe dort docs/INSTANZ.md, #5239).
+
+### Prüfen
+`tests/test_comm_gmail_regeln_5239.py` prüft Pfad und Rumpf je Werkzeug. Live: `gmail_rules(source)` antwortet mit der
+Filterliste oder mit 403/409 von comm-api.
+
+### Rückweg
+`git revert` und Release. comm-api bleibt erreichbar, nur die Werkzeuge fehlen dann.
+
+### Bekannte Grenzen
+`gmail_cleanup` zählt in der Vorgabe nur (`probe=true`). Kein Weiterleiten, kein endgültiges Löschen (Grenzen in comm-api).

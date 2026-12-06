@@ -10233,6 +10233,7 @@ Used by Business API for document delivery, and directly for notifications.
 - gmail_latest(source, query) — Most recent email
 - gmail_send(source, to, subject, body) — Send email via Gmail
 - gmail_mark_read(source, message_id) — Mark as read
+- gmail_rules / gmail_rule_create / gmail_rule_delete / gmail_labels / gmail_label_create / gmail_cleanup — Gmail-Regeln und Aufräumen (#5239, nur Quellen mit `regeln: true`)
 - gmail_mark_unread(source, message_id) — Mark as unread
 
 ### Info
@@ -12095,6 +12096,95 @@ async def comm_gmail_mark_read(source: str, message_id: str) -> Dict[str, Any]:
 )
 async def comm_gmail_mark_unread(source: str, message_id: str) -> Dict[str, Any]:
     return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/mark-unread/{_seg(message_id)}")
+
+
+# ---------------------------------------------------------------------------
+# Gmail-Regeln (#5239): Filter, Labels und Aufräumen. Nur Quellen mit
+# `regeln: true`; Zugang prüft comm-api (Besitzer bzw. Agent eines
+# Besitzers mit `comm:gmail:regeln`).
+# ---------------------------------------------------------------------------
+
+_REGELN_DOC = (
+    "Nur für Gmail-Quellen mit eingeschalteten Regeln. Erlaubt: der Besitzer "
+    "selbst oder ein Agent eines Besitzers mit dem Recht comm:gmail:regeln. "
+    "403 regeln_nicht_eingeschaltet / scope_missing / nicht_besitzer: nicht "
+    "umgehen. 409 regeln_neu_verbinden: das Postfach braucht einmal einen neuen "
+    "Anmeldelink (Comm)."
+)
+
+
+@comm_mcp.tool(
+    name="gmail_labels",
+    description="List the Gmail labels of a source: [{id, name, type}]. " + _REGELN_DOC,
+)
+async def comm_gmail_labels(source: str) -> Any:
+    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/labels")
+
+
+@comm_mcp.tool(
+    name="gmail_label_create",
+    description="Create a Gmail label (or return the existing one with that name): "
+                "{id, name, neu}. " + _REGELN_DOC,
+)
+async def comm_gmail_label_create(source: str, name: str) -> Dict[str, Any]:
+    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/labels", json_body={"name": name})
+
+
+@comm_mcp.tool(
+    name="gmail_rules",
+    description="List the Gmail filters (rules) of a source as Gmail returns them: "
+                "[{id, criteria, action}]. " + _REGELN_DOC,
+)
+async def comm_gmail_rules(source: str) -> Any:
+    return await call_comm_api("GET", f"/api/v1/gmail/{_seg(source)}/regeln")
+
+
+@comm_mcp.tool(
+    name="gmail_rule_create",
+    description=(
+        "Create a Gmail filter. Gmail applies it to NEW mail itself. "
+        "kriterien: any of from, to, subject, query (Gmail search syntax), "
+        "negatedQuery, hasAttachment, excludeChats, size, sizeComparison. "
+        "aktion: addLabelIds and/or removeLabelIds (label ids from gmail_labels; "
+        "system ids INBOX, UNREAD, TRASH, SPAM, STARRED, IMPORTANT). Archive = "
+        "removeLabelIds [INBOX]. Forwarding is never allowed (422). Existing mail "
+        "is not touched — use gmail_cleanup for that. " + _REGELN_DOC
+    ),
+)
+async def comm_gmail_rule_create(source: str, kriterien: Dict[str, Any],
+                                 aktion: Dict[str, Any]) -> Dict[str, Any]:
+    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/regeln",
+                               json_body={"kriterien": kriterien, "aktion": aktion})
+
+
+@comm_mcp.tool(
+    name="gmail_rule_delete",
+    description="Delete a Gmail filter by id (from gmail_rules). " + _REGELN_DOC,
+)
+async def comm_gmail_rule_delete(source: str, rule_id: str) -> Dict[str, Any]:
+    return await call_comm_api("DELETE", f"/api/v1/gmail/{_seg(source)}/regeln/{_seg(rule_id)}")
+
+
+@comm_mcp.tool(
+    name="gmail_cleanup",
+    description=(
+        "Clean up EXISTING mail matching a Gmail search (query, e.g. "
+        "'from:shop.example older_than:6m'). aktion: archivieren | gelesen | "
+        "papierkorb (trash, Gmail keeps it 30 days, never deleted for good) | "
+        "label (needs label_id; also archives). probe=true (default) only counts "
+        "and returns up to 10 examples {von, betreff, datum} — nothing changes. "
+        "Run with probe=false only after the owner agreed to that count. "
+        "hoechstens: max mails per call (default 500, cap 2000); weitere=true "
+        "means more matched. " + _REGELN_DOC
+    ),
+)
+async def comm_gmail_cleanup(source: str, query: str, aktion: str,
+                             label_id: Optional[str] = None, probe: bool = True,
+                             hoechstens: int = 500) -> Dict[str, Any]:
+    body: Dict[str, Any] = {"query": query, "aktion": aktion, "probe": probe, "hoechstens": hoechstens}
+    if label_id:
+        body["label_id"] = label_id
+    return await call_comm_api("POST", f"/api/v1/gmail/{_seg(source)}/bereinigen", json_body=body)
 
 
 # ---------------------------------------------------------------------------

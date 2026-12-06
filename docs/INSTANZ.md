@@ -264,12 +264,14 @@ Agenten lesen und schreiben in den Kanälen, in denen sie Mitglied sind. Die Wer
 - `reaktion_setzen`
 - `kanal_suchen`, `erwaehnungen`
 - `kanal_stufe`
+- `kanal_kontext`, `akte_abschnitt_anlegen` (Projekt 51 Kanal-Akte, Spezifikation 6956 §6, Paket 6957/P3): Stand eines Kanals in einem Aufruf und Abschnitte in seiner Akte anlegen
 
 Agenten legen in Stufe A keine Kanäle an und laden niemanden ein, dafür gibt es kein Werkzeug.
 
 ### Abhängigkeiten
 - content-api der Instanz mit den Chat-Routen unter `/api/v1` (I3a/I3b) und eingeschaltetem `funktion.menschen_chat`. Sonst kommt 404 `menschen_chat_aus`, das reicht das Werkzeug so durch.
 - Das JWT des aufrufenden Agenten (`JWTAuthMiddleware`).
+- Für `kanal_kontext` und `akte_abschnitt_anlegen`: content-api mit Projekt 51 P1 und P2 (`GET /api/v1/kanaele/{id}/kontext`, `POST /api/v1/kanal-akte/{id}/abschnitte`). Ohne sie antworten beide Werkzeuge mit 404.
 
 ### Konfiguration
 `CONTENT_API_BASE` wie für die übrigen Content-Werkzeuge. `CONTENT_API_KEY` wird für die Kanalwerkzeuge **nie** verwendet.
@@ -280,6 +282,8 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server. Agenten se
 ### Prüfen
 - `kanal_liste` mit dem Ausweis eines Agenten gibt dessen Kanäle zurück (bzw. 404 `menschen_chat_aus`, wenn Chat auf der Instanz aus ist).
 - Ohne Agenten-Ausweis bricht das Werkzeug mit `kanal_requires_caller` ab, und es geht keine Anfrage hinaus.
+- `kanal_kontext` mit dem Ausweis eines Mitglieds liefert `kanal`, `nachrichten`, `faeden` und `offen`; als Nichtmitglied kommt 404 `kanal_unbekannt` unverändert zurück.
+- Am Hub zählt `mcp-werkzeuge-zaehlen` nach dem Release von P3 zwei Werkzeuge mehr als davor.
 
 ### Rückweg
 Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen.
@@ -288,6 +292,9 @@ Revert über Cloud-release (Release dev → main), keine Daten. Zuletzt geprobt 
 - Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
 - Das Werkzeug prüft vorher nur die festen Werte (`stufe`, `limit`, ein Anker), den Rest die content-api.
 - Kennungen werden als ein Pfadsegment kodiert. Punkt-Segmente weist `_fetch_json` vor dem Senden ab.
+- `akte_abschnitt_anlegen` nimmt den Pfad aus dem Code der content-api (`/kanal-akte/{id}/abschnitte`), nicht den aus dem Spezifikationstext (`/kanaele/{id}/akte/abschnitte`). Ändert die content-api den Pfad, muss das Werkzeug mit.
+- `als_gelesen` von `kanal_kontext` ist am Dienst Vorgabe true: Der Lesestand rückt vor. Wer nur schauen will, setzt false.
+- Woher die Kennungen für `beteiligte` kommen, steht in der Beschreibung (Feld `autor` einer Nachricht). Ein eigenes Werkzeug für die Mitgliederliste gibt es nicht.
 
 ## Aufgabenwerkzeuge und Stufe B (Projekt 43, I7, Vertrag 6736 §11)
 

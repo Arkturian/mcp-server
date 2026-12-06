@@ -715,3 +715,23 @@ Revert und Release, keine Daten. Der Werkzeugtext nennt die Methode dann nicht m
 
 ### Bekannte Grenzen
 Auf einer Instanz, deren cloud-api #4947 noch nicht hat, nennt der Text eine Methode, die mit 422 `methode` endet. Ausgerollt wird deshalb nach der cloud-api.
+
+## Gmail-Regeln (#5239)
+
+### Zweck
+Werkzeuge `gmail_rules`, `gmail_rule_create`, `gmail_rule_delete`, `gmail_labels`, `gmail_label_create` und `gmail_cleanup`
+im comm-Server. Sie reichen nur an comm-api weiter (`/api/v1/gmail/<quelle>/regeln|labels|bereinigen`).
+
+### Konfiguration
+Nichts im mcp-server. Ob eine Quelle Regeln hat (`regeln: true`) und wer sie nutzen darf (Besitzer bzw. Agent eines Besitzers
+mit `comm:gmail:regeln`), entscheidet comm-api (siehe dort docs/INSTANZ.md, #5239).
+
+### Prüfen
+`tests/test_comm_gmail_regeln_5239.py` prüft Pfad und Rumpf je Werkzeug. Live: `gmail_rules(source)` antwortet mit der
+Filterliste oder mit 403/409 von comm-api.
+
+### Rückweg
+`git revert` und Release. comm-api bleibt erreichbar, nur die Werkzeuge fehlen dann.
+
+### Bekannte Grenzen
+`gmail_cleanup` zählt in der Vorgabe nur (`probe=true`). Kein Weiterleiten, kein endgültiges Löschen (Grenzen in comm-api).

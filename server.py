@@ -288,6 +288,10 @@ PERSON_PATH = "/person"
 # am Menschen hinter dem Zug (cloud-api /initiator), Lesen darf jeder Agent.
 PROJEKT_API_BASE = os.getenv("PROJEKT_API_BASE", "https://project.arkturian.com/agenten").rstrip("/")
 PROJEKT_PATH = "/projekt"
+# drive-api (#5242, Owner FileSync): Agenten handeln in der OpenCloud im Namen eines Menschen.
+DRIVE_API_BASE = os.getenv("DRIVE_API_BASE", "https://drive-api.arkserver.arkturian.com").rstrip("/")
+DRIVE_PATH = "/drive"
+DRIVE_HOLEN_HOECHSTENS = 100 * 1024 * 1024
 # Shared secret for cross-node IACP role addressing. Must match IACP_TOKEN
 # env on every cloud-api in the federation. Used by send_to_role().
 IACP_TOKEN = os.getenv("IACP_TOKEN", "").strip()
@@ -1161,6 +1165,74 @@ async def call_projekt_api(
         params=params,
         json_body=json_body,
     )
+
+
+def _drive_headers() -> Dict[str, str]:
+    """Bearer des aufrufenden Agenten, sonst kein Aufruf: die drive-api tauscht genau dieses Token."""
+    headers = _caller_auth_headers()
+    if "Authorization" not in headers:
+        raise ValueError("drive_requires_caller: die drive-api braucht den Ausweis des aufrufenden Agenten")
+    return headers
+
+
+async def call_drive_api(
+    method: str,
+    endpoint: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    json_body: Any = None,
+) -> Any:
+    """Call the drive-api (see drive_tools). Fehler kommen als {error, detail, status} zurück, damit der
+    Agent den Code (`existiert`, `keine_vollmacht` …) auswerten kann statt nur einen Statustext."""
+    url = f"{DRIVE_API_BASE}{endpoint}"
+    _pfad_sicher(url)
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        if method == "GET":
+            r = await client.get(url, headers=_drive_headers(), params=params)
+        else:
+            r = await client.request(method, url, headers=_drive_headers(), params=params, json=json_body)
+    try:
+        body = r.json()
+    except ValueError:
+        body = {"detail": (r.text or "")[:500]}
+    if r.status_code >= 400:
+        if not isinstance(body, dict):
+            body = {"detail": body}
+        return {"error": body.get("error") or f"http_{r.status_code}", "detail": body.get("detail"),
+                "status": r.status_code}
+    return body
+
+
+async def drive_holen_in_storage(kennung: str) -> Dict[str, Any]:
+    """Datei aus der drive-api lesen und als Agent privat in den Storage legen (drive_holen)."""
+    url = f"{DRIVE_API_BASE}/api/v1/inhalt/{urllib.parse.quote(kennung, safe='$!')}"
+    _pfad_sicher(url)
+    daten = bytearray()
+    async with httpx.AsyncClient(timeout=300.0) as client:
+        async with client.stream("GET", url, headers=_drive_headers()) as r:
+            if r.status_code >= 400:
+                await r.aread()
+                try:
+                    body = r.json()
+                except ValueError:
+                    body = {}
+                return {"error": body.get("error") or f"http_{r.status_code}", "detail": body.get("detail"),
+                        "status": r.status_code}
+            if int(r.headers.get("content-length") or 0) > DRIVE_HOLEN_HOECHSTENS:
+                return {"error": "zu_gross", "detail": "drive_holen nimmt höchstens 100 MB.", "status": 413}
+            async for stueck in r.aiter_bytes():
+                daten.extend(stueck)
+                if len(daten) > DRIVE_HOLEN_HOECHSTENS:
+                    return {"error": "zu_gross", "detail": "drive_holen nimmt höchstens 100 MB.", "status": 413}
+            sha256 = r.headers.get("x-drive-sha256") or ""
+            name = _cd_name(r.headers.get("content-disposition")) or "drive-datei"
+    if sha256 and hashlib.sha256(daten).hexdigest() != sha256:
+        return {"error": "pruefung_fehlgeschlagen", "detail": "Prüfsumme nach der Übertragung weicht ab.",
+                "status": 502}
+    obj = await call_storage_upload(bytes(daten), name, form_fields={"private": "true", "ai_mode": "none",
+                                                                     "context": f"drive:{kennung}"})
+    return {"storage_id": (obj or {}).get("id"), "name": name, "groesse": len(daten), "sha256": sha256,
+            "kennung": kennung, "hinweis": "Privat, an dich gebunden. Lesen mit assets_download(storage_id)."}
 
 
 async def call_person_api(
@@ -15431,6 +15503,24 @@ register_projekt_tools(projekt_mcp, call_projekt_api)
 
 projekt_app = projekt_mcp.streamable_http_app()
 mount_mcp("projekt", PROJEKT_PATH, projekt_app)
+
+
+# drive-api MCP (#5242, Owner: FileSync) ----------------------------------------
+# Kein eigenes MCP-Recht: ob ein Agent für welchen Menschen lesen oder schreiben darf, prüft auth-api beim
+# Token-Tausch (drive:lesen / drive:schreiben), und was der Mensch sieht, prüft die OpenCloud selbst.
+drive_mcp = FastMCP(
+    name="drive",
+    streamable_http_path="/",
+    stateless_http=True,
+    auth=None,
+    log_level="INFO",
+)
+
+from drive_tools import register_drive_tools  # noqa: E402
+register_drive_tools(drive_mcp, call_drive_api, drive_holen_in_storage)
+
+drive_app = drive_mcp.streamable_http_app()
+mount_mcp("drive", DRIVE_PATH, drive_app)
 # Personendaten: kein offener Server, Platzhalter (*, mcp:*) zaehlen nicht; frei
 # nur mit mcp:person:<stufe> (read/write/admin, je Werkzeug) oder mcp:person:*.
 _event_auth.EXPLICIT_ONLY_SERVERS.add("person")
@@ -15473,6 +15563,7 @@ _newsletter_stack = AsyncExitStack()
 _event_stack = AsyncExitStack()
 _person_stack = AsyncExitStack()
 _projekt_stack = AsyncExitStack()
+_drive_stack = AsyncExitStack()
 
 
 # Track which MCP sessions were started (for shutdown ordering)
@@ -15504,6 +15595,7 @@ def _all_mcps():
         ("event", _event_stack, event_mcp),
         ("person", _person_stack, person_mcp),
         ("projekt", _projekt_stack, projekt_mcp),
+        ("drive", _drive_stack, drive_mcp),
     ]
 
 
@@ -15708,6 +15800,12 @@ async def root() -> Dict[str, Any]:
                 "tools": [tool.name for tool in projekt_mcp._tool_manager.list_tools()],
                 "upstream": PROJEKT_API_BASE,
                 "description": "Projektmanagement: Vorgaben, Projekte starten, Plan absegnen, Projektleitung steuern; Freigeber-Handlungen nur im Auftrag eines Freigebers",
+            },
+            "drive": {
+                "path": DRIVE_PATH,
+                "tools": [tool.name for tool in drive_mcp._tool_manager.list_tools()],
+                "upstream": DRIVE_API_BASE,
+                "description": "Drive (OpenCloud): Bereiche, Suche, Ordner anlegen, Dateien ablegen und holen, im Namen des Menschen",
             },
         },
     }

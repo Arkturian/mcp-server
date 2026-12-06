@@ -59,7 +59,7 @@ Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt
 ### Rückweg
 
 - Wert: Zeile aus der Env-Datei entfernen (Backup `mcp-server.env.vor-5168-20261205T171719Z`), Dienst neu starten.
-- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 05.12.2026 um 17:13:57Z** (eccf0df → a77430c, Lauf 47546530437; Health 200, öffentlicher POST 200).
+- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 05.12.2026, Paar für das Release `dce1636`:** vor 22:32:45Z (Lauf 47577403018), zurück auf `a77430c` 22:34:24Z (Lauf 47577573649, mcp 1.21.0), wieder vor 22:36:03Z (Lauf 47577701085, mcp 1.27.1). Je Schritt Health ok, öffentlicher POST 200 und `mcp-werkzeuge-zaehlen` ohne Sitzung ohne Werkzeuge (mac 5, arkserver 137). Davor: 17:13:57Z (eccf0df → a77430c, Lauf 47546530437).
 
 ### Bekannte Grenzen
 

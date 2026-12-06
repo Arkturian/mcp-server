@@ -29,6 +29,7 @@ case "$1" in
   rev-parse) [ -n "${VORHER:-}" ] && { echo "$VORHER"; exit 0; }; exit 1 ;;
   reset)
     if [ "$3" = "${VORHER:-}" ]; then
+      [ "${GIT_RESET_ROT_ALT:-}" = 1 ] && exit 1
       [ "${ALT_OHNE_CONSTRAINTS:-}" = 1 ] && rm -f constraints.txt
       [ "${ALT_OHNE_PROBE:-}" = 1 ] && rm -f scripts/oeffentlich_pruefen.sh
     fi ;;
@@ -45,6 +46,8 @@ exit 0
     "systemctl": r'''#!/bin/bash
 echo "systemctl $*" >> "$LOG"
 [ "$1" = status ] && exit 3
+phase=$(grep -c '^git reset' "$LOG")
+[ "$1" = restart ] && case " ${RESTART_ROT_PHASEN:-} " in *" $phase "*) exit 1 ;; esac
 exit 0
 ''',
     "curl": r'''#!/bin/bash
@@ -140,6 +143,29 @@ def test_installation_im_rueckweg_scheitert_laut(tmp_path):
     r, z = deploy(tmp_path, PROBE_ROT_PHASEN="1", PIP_ROT_PHASEN="2")
     assert r.returncode == 2 and "RUECKWEG ROT" in r.stdout
     assert z.count("systemctl restart mcp-server") == 1, "kein Neustart mit halber Installation"
+
+
+def test_installation_des_neuen_stands_scheitert_faehrt_zurueck(tmp_path):
+    """Cloud-worker2 S1 zu #5177: sonst laege der neue Stand mit halben Abhaengigkeiten auf der Platte."""
+    r, z = deploy(tmp_path, PIP_ROT_PHASEN="1")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert _resets(z) == [NEU, ALT] and len(_installs(z)) == 2
+    assert z.count("systemctl restart mcp-server") == 1, "nur der Neustart auf den vorigen Stand"
+    assert f"Installation von {NEU} gescheitert" in r.stdout and f"Hub laeuft wieder auf {ALT}" in r.stdout
+
+
+def test_neustart_des_neuen_stands_scheitert_faehrt_zurueck(tmp_path):
+    r, z = deploy(tmp_path, RESTART_ROT_PHASEN="1")
+    assert r.returncode == 1 and _resets(z) == [NEU, ALT]
+    assert f"Neustart auf {NEU} gescheitert" in r.stdout and f"Hub laeuft wieder auf {ALT}" in r.stdout
+
+
+@pytest.mark.parametrize("schalter,text", [({"GIT_RESET_ROT_ALT": 1}, "git reset auf"),
+                                           ({"RESTART_ROT_PHASEN": "2"}, "Neustart auf")])
+def test_schritt_im_rueckweg_scheitert_laut(tmp_path, schalter, text):
+    """Cloud-worker2 H1 zu #5177: ein Fehler im Rueckweg endet mit 2, nie mit 1 (das hiesse "Hub laeuft wieder")."""
+    r, z = deploy(tmp_path, PROBE_ROT_PHASEN="1", **schalter)
+    assert r.returncode == 2 and "RUECKWEG ROT" in r.stdout and text in r.stdout
 
 
 def test_alter_stand_ohne_constraints_installiert_ohne_c(tmp_path):

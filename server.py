@@ -14055,6 +14055,25 @@ async def cloud_session_lifecycle(session_name: str) -> Dict[str, Any]:
 
 
 @cloud_mcp.tool(
+    name="profilbild_setzen",
+    description=(
+        "Set the profile picture (avatar) of an agent from a storage object, e.g. an image you generated with "
+        "genimage_flow. session_name: the agent (usually yourself). storage_id: the storage object id of a PUBLIC "
+        "image (PNG, JPEG, GIF or WebP, at most 5 MB); null removes the picture. The server keeps its own public "
+        "copy without expiry and shows it in the agent list, portal and apps. Changing another agent needs its "
+        "owner, an admin, or sessions:manage within the same tenant (403 otherwise). Errors come back with a "
+        "sentence: 422 privat (the object is private: generate or upload it public), kein_bild, zu_gross, "
+        "nicht_gefunden; 409 for agents of private accounts (an agent picture is always public)."
+    ),
+)
+async def cloud_profilbild_setzen(session_name: str, storage_id: int | None) -> Dict[str, Any]:
+    # #5272 (Entscheidung Cloud 20075): eigenes Werkzeug statt eines Feldes in session_config. `storage_id` ist
+    # Pflicht; null heisst ausdruecklich "Bild wegnehmen". Pruefung, Kopie und Rechte macht die cloud-api.
+    return await _cloud_antwort("PUT", _sitzung_pfad(session_name, "profilbild"),
+                                json_body={"storage_id": storage_id})
+
+
+@cloud_mcp.tool(
     name="session_config",
     description=(
         "Update session lifecycle configuration. Fields: ephemeral (bool), "

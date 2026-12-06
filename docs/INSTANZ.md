@@ -530,7 +530,7 @@ Health 200 06:25:48Z.
 Die Werkzeuge des Servers `cloud` rufen Routen der cloud-api mit dem JWT des Aufrufers. Die Werkzeugsperre des Gateways (`_werkzeug_erlaubt`) gibt einem Agenten oft nur einzelne Werkzeuge frei. Bis #4712 setzten ältere Werkzeuge den Namen roh in den Pfad: Mit `?` im Namen (`"Ziel/suspend?"`) wurde der angehängte Teil zum Query-String, und der Aufruf traf eine andere Route derselben Methode, an der Sperre vorbei (Cloud-Security). Namen mit Leerzeichen gingen nicht.
 
 ### Regeln
-- **Ein Wert, ein Pfadsegment:** `_sitzung_pfad(name, zusatz)` für `/api/sessions/…` (wie #3695 und PR #46), `_seg(wert)` für alle übrigen Pfade der cloud-api (`/api/agents/…`, `/api/pools/…`, Verlauf, Ergebnisse; `_seg` weist leere Werte, `.` und `..` ab, #2892). Betroffen: `clone_session`, das Projekt nach `create_session`/`clone_session`, `agent_projects_update`, `session_set_project`, `session_set_assignment`, `self_restart`, `session_lifecycle`, `session_config`, `session_mcp_servers`, `session_set_mcp_servers`, `session_restart`, `session_rename`, `set_status`, `get_status`, `turn_initiator`, `read_session`, `read_history`, `history_export`, `history_activity`, `inbox`, `browser_ergebnis`, `geraet_ergebnis` und die Pool-Werkzeuge. Punkt-Segmente fängt zusätzlich `_pfad_sicher` vor jedem Versand ab (#2892).
+- **Ein Wert, ein Pfadsegment:** `_sitzung_pfad(name, zusatz)` für `/api/sessions/…` (wie #3695 und PR #46), `_seg(wert)` für alle übrigen Pfade der cloud-api (`/api/agents/…`, `/api/pools/…`, Verlauf, Ergebnisse; `_seg` weist leere Werte, `.` und `..` ab, #2892). Betroffen: `clone_session`, das Projekt nach `create_session`/`clone_session`, `agent_projects_update`, `session_set_project`, `session_set_assignment`, `self_restart`, `session_lifecycle`, `session_config`, `profilbild_setzen`, `session_mcp_servers`, `session_set_mcp_servers`, `session_restart`, `session_rename`, `set_status`, `get_status`, `turn_initiator`, `read_session`, `read_history`, `history_export`, `history_activity`, `inbox`, `browser_ergebnis`, `geraet_ergebnis` und die Pool-Werkzeuge. Punkt-Segmente fängt zusätzlich `_pfad_sicher` vor jedem Versand ab (#2892).
 - **`self_restart` nur für sich selbst:** Ein Agent kommt nur mit dem eigenen Namen durch (`current_caller_verified_agent`, wie `session_rename`), sonst `nur_eigener_name` ohne Aufruf. Für andere Agenten gibt es `session_restart` mit eigenem Recht. Menschen: Die cloud-api entscheidet am JWT.
 - **Fehler mit Grund:** `_cloud_antwort` gibt einen HTTP-Fehler der cloud-api als `{status, …Grund}` zurück (wie `_verwaltung`), nicht als Ausnahme ohne Rumpf. Den Status liest es aus der Ursache: `_fetch_json` wirft `RuntimeError("Upstream …")` mit der httpx-Antwort als `__cause__` (#4812; bis dahin griff der Fang nie, weil er nur `HTTPStatusError` erwartete). Scheitert `create_session` oder `clone_session`, wird kein Projekt mehr gesetzt.
 - Rechte prüft weiter allein die cloud-api; die Werkzeuge prüfen nichts nach.
@@ -735,3 +735,15 @@ Filterliste oder mit 403/409 von comm-api.
 
 ### Bekannte Grenzen
 `gmail_cleanup` zählt in der Vorgabe nur (`probe=true`). Kein Weiterleiten, kein endgültiges Löschen (Grenzen in comm-api).
+
+## Agentenbild setzen (`profilbild_setzen`, #5272)
+
+**Zweck.** Ein Agent gibt sich selbst ein Bild, etwa eines, das er mit `genimage_flow` erzeugt hat (Alex 06.12., Entscheidung Cloud 20075). Das Werkzeug `profilbild_setzen(session_name, storage_id|null)` im Server `cloud` ruft `PUT /api/sessions/<name>/profilbild` der cloud-api mit `{"storage_id": …}`. `null` nimmt das Bild weg. `storage_id` ist Pflicht, ein vergessener Wert nimmt also nichts weg.
+
+**Abhängigkeit.** cloud-api mit der Route aus #5272 (PR #69). Eine cloud-api ohne sie antwortet 405, das Werkzeug gibt das als `{status: 405, …}` zurück.
+
+**Regeln** stehen in der cloud-api (`app/profilbild.py`, INSTANZ dort): öffentlich, wirklich ein Bild, höchstens 5 MiB, eigene öffentliche Kopie in `cloud-avatars`. Rechte wie bei `session_config`, private Konten 409.
+
+**Prüfen.** `tests/test_profilbild_setzen_5272.py`.
+
+**Rückweg.** Revert über den Release des mcp-server, keine Daten.

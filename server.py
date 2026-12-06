@@ -289,9 +289,10 @@ PERSON_PATH = "/person"
 PROJEKT_API_BASE = os.getenv("PROJEKT_API_BASE", "https://project.arkturian.com/agenten").rstrip("/")
 PROJEKT_PATH = "/projekt"
 # drive-api (#5242, Owner FileSync): Agenten handeln in der OpenCloud im Namen eines Menschen.
-DRIVE_API_BASE = os.getenv("DRIVE_API_BASE", "https://drive-api.arkserver.arkturian.com").rstrip("/")
+# Ohne Vorgabe (Zweitprüfung M3): fehlt der Wert, antworten die Werkzeuge drive_nicht_eingerichtet, und kein
+# Agenten-JWT verlässt die Instanz. Am Hub setzt ihn Cloud-Operator, auf Kundeninstanzen kommt er aus dem Soll.
+DRIVE_API_BASE = os.getenv("DRIVE_API_BASE", "").strip().rstrip("/")
 DRIVE_PATH = "/drive"
-DRIVE_HOLEN_HOECHSTENS = 100 * 1024 * 1024
 # Shared secret for cross-node IACP role addressing. Must match IACP_TOKEN
 # env on every cloud-api in the federation. Used by send_to_role().
 IACP_TOKEN = os.getenv("IACP_TOKEN", "").strip()
@@ -1175,64 +1176,15 @@ def _drive_headers() -> Dict[str, str]:
     return headers
 
 
-async def call_drive_api(
-    method: str,
-    endpoint: str,
-    *,
-    params: Optional[Dict[str, Any]] = None,
-    json_body: Any = None,
-) -> Any:
-    """Call the drive-api (see drive_tools). Fehler kommen als {error, detail, status} zurück, damit der
-    Agent den Code (`existiert`, `keine_vollmacht` …) auswerten kann statt nur einen Statustext."""
-    url = f"{DRIVE_API_BASE}{endpoint}"
-    _pfad_sicher(url)
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        if method == "GET":
-            r = await client.get(url, headers=_drive_headers(), params=params)
-        else:
-            r = await client.request(method, url, headers=_drive_headers(), params=params, json=json_body)
-    try:
-        body = r.json()
-    except ValueError:
-        body = {"detail": (r.text or "")[:500]}
-    if r.status_code >= 400:
-        if not isinstance(body, dict):
-            body = {"detail": body}
-        return {"error": body.get("error") or f"http_{r.status_code}", "detail": body.get("detail"),
-                "status": r.status_code}
-    return body
+async def _drive_storage_ticket(dateiname: str) -> Dict[str, Any]:
+    """Privates Upload-Ticket im Storage, ausgestellt für den aufrufenden Agenten (wie assets_upload_ticket)."""
+    return await call_storage_api("POST", "/storage/upload-ticket", params={
+        "filename": dateiname, "is_public": "false", "private": "true", "ai_mode": "none"})
 
 
-async def drive_holen_in_storage(kennung: str) -> Dict[str, Any]:
-    """Datei aus der drive-api lesen und als Agent privat in den Storage legen (drive_holen)."""
-    url = f"{DRIVE_API_BASE}/api/v1/inhalt/{urllib.parse.quote(kennung, safe='$!')}"
-    _pfad_sicher(url)
-    daten = bytearray()
-    async with httpx.AsyncClient(timeout=300.0) as client:
-        async with client.stream("GET", url, headers=_drive_headers()) as r:
-            if r.status_code >= 400:
-                await r.aread()
-                try:
-                    body = r.json()
-                except ValueError:
-                    body = {}
-                return {"error": body.get("error") or f"http_{r.status_code}", "detail": body.get("detail"),
-                        "status": r.status_code}
-            if int(r.headers.get("content-length") or 0) > DRIVE_HOLEN_HOECHSTENS:
-                return {"error": "zu_gross", "detail": "drive_holen nimmt höchstens 100 MB.", "status": 413}
-            async for stueck in r.aiter_bytes():
-                daten.extend(stueck)
-                if len(daten) > DRIVE_HOLEN_HOECHSTENS:
-                    return {"error": "zu_gross", "detail": "drive_holen nimmt höchstens 100 MB.", "status": 413}
-            sha256 = r.headers.get("x-drive-sha256") or ""
-            name = _cd_name(r.headers.get("content-disposition")) or "drive-datei"
-    if sha256 and hashlib.sha256(daten).hexdigest() != sha256:
-        return {"error": "pruefung_fehlgeschlagen", "detail": "Prüfsumme nach der Übertragung weicht ab.",
-                "status": 502}
-    obj = await call_storage_upload(bytes(daten), name, form_fields={"private": "true", "ai_mode": "none",
-                                                                     "context": f"drive:{kennung}"})
-    return {"storage_id": (obj or {}).get("id"), "name": name, "groesse": len(daten), "sha256": sha256,
-            "kennung": kennung, "hinweis": "Privat, an dich gebunden. Lesen mit assets_download(storage_id)."}
+async def _drive_privat() -> bool:
+    from privat_agent import aufrufer_privat
+    return await aufrufer_privat()
 
 
 async def call_person_api(
@@ -15516,8 +15468,9 @@ drive_mcp = FastMCP(
     log_level="INFO",
 )
 
-from drive_tools import register_drive_tools  # noqa: E402
-register_drive_tools(drive_mcp, call_drive_api, drive_holen_in_storage)
+from drive_tools import DriveKlient, register_drive_tools  # noqa: E402
+drive_klient = DriveKlient(DRIVE_API_BASE, _drive_headers, _drive_storage_ticket, _drive_privat)
+register_drive_tools(drive_mcp, drive_klient)
 
 drive_app = drive_mcp.streamable_http_app()
 mount_mcp("drive", DRIVE_PATH, drive_app)
@@ -15804,7 +15757,7 @@ async def root() -> Dict[str, Any]:
             "drive": {
                 "path": DRIVE_PATH,
                 "tools": [tool.name for tool in drive_mcp._tool_manager.list_tools()],
-                "upstream": DRIVE_API_BASE,
+                "upstream": DRIVE_API_BASE or "nicht eingerichtet",
                 "description": "Drive (OpenCloud): Bereiche, Suche, Ordner anlegen, Dateien ablegen und holen, im Namen des Menschen",
             },
         },

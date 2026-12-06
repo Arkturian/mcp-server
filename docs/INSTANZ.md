@@ -88,7 +88,14 @@ Am 05.12.2026 lief der Hub zweimal auf einem Stand, dessen öffentliche Probe ro
 
 ### Rückweg
 
-Revert per PR vor dem nächsten Release. Daten sind nicht betroffen. Zuletzt geprobt: Den Rückweg im Deploy zeigt nur der Test, einen kaputten Stand spielt niemand absichtlich ein. Den grünen Weg zeigt das nächste Release.
+Revert per PR vor dem nächsten Release. Daten sind nicht betroffen. Den Rückweg im Deploy selbst (roter neuer Stand) zeigt nur der Test, einen kaputten Stand spielt niemand absichtlich ein.
+
+**Zuletzt gefahren: 06.12.2026, Release `c40b217` mit Probe-Paar:**
+- vor 08:20:02Z (Lauf 47627262965, erster Lauf des neuen Ablaufs, grüner Weg ohne Rückweg);
+- zurück auf `dce1636` 08:22:06Z (Lauf 47627449090, alter Ablauf);
+- wieder vor 08:23:39Z (Lauf 47627583786).
+
+Je Schritt Health beim ersten Versuch, öffentliche Probe 200, `mcp-werkzeuge-zaehlen` am Kern 137 geprüft, 0 ohne Werkzeuge.
 
 ### Bekannte Grenzen
 

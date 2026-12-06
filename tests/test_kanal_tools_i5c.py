@@ -20,7 +20,7 @@ from kanal_tools import register_kanal_tools  # noqa: E402
 K = "01JKANAL000000000000000001"
 N = "01JCHAT0000000000000000001"
 NAMEN = {"kanal_liste", "kanal_lesen", "kanal_posten", "thread_antworten", "faden_lesen", "reaktion_setzen",
-         "kanal_suchen", "erwaehnungen", "kanal_stufe"}
+         "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen"}
 
 
 class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):

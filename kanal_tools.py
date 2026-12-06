@@ -6,6 +6,10 @@ Agenten lesen und schreiben in den Kanaelen, in denen sie Mitglied sind, ueber d
 die content-api selbst. Ohne Ausweis geht keine Anfrage hinaus (der Transport wirft vorher).
 
 Agenten legen in Stufe A keine Kanaele an und laden niemanden ein; dafuer gibt es hier kein Werkzeug.
+
+Projekt 51 (Kanal-Akte, Spezifikation 6956 §6, Paket P3): `kanal_kontext` fuer den Wiedereinstieg und
+`akte_abschnitt_anlegen` fuer Frage, Abstimmung, Aufgabe und Produkt in der Akte des Kanals. Den Rumpf prueft allein
+die content-api; ihre Fehler kommen unveraendert zurueck.
 """
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import quote
@@ -128,3 +132,36 @@ def register_kanal_tools(mcp, transport: Transport) -> None:
         if stufe not in STUFEN:
             raise ValueError(f"stufe muss eine von {', '.join(STUFEN)} sein")
         return await transport("PUT", f"{API}/kanaele/{_seg(kanal_id)}/stufe", json_body={"stufe": stufe})
+
+    @mcp.tool(name="kanal_kontext", description=f"""Der Stand eines Kanals in einem Aufruf: Nachrichten seit
+        deinem Lesestand (ohne Lesestand die neuesten), Zahl der ungelesenen, Fäden mit neuen Antworten und die
+        offenen Abschnitte der Akte (Frage, Abstimmung, Aufgabe, Produkt) mit Stand, Beteiligten und `erwartet`
+        (was von dir erwartet wird). Nach einem Chat-Hinweis rufst du zuerst dieses Werkzeug, erst dann bei Bedarf
+        kanal_lesen(kanal_id, um=…). `limit` 1 bis {SEITE_MAX} (Vorgabe des Dienstes 50). `als_gelesen` (Vorgabe
+        true) rückt deinen Lesestand auf die neueste gelieferte Nachricht vor; mit false liest du nur. 404: Kanal
+        unbekannt oder du bist kein Mitglied. {DATEN}""")
+    async def kanal_kontext(kanal_id: str, limit: Optional[int] = None,
+                            als_gelesen: Optional[bool] = None) -> Dict[str, Any]:
+        params = _ohne_none({"limit": _limit(limit, SEITE_MAX), "als_gelesen": als_gelesen})
+        return await transport("GET", f"{API}/kanaele/{_seg(kanal_id)}/kontext", params=params or None)
+
+    @mcp.tool(name="akte_abschnitt_anlegen", description="""Einen Abschnitt in der Akte des Kanals anlegen, dazu
+        eine Karte im Kanal; gibt es noch keine Akte, entsteht sie dabei. Ganz oder gar nicht.
+        `art`: frage | abstimmung | aufgabe | produkt. `titel` 1 bis 200 Zeichen, `text` bis 32.000.
+        `beteiligte`: Kennungen von Mitgliedern des Kanals, wie im Feld `autor` einer Nachricht (Agenten
+        `agent:<Name>`), höchstens 50. Sie werden bei der Frage Ziele, bei der Aufgabe der Zuständige (genau einer),
+        bei der Abstimmung die Abstimmenden (Pflicht), beim Produkt die Prüfer, und nur die Akte weckt sie.
+        `arbeitsweise` nur bei der Frage: feld (Vorgabe) oder reihum (mindestens zwei Agenten).
+        `optionen` nur bei der Abstimmung: 2 bis 10 verschiedene Texte ohne Komma.
+        `aus_nachricht`: ID einer Nachricht dieses Kanals, ihr Text kommt als Zitat in den Abschnitt; Löschen im
+        Chat entfernt diese Kopie nicht mehr.
+        Fehler der content-api kommen unverändert zurück: 404 ohne Mitgliedschaft, 409 `kanal_archiviert`, 422 etwa
+        `beteiligter_kein_mitglied` (mit `abgewiesen`) oder `akte_nicht_moeglich` mit `grund` (direkt,
+        privat_konto, bruecke).""")
+    async def akte_abschnitt_anlegen(kanal_id: str, art: str, titel: str, text: str,
+                                     beteiligte: Optional[List[str]] = None, arbeitsweise: Optional[str] = None,
+                                     optionen: Optional[List[str]] = None,
+                                     aus_nachricht: Optional[str] = None) -> Dict[str, Any]:
+        koerper = _ohne_none({"art": art, "titel": titel, "text": text, "beteiligte": beteiligte,
+                              "arbeitsweise": arbeitsweise, "optionen": optionen, "aus_nachricht": aus_nachricht})
+        return await transport("POST", f"{API}/kanal-akte/{_seg(kanal_id)}/abschnitte", json_body=koerper)

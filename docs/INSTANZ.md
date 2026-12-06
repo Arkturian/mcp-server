@@ -59,12 +59,41 @@ Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt
 ### Rückweg
 
 - Wert: Zeile aus der Env-Datei entfernen (Backup `mcp-server.env.vor-5168-20261205T171719Z`), Dienst neu starten.
-- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 05.12.2026 um 17:13:57Z** (eccf0df → a77430c, Lauf 47546530437; Health 200, öffentlicher POST 200).
+- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 05.12.2026, Paar für das Release `dce1636`:** vor 22:32:45Z (Lauf 47577403018), zurück auf `a77430c` 22:34:24Z (Lauf 47577573649, mcp 1.21.0), wieder vor 22:36:03Z (Lauf 47577701085, mcp 1.27.1). Je Schritt Health ok, öffentlicher POST 200 und `mcp-werkzeuge-zaehlen` ohne Sitzung ohne Werkzeuge (mac 5, arkserver 137). Davor: 17:13:57Z (eccf0df → a77430c, Lauf 47546530437).
 
 ### Bekannte Grenzen
 
 - Mit dem Schutz bekommen Anfragen mit einem `Origin`-Kopf, der nicht in der Liste steht, 403 „Invalid Origin header“, also Aufrufe direkt aus einem Browser. Erlaubt sind `https://<name>` und localhost.
-- Ein roter Deploy rollt nicht selbst zurück. Der neue Stand läuft dann schon, der Rückweg oben ist von Hand zu fahren.
+- Seit #5177 geht ein roter Deploy selbst zurück (Abschnitt „Deploy geht bei Rot selbst zurück“). Von Hand bleibt der Rückweg nur nötig, wenn auch der vorige Stand rot ist (Exit 2).
+
+## Deploy geht bei Rot selbst zurück (#5177)
+
+### Zweck
+
+Am 05.12.2026 lief der Hub zweimal auf einem Stand, dessen öffentliche Probe rot war (421 für jeden MCP-Aufruf über `mcp.arkturian.com`). Das dauerte etwa 2 und 4,5 min, bis jemand von Hand zurückging. Jetzt fährt das Deploy-Skript (`deploy.yml`, Schritt „Deploy to server“) diesen Rückweg selbst (Cloud-worker2, S1 zu #5168).
+
+### Ablauf
+
+- Vor `git fetch`/`reset` merkt es sich den laufenden Stand (`vorher`).
+- Nach Installation und Neustart prüft `pruefen`: Health `localhost:8004/health` (10 Versuche), danach `scripts/oeffentlich_pruefen.sh`. Hat ein alter Stand das Skript nicht, gilt nur Health, mit Warnung.
+- **Rot**, auch wenn schon die Installation oder der Neustart des neuen Stands scheitert (Cloud-worker2 S1): `git reset --hard "$vorher"`, dann `pip install -r requirements.txt`. `-c constraints.txt` kommt nur dazu, wenn der Stand die Datei hat (ab #5140). Danach Neustart und noch einmal `pruefen`.
+  - Ist der Rückweg grün, endet der Lauf mit Exit 1 und der Zeile „<Grund>; Hub läuft wieder auf <vorher>“.
+  - Scheitert ein Schritt des Rückwegs (reset, Installation, Neustart) oder ist auch der alte Stand rot, endet der Lauf mit Exit 2 („RÜCKWEG ROT“), nie mit 1. Dann den Hub von Hand prüfen.
+  - Ohne `vorher` (erster Deploy) endet der Lauf mit Exit 1, ohne Rückweg.
+- Grün: wie bisher, kein Rückweg.
+
+### Prüfen
+
+`tests/test_deploy_rueckweg_5177.py` fährt genau den Text aus `deploy.yml` mit bash und Attrappen für git, pip, sudo/systemctl, curl und sleep. Die öffentliche Probe ist das echte Skript. Geprüft werden Grün, Probe rot, Health rot, eine gescheiterte Installation bzw. ein gescheiterter Neustart des neuen Stands, ein roter Rückweg, ein gescheiterter reset, eine gescheiterte Installation bzw. ein gescheiterter Neustart im Rückweg, ein alter Stand ohne `constraints.txt` bzw. ohne Probe-Skript und der erste Deploy.
+
+### Rückweg
+
+Revert per PR vor dem nächsten Release. Daten sind nicht betroffen. Zuletzt geprobt: Den Rückweg im Deploy zeigt nur der Test, einen kaputten Stand spielt niemand absichtlich ein. Den grünen Weg zeigt das nächste Release.
+
+### Bekannte Grenzen
+
+- Der Rückweg setzt das Arbeitsverzeichnis zurück und installiert neu. Er stellt keine Umgebungsdatei und kein Drop-in wieder her: Hat jemand zwischen zwei Deploys `mcp-server.env` geändert, bleibt das.
+- Der Lauf bleibt auch nach einem grünen Rückweg rot. Eine eigene Nachricht an Menschen gibt es nicht, es gilt die Meldung des fehlgeschlagenen Laufs.
 
 ## Mandanten-Schranke (#4378)
 

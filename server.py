@@ -288,6 +288,11 @@ PERSON_PATH = "/person"
 # am Menschen hinter dem Zug (cloud-api /initiator), Lesen darf jeder Agent.
 PROJEKT_API_BASE = os.getenv("PROJEKT_API_BASE", "https://project.arkturian.com/agenten").rstrip("/")
 PROJEKT_PATH = "/projekt"
+# drive-api (#5242, Owner FileSync): Agenten handeln in der OpenCloud im Namen eines Menschen.
+# Ohne Vorgabe (Zweitprüfung M3): fehlt der Wert, antworten die Werkzeuge drive_nicht_eingerichtet, und kein
+# Agenten-JWT verlässt die Instanz. Am Hub setzt ihn Cloud-Operator, auf Kundeninstanzen kommt er aus dem Soll.
+DRIVE_API_BASE = os.getenv("DRIVE_API_BASE", "").strip().rstrip("/")
+DRIVE_PATH = "/drive"
 # Shared secret for cross-node IACP role addressing. Must match IACP_TOKEN
 # env on every cloud-api in the federation. Used by send_to_role().
 IACP_TOKEN = os.getenv("IACP_TOKEN", "").strip()
@@ -1161,6 +1166,25 @@ async def call_projekt_api(
         params=params,
         json_body=json_body,
     )
+
+
+def _drive_headers() -> Dict[str, str]:
+    """Bearer des aufrufenden Agenten, sonst kein Aufruf: die drive-api tauscht genau dieses Token."""
+    headers = _caller_auth_headers()
+    if "Authorization" not in headers:
+        raise ValueError("drive_requires_caller: die drive-api braucht den Ausweis des aufrufenden Agenten")
+    return headers
+
+
+async def _drive_storage_ticket(dateiname: str) -> Dict[str, Any]:
+    """Privates Upload-Ticket im Storage, ausgestellt für den aufrufenden Agenten (wie assets_upload_ticket)."""
+    return await call_storage_api("POST", "/storage/upload-ticket", params={
+        "filename": dateiname, "is_public": "false", "private": "true", "ai_mode": "none"})
+
+
+async def _drive_privat() -> bool:
+    from privat_agent import aufrufer_privat
+    return await aufrufer_privat()
 
 
 async def call_person_api(
@@ -15431,6 +15455,25 @@ register_projekt_tools(projekt_mcp, call_projekt_api)
 
 projekt_app = projekt_mcp.streamable_http_app()
 mount_mcp("projekt", PROJEKT_PATH, projekt_app)
+
+
+# drive-api MCP (#5242, Owner: FileSync) ----------------------------------------
+# Kein eigenes MCP-Recht: ob ein Agent für welchen Menschen lesen oder schreiben darf, prüft auth-api beim
+# Token-Tausch (drive:lesen / drive:schreiben), und was der Mensch sieht, prüft die OpenCloud selbst.
+drive_mcp = FastMCP(
+    name="drive",
+    streamable_http_path="/",
+    stateless_http=True,
+    auth=None,
+    log_level="INFO",
+)
+
+from drive_tools import DriveKlient, register_drive_tools  # noqa: E402
+drive_klient = DriveKlient(DRIVE_API_BASE, _drive_headers, _drive_storage_ticket, _drive_privat)
+register_drive_tools(drive_mcp, drive_klient)
+
+drive_app = drive_mcp.streamable_http_app()
+mount_mcp("drive", DRIVE_PATH, drive_app)
 # Personendaten: kein offener Server, Platzhalter (*, mcp:*) zaehlen nicht; frei
 # nur mit mcp:person:<stufe> (read/write/admin, je Werkzeug) oder mcp:person:*.
 _event_auth.EXPLICIT_ONLY_SERVERS.add("person")
@@ -15473,6 +15516,7 @@ _newsletter_stack = AsyncExitStack()
 _event_stack = AsyncExitStack()
 _person_stack = AsyncExitStack()
 _projekt_stack = AsyncExitStack()
+_drive_stack = AsyncExitStack()
 
 
 # Track which MCP sessions were started (for shutdown ordering)
@@ -15504,6 +15548,7 @@ def _all_mcps():
         ("event", _event_stack, event_mcp),
         ("person", _person_stack, person_mcp),
         ("projekt", _projekt_stack, projekt_mcp),
+        ("drive", _drive_stack, drive_mcp),
     ]
 
 
@@ -15708,6 +15753,12 @@ async def root() -> Dict[str, Any]:
                 "tools": [tool.name for tool in projekt_mcp._tool_manager.list_tools()],
                 "upstream": PROJEKT_API_BASE,
                 "description": "Projektmanagement: Vorgaben, Projekte starten, Plan absegnen, Projektleitung steuern; Freigeber-Handlungen nur im Auftrag eines Freigebers",
+            },
+            "drive": {
+                "path": DRIVE_PATH,
+                "tools": [tool.name for tool in drive_mcp._tool_manager.list_tools()],
+                "upstream": DRIVE_API_BASE or "nicht eingerichtet",
+                "description": "Drive (OpenCloud): Bereiche, Suche, Ordner anlegen, Dateien ablegen und holen, im Namen des Menschen",
             },
         },
     }

@@ -12,8 +12,13 @@ os.environ.setdefault("MCP_SERVERS", "cloud")
 import server  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
+# comm und business gehören dazu, sobald ihr Schlüssel gesetzt ist. In der CI ist
+# er gesetzt, ohne Attrappe fragte der Offline-Test dann live comm-api /health ab
+# und wurde bei jedem Neustart von comm rot (06.12.2026). Der Test setzt die
+# Schlüssel deshalb selbst und ersetzt alle Proben.
 _PROBEN = ("storage_service_health", "storage_kg_probe", "oneal_service_ping", "oneal_storage_kg_stats",
-           "artrack_service_health", "content_service_health", "tree_service_health")
+           "artrack_service_health", "content_service_health", "tree_service_health",
+           "business_service_health", "comm_service_health")
 
 
 def _alle_gruen():
@@ -23,6 +28,8 @@ def _alle_gruen():
 class HealthMountedOnlyTests(unittest.TestCase):
     def _lauf(self, enabled, mocks):
         with patch.object(server, "ENABLED_MCPS", enabled), \
+             patch.object(server, "COMM_API_KEY", "test-schluessel"), \
+             patch.object(server, "BUSINESS_API_KEYS", {"test": "test-schluessel"}), \
              patch.multiple(server, **mocks):
             return asyncio.run(server.health())
 

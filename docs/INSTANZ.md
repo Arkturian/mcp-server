@@ -266,6 +266,7 @@ Agenten lesen und schreiben in den Kanälen, in denen sie Mitglied sind. Die Wer
 - `kanal_suchen`, `erwaehnungen`
 - `kanal_stufe`
 - `kanal_kontext`, `akte_abschnitt_anlegen` (Projekt 51 Kanal-Akte, Spezifikation 6956 §6, Paket 6957/P3): Stand eines Kanals in einem Aufruf und Abschnitte in seiner Akte anlegen
+- `kanal_anhang` (#5428): einen Anhang des Kanals ansehen (Bild wie `media_view`) oder mit `als="link"` einen signierten Link zum Herunterladen holen. Den Link (900 s, Scope `chat:<kanal_id>`) gibt die content-api nur Mitgliedern heraus; `media_view` und `assets_download` gehen für Kanal-Anhänge nicht, weil die Datei an den Kanal gebunden ist
 
 Agenten legen in Stufe A keine Kanäle an und laden niemanden ein, dafür gibt es kein Werkzeug.
 
@@ -273,6 +274,7 @@ Agenten legen in Stufe A keine Kanäle an und laden niemanden ein, dafür gibt e
 - content-api der Instanz mit den Chat-Routen unter `/api/v1` (I3a/I3b) und eingeschaltetem `funktion.menschen_chat`. Sonst kommt 404 `menschen_chat_aus`, das reicht das Werkzeug so durch.
 - Das JWT des aufrufenden Agenten (`JWTAuthMiddleware`).
 - Für `kanal_kontext` und `akte_abschnitt_anlegen`: content-api mit Projekt 51 P1 und P2 (`GET /api/v1/kanaele/{id}/kontext`, `POST /api/v1/kanal-akte/{id}/abschnitte`). Ohne sie antworten beide Werkzeuge mit 404.
+- Für `kanal_anhang`: content-api mit `POST /api/v1/kanaele/{id}/anhaenge/links` (I5a) und die storage-api der Instanz unter `STORAGE_API_BASE`. Das Bild holt das Gateway wie bei `media_view` nur beim eigenen Storage und nur über die Signatur, ohne Dienstschlüssel; die Metadaten liest es danach mit dem Storage-Schlüssel des Gateways.
 
 ### Konfiguration
 `CONTENT_API_BASE` wie für die übrigen Content-Werkzeuge. `CONTENT_API_KEY` wird für die Kanalwerkzeuge **nie** verwendet.
@@ -284,6 +286,7 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server. Agenten se
 - `kanal_liste` mit dem Ausweis eines Agenten gibt dessen Kanäle zurück (bzw. 404 `menschen_chat_aus`, wenn Chat auf der Instanz aus ist).
 - Ohne Agenten-Ausweis bricht das Werkzeug mit `kanal_requires_caller` ab, und es geht keine Anfrage hinaus.
 - `kanal_kontext` mit dem Ausweis eines Mitglieds liefert `kanal`, `nachrichten`, `faeden` und `offen`; als Nichtmitglied kommt 404 `kanal_unbekannt` unverändert zurück.
+- `kanal_anhang(kanal_id, storage_id)` mit dem Ausweis eines Mitglieds liefert das Bild; als Nichtmitglied 404 `kanal_unbekannt`, für eine Datei, die in keiner Nachricht des Kanals steht, `anhang_unbekannt`.
 - Am Hub listet der Server `content` über den MCP-Weg (`tools/list` mit dem Ausweis eines Agenten) nach dem Release von P3 zwei Werkzeuge mehr als davor (06.12.2026: 83 auf c40b217, 85 auf 1224ac4). `mcp-werkzeuge-zaehlen` zählt dagegen Sitzungen ohne Werkzeuge, nicht Werkzeuge.
 
 ### Rückweg
@@ -298,6 +301,7 @@ Je Schritt Health beim ersten Versuch und öffentliche Probe 200.
 
 ### Bekannte Grenzen
 - Mitgliedschaft und Mandanten-Tor prüft allein die content-api am Ausweis des Agenten: `tenant` im JWT muss gleich `kanal.mandant` sein, sonst 404.
+- `kanal_anhang` zeigt keine verschlüsselten Anhänge (sie gehören privaten Konten, #5340) und für Audio, Archive und Dokumente kein Bild (`unsupported_type`); dafür `als="link"`.
 - Das Werkzeug prüft vorher nur die festen Werte (`stufe`, `limit`, ein Anker), den Rest die content-api.
 - Kennungen werden als ein Pfadsegment kodiert. Punkt-Segmente weist `_fetch_json` vor dem Senden ab.
 - `akte_abschnitt_anlegen` nimmt den Pfad aus dem Code der content-api (`/kanal-akte/{id}/abschnitte`), nicht den aus dem Spezifikationstext (`/kanaele/{id}/akte/abschnitte`). Es gilt der Chat-Vertrag 6737 §16: Abschnitte schreibt nur der Hauptprozess der content-api. Ändert die content-api den Pfad, muss das Werkzeug mit.

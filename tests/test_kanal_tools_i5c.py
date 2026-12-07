@@ -6,6 +6,7 @@ Werkzeuge mit Attrappen-Transport: Pfad, Methode, Parameter und Koerper wie in 6
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -20,7 +21,8 @@ from kanal_tools import register_kanal_tools  # noqa: E402
 K = "01JKANAL000000000000000001"
 N = "01JCHAT0000000000000000001"
 NAMEN = {"kanal_liste", "kanal_lesen", "kanal_posten", "thread_antworten", "faden_lesen", "reaktion_setzen",
-         "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen"}
+         "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen",
+         "nachricht_loeschen"}
 
 
 class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
@@ -86,6 +88,27 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
             ("PUT", f"/api/v1/kanaele/{K}/stufe", {"json_body": {"stufe": "aktiv"}}),
         ])
 
+    async def test_eigene_nachricht_loeschen(self):
+        """#5368: DELETE an die Route der content-api; "nur der Autor" prueft sie selbst."""
+        await self.rufe("nachricht_loeschen", {"kanal_id": K, "nachricht_id": N})
+        self.assertEqual(self.calls, [("DELETE", f"/api/v1/kanaele/{K}/nachrichten/{N}", {})])
+
+    async def test_loeschen_204_gibt_klare_antwort(self):
+        async def leer(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return {}
+        mcp = FastMCP("isolated-kanal-204")
+        register_kanal_tools(mcp, leer)
+        antwort = await mcp.call_tool("nachricht_loeschen", {"kanal_id": K, "nachricht_id": N})
+        # FastMCP.call_tool liefert je nach Version (content, structured) oder nur content.
+        if isinstance(antwort, tuple):
+            antwort = antwort[0]
+        self.assertEqual(json.loads(antwort[0].text), {"geloescht": True, "nachricht_id": N})
+
+    async def test_loeschen_kennungen_bleiben_ein_segment(self):
+        await self.rufe("nachricht_loeschen", {"kanal_id": K, "nachricht_id": "x/../../posts/1"})
+        self.assertEqual(self.calls[0][1], f"/api/v1/kanaele/{K}/nachrichten/x%2F..%2F..%2Fposts%2F1")
+
     async def test_kennung_mit_schraegstrich_bleibt_ein_segment(self):
         await self.rufe("kanal_lesen", {"kanal_id": "a/../erwaehnungen"})
         self.assertEqual(self.calls[0][1], "/api/v1/kanaele/a%2F..%2Ferwaehnungen/nachrichten")
@@ -95,7 +118,9 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
                            ("kanal_lesen", {"kanal_id": K, "vor": "a", "nach": "b"}),
                            ("kanal_lesen", {"kanal_id": K, "limit": 101}),
                            ("kanal_suchen", {"q": "x y", "limit": 51}),
-                           ("kanal_lesen", {"kanal_id": " "})):
+                           ("kanal_lesen", {"kanal_id": " "}),
+                           ("nachricht_loeschen", {"kanal_id": K, "nachricht_id": " "}),
+                           ("nachricht_loeschen", {"kanal_id": "", "nachricht_id": N})):
             with self.assertRaises(Exception, msg=name):
                 await self.rufe(name, args)
         self.assertEqual(self.calls, [])

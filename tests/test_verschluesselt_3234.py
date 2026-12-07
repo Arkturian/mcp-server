@@ -162,6 +162,19 @@ def test_media_view_verschluesselt_ohne_umrechnung(welt, als_agent):
     assert asyncio.run(welt["server"].storage_media_view(id=55))["error"] == "encrypted_no_preview"
 
 
+def test_media_view_meldet_nur_eigene_verschluesselte_bilder_an(welt, als_agent):
+    """Wie assets_download: Anmelden bei cloud-api (#3234) nur fuer eigene Objekte. Ein geteiltes
+    Bild gehoert dem Teilenden, der Agent meldet es nicht an (Hinweis Cloud-worker2 zu #5428)."""
+    welt["meta"] = {"encrypted": True, "mime_type": "image/png", "original_filename": "encrypted-55"}
+    asyncio.run(welt["server"].storage_media_view(id=55))
+    assert [u for _, u, _ in welt["json"] if "/encrypted-objects" in u], "eigenes Bild: angemeldet"
+    welt["item_shared_by"] = "Bob"
+    welt["json"].clear()
+    r = asyncio.run(welt["server"].storage_media_view(id=55))
+    assert "shared by Bob" in r[1] and "verschlüsselt" in r[1]
+    assert not any("/encrypted-objects" in u for _, u, _ in welt["json"]), "geteiltes Bild: nicht angemeldet"
+
+
 def test_content_disposition():
     from server import _cd_name
     assert _cd_name("attachment; filename*=UTF-8''Zo%C3%AB%20x.pdf") == "Zoë x.pdf"

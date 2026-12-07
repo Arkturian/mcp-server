@@ -5504,9 +5504,12 @@ async def content_sections_patch(
     description="""Read a live whiteboard (board post, doc_type "board").
 
     Returns every object with id, art (statement | notiz | pfeil | rahmen |
-    bild), x, y, w, h, optional z and farbe, text (statement, notiz, rahmen
-    title, pfeil label), vorgabe_id (statement), von/nach (pfeil),
-    storage_id (bild), plus the board's text form and doc_version.
+    bild | text | form | strich | linie), x, y, w, h, optional z and farbe,
+    text (statement, notiz, text, form, rahmen title, pfeil/linie label),
+    vorgabe_id (statement), von/nach (pfeil), storage_id (bild), form
+    (rechteck | ellipse | raute), punkte (strich: "dx,dy dx,dy ..." relative
+    to x, y), x2/y2 (end of a linie), breite (strich, linie), spitze (linie:
+    keine | ende | beide), plus the board's text form and doc_version.
     Sorted by position (y, then x).
 
     Args:
@@ -5521,14 +5524,21 @@ async def content_board_get(post_id: int) -> Any:
     name="board_objekte_anlegen",
     description="""Add objects to a live whiteboard. Open browsers see them at once.
 
-    Each object: {"art": "statement"|"notiz"|"pfeil"|"rahmen"|"bild",
-    "x": num, "y": num, "w": num, "h": num, ...}. Optional "id" (letters,
-    digits, _ and -, max 64; the server picks "o-…" if omitted).
-    - statement / notiz: "text" required; statement may carry "vorgabe_id".
+    Each object: {"art": "statement"|"notiz"|"pfeil"|"rahmen"|"bild"|"text"|
+    "form"|"linie", "x": num, "y": num, "w": num, "h": num, ...}. Optional
+    "id" (letters, digits, _ and -, max 64; the server picks "o-…" if omitted).
+    - statement / notiz / text: "text" required; statement may carry
+      "vorgabe_id". text is free text on the canvas without a note.
+    - form (shape): "form" = "rechteck" | "ellipse" | "raute", optional "text".
     - pfeil (arrow, connects two objects): "von" and "nach" object ids;
       w/h optional.
+    - linie (free line): "x2", "y2" end point, w/h optional, optional
+      "breite" 1-40 and "spitze" = "keine" | "ende" | "beide".
     - rahmen (frame): optional "text" as title.
     - bild (image): "storage_id" of a storage file.
+    - strich (freehand stroke) is drawn by people only: agents get 403
+      board_art_nicht_fuer_agenten; you may move one with board_objekt_aendern
+      but not change its "punkte".
     Optional "farbe" ("#rrggbb"), "z", and up to 16 own simple fields.
     Up to 200 objects per call. Invalid objects: 422 with the error code
     and index; an existing id: 409.

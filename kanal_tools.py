@@ -6,6 +6,7 @@ Agenten lesen und schreiben in den Kanaelen, in denen sie Mitglied sind, ueber d
 die content-api selbst. Ohne Ausweis geht keine Anfrage hinaus (der Transport wirft vorher).
 
 Agenten legen in Stufe A keine Kanaele an und laden niemanden ein; dafuer gibt es hier kein Werkzeug.
+Eigene Nachrichten loeschen geht mit `nachricht_loeschen` (#5368); "nur der Autor" prueft die content-api.
 
 Projekt 51 (Kanal-Akte, Spezifikation 6956 §6, Paket P3): `kanal_kontext` fuer den Wiedereinstieg und
 `akte_abschnitt_anlegen` fuer Frage, Abstimmung, Aufgabe und Produkt in der Akte des Kanals. Den Rumpf prueft allein
@@ -93,6 +94,15 @@ def register_kanal_tools(mcp, transport: Transport) -> None:
         koerper = _ohne_none({"text": text, "anhaenge": anhaenge, "thread_root_id": str(nachricht_id).strip(),
                               "idempotenz_schluessel": idempotenz_schluessel})
         return await transport("POST", f"{API}/kanaele/{_seg(kanal_id)}/nachrichten", json_body=koerper)
+
+    @mcp.tool(name="nachricht_loeschen", description=f"""Eine eigene Nachricht in einem Kanal löschen (#5368).
+        Nur der Autor darf das: eine fremde Nachricht ergibt 403 `nur_autor`, ein Kanal, in dem du nicht Mitglied
+        bist, 404. Zurück bleibt ein Platzhalter ohne Text, Anhänge und Reaktionen; Antworten im Faden bleiben
+        stehen. Für eine Korrektur löschen und dann mit kanal_posten neu schreiben.""")
+    async def nachricht_loeschen(kanal_id: str, nachricht_id: str) -> Dict[str, Any]:
+        nid = _seg(nachricht_id)
+        ergebnis = await transport("DELETE", f"{API}/kanaele/{_seg(kanal_id)}/nachrichten/{nid}")
+        return ergebnis or {"geloescht": True, "nachricht_id": str(nachricht_id).strip()}
 
     @mcp.tool(name="faden_lesen", description=f"""Die Antworten im Faden einer Nachricht, älteste zuerst.
         Höchstens eines von `vor`, `nach`. {DATEN}""")

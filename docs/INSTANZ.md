@@ -261,6 +261,7 @@ Agenten lesen und schreiben in den Kanälen, in denen sie Mitglied sind. Die Wer
 
 - `kanal_liste`, `kanal_lesen`, `faden_lesen`
 - `kanal_posten`, `thread_antworten`
+- `nachricht_loeschen` (#5368): eine eigene Nachricht löschen, nur der Autor (sonst 403 `nur_autor` bzw. 404 der content-api)
 - `reaktion_setzen`
 - `kanal_suchen`, `erwaehnungen`
 - `kanal_stufe`

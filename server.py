@@ -1727,31 +1727,58 @@ def _eigener_storage_abruf(url: str, object_id: Optional[int] = None) -> Optiona
     """,
 )
 async def storage_media_view(id: int, max_px: int = 1568):  # noqa: A002
-    from mcp.server.fastmcp import Image as _McpImage
-
     _require_agent("media_view")
-    max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
     res = await call_cloud_api("POST", "/api/agents/self/media-urls", json_body={"ids": [id]})
     item = next((i for i in (res or {}).get("items", []) if i.get("id") == id), None)
     if not item or not item.get("url"):
         return {"id": id, "error": (item or {}).get("error") or "not_granted"}
-    abruf_basis = _eigener_storage_abruf(item["url"], id)       # #4746: nie der Host aus dem Link
+    geholt = await _signiert_ansehen(id, item["url"], max_px)
+    if isinstance(geholt, dict):
+        return geholt
+    bild, meta, echter_name, verschl = geholt
+    beschreibung = _bild_beschreibung(id, meta, echter_name)
+    if verschl:
+        beschreibung += " · verschlüsselt, Original ohne Verkleinerung"
+        if not item.get("shared_by"):
+            await _verschl_anmelden(id)
+    if item.get("shared_by"):
+        beschreibung += f" · shared by {item['shared_by']}"
+    return [bild, beschreibung]
+
+
+def _bild_beschreibung(object_id: int, meta: Dict[str, Any], echter_name: Optional[str]) -> str:
+    mime = str(meta.get("mime_type") or "").lower()
+    return (f"id {object_id} · {echter_name or meta.get('original_filename') or ''} · {mime}"
+            f" · original {meta.get('width') or '?'}×{meta.get('height') or '?'}")
+
+
+async def _signiert_ansehen(object_id: int, url: str, max_px: int, *, verschluesselt_erlaubt: bool = True):
+    """Bild, Videobild oder PDF-Seite zu einem schon signierten Storage-Link holen (media_view;
+    kanal_anhang #5428 mit dem Link der content-api fuer `chat:<kanal_id>`).
+
+    Geholt wird nur beim eigenen Storage (#4746) und nur ueber die Signatur, ohne Dienstschluessel
+    (Post 5782): was der Aufrufer nicht lesen darf, bekommt auch das Gateway nicht. Rueckgabe: ein
+    Fehler als dict mit `id` und `error`, sonst (Bild, meta, Name aus dem Kopf, verschluesselt)."""
+    from mcp.server.fastmcp import Image as _McpImage
+
+    max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
+    abruf_basis = _eigener_storage_abruf(url, object_id)       # #4746: nie der Host aus dem Link
     if abruf_basis is None:
-        return {"id": id, "error": "unexpected_media_url"}
+        return {"id": object_id, "error": "unexpected_media_url"}
     # Metadaten erst nach erfolgreicher Signatur, wie bei assets_download.
-    meta = await call_storage_api("GET", f"/storage/objects/{id}")
+    meta = await call_storage_api("GET", f"/storage/objects/{object_id}")
     mime = str(meta.get("mime_type") or "").lower()
     is_pdf = mime == "application/pdf"
     if not (mime.startswith("image/") or mime.startswith("video/") or is_pdf):
-        return {"id": id, "error": "unsupported_type", "mime_type": mime}
+        return {"id": object_id, "error": "unsupported_type", "mime_type": mime}
 
     verschl = bool(meta.get("encrypted"))
+    if verschl and not verschluesselt_erlaubt:
+        return {"id": object_id, "error": "encrypted_no_preview", "mime_type": mime}
     if verschl and not mime.startswith("image/"):
         # #3234: Fuer verschluesselte Objekte rechnet Storage nichts um (409 encrypted_no_variants):
         # kein Videobild, keine PDF-Seite.
-        return {"id": id, "error": "encrypted_no_preview", "mime_type": mime, "hint": "assets_download"}
-    # Geholt wird nur der signierte Link, ohne Dienstschlüssel (Post 5782):
-    # was der Aufrufer nicht lesen darf, bekommt auch das Gateway nicht.
+        return {"id": object_id, "error": "encrypted_no_preview", "mime_type": mime, "hint": "assets_download"}
     data = bytearray()
     echter_name = None
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
@@ -1759,27 +1786,29 @@ async def storage_media_view(id: int, max_px: int = 1568):  # noqa: A002
         abruf = abruf_basis if verschl else abruf_basis.copy_merge_params(_media_view_params(meta, max_px))
         async with client.stream("GET", abruf) as r:
             if r.status_code != 200:
-                return {"id": id, "error": f"storage_{r.status_code}"}
+                return {"id": object_id, "error": f"storage_{r.status_code}"}
             if verschl:
                 echter_name = _cd_name(r.headers.get("content-disposition"))
             ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
             if not ctype.startswith("image/"):
-                return {"id": id, "error": "pdf_preview_unavailable" if is_pdf else "no_image_returned",
+                return {"id": object_id, "error": "pdf_preview_unavailable" if is_pdf else "no_image_returned",
                         "mime_type": mime}
             async for chunk in r.aiter_bytes():
                 data += chunk
                 if len(data) > _MEDIA_VIEW_MAX_BYTES:
-                    return {"id": id, "error": "too_large", "hint": "smaller max_px"}
+                    return {"id": object_id, "error": "too_large", "hint": "smaller max_px"}
     fmt = {"image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(ctype, "jpeg")
-    beschreibung = (f"id {id} · {echter_name or meta.get('original_filename') or ''} · {mime}"
-                    f" · original {meta.get('width') or '?'}×{meta.get('height') or '?'}")
-    if verschl:
-        beschreibung += " · verschlüsselt, Original ohne Verkleinerung"
-        if not item.get("shared_by"):
-            await _verschl_anmelden(id)
-    if item.get("shared_by"):
-        beschreibung += f" · shared by {item['shared_by']}"
-    return [_McpImage(data=bytes(data), format=fmt), beschreibung]
+    return _McpImage(data=bytes(data), format=fmt), meta, echter_name, verschl
+
+
+async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id: str):
+    """Fuer kanal_anhang (#5428): wie media_view, Quelle ist der Link der content-api. Verschluesselte
+    Anhaenge holt das Gateway nicht (sie gehoeren privaten Konten, #5340)."""
+    geholt = await _signiert_ansehen(storage_id, url, max_px, verschluesselt_erlaubt=False)
+    if isinstance(geholt, dict):
+        return geholt
+    bild, meta, echter_name, _ = geholt
+    return [bild, _bild_beschreibung(storage_id, meta, echter_name) + f" · Anhang im Kanal {kanal_id}"]
 
 
 @storage_mcp.tool(
@@ -7492,7 +7521,7 @@ artrack_app = artrack_mcp.streamable_http_app()
 codepilot_app = codepilot_mcp.streamable_http_app()
 # Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
 from kanal_tools import register_kanal_tools  # noqa: E402
-register_kanal_tools(content_mcp, call_kanal_api)
+register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen)
 
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()

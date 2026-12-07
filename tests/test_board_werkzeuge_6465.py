@@ -48,3 +48,14 @@ def test_werkzeuge_sind_angemeldet():
     namen = {t.name for t in asyncio.run(server.content_mcp.list_tools())}
     assert {"board_get", "board_objekte_anlegen", "board_objekt_aendern",
             "board_objekt_loeschen"} <= namen
+
+
+def test_beschreibungen_nennen_die_neuen_arten_5449():
+    """#5449: Agenten erfahren aus der Beschreibung, dass es text, form und linie gibt und dass
+    Striche Menschen vorbehalten sind (content-api antwortet sonst 403)."""
+    tools = {t.name: t.description for t in asyncio.run(server.content_mcp.list_tools())}
+    anlegen = tools["board_objekte_anlegen"]
+    for teil in ('"text"', '"form"', '"linie"', "rechteck", "x2", "spitze", "board_art_nicht_fuer_agenten"):
+        assert teil in anlegen, teil
+    for teil in ("strich", "punkte", "x2/y2", "breite", "spitze"):
+        assert teil in tools["board_get"], teil

@@ -314,7 +314,7 @@ def _match_permission(held: str, required: str) -> bool:
 # Schluessel bei Tokens ohne kid, eigener Abruf der Widerrufsliste (revoked-agent-jtis,
 # min_agent_iat) mit eigenem Zustand, aud-Tor in _token_abweisen, verify_aud=False.
 # Jetzt das gemeinsame Pruefmodul der auth-api, von Cloud-Security abgenommen (#2987,
-# Kommentar 8827): vendort als agentos_jwt.py, 1.1.1 aus auth-api 33078a4 (#5620, CW2 22781; vorher jwt-v1.0.1
+# Kommentar 8827): vendort als agentos_jwt.py, Tag jwt-v1.1.1 (33078a4, #5620, CW2 22781; vorher jwt-v1.0.1
 # 225a7e7), sha256 c5efe8a25d9e89740dc0fefa7547ccc8b30835f951863e81b71f6a5eb4239963
 # (tests/test_agentos_jwt_3161.py prueft die Summe). Es prueft:
 #   - Signatur nur RS256, Schluessel nur nach kid (ohne kid: abgewiesen), JWKS

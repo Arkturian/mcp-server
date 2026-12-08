@@ -39,7 +39,7 @@ for _k in ("ARKTURIAN_API_KEY", "ONEAL_STORAGE_API_KEY", "JWT_PUBLIC_KEY", "COMM
 import agentos_jwt  # noqa: E402
 import auth  # noqa: E402
 
-SHA256 = "c5efe8a25d9e89740dc0fefa7547ccc8b30835f951863e81b71f6a5eb4239963"   # agentos_jwt 1.1.1 (auth-api 33078a4, #5620, CW2 22781)
+SHA256 = "c5efe8a25d9e89740dc0fefa7547ccc8b30835f951863e81b71f6a5eb4239963"   # jwt-v1.1.1 (33078a4, #5620, CW2 22781)
 CALL = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "werkzeug", "arguments": {}}})
 CHATGPT = "e03f38c4-0000-4000-8000-000000000001"          # Form wie in auth_db, ausgedacht

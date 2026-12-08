@@ -114,6 +114,16 @@ class FreigabeTests(unittest.IsolatedAsyncioTestCase):
                                                  "email": "svc@neo.example", "imap_host": "webmail.neo.example",
                                                  "gesendet_ordner": "Gesendete Elemente"})
         self.assertEqual(calls[3][2]["json_body"]["gesendet_ordner"], "Gesendete Elemente")
+        # #5594: `zugriff` geht durch, leer zum Zurücknehmen auch.
+        await mcp.call_tool("postfach_aendern", {"kennung": "neo_anna", "version": 2, "zugriff": "besitzer_agenten"})
+        self.assertEqual(calls[4][2]["json_body"], {"version": 2, "zugriff": "besitzer_agenten"})
+        await mcp.call_tool("postfach_aendern", {"kennung": "neo_anna", "version": 3, "zugriff": ""})
+        self.assertEqual(calls[5][2]["json_body"], {"version": 3, "zugriff": ""})
+        await mcp.call_tool("postfach_anlegen", {"kennung": "neo_b", "mandant": "neo", "anbieterweg": "imap",
+                                                 "email": "b@neo.example", "private": True,
+                                                 "zugriff": "besitzer_agenten"})
+        self.assertEqual(calls[6][2]["json_body"]["zugriff"], "besitzer_agenten")
+        self.assertIn("zugriff_antrag", tools["postfach_aendern"].description)
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):

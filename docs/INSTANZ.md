@@ -501,6 +501,8 @@ Rückweg von #4785 und #4796 zuletzt geprobt am 03.12.2026 mit dem mcp-server-Re
 
 Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimnis_anfordern(art="generisch", ziel="comm:imap:<kennung>")` ein. Trennen bleibt dem Menschen: Ein Werkzeug dafür gibt es nicht, und comm-api antwortet einem Agenten mit 403 `trennen_nur_mensch`.
 
+Karte neu zustellen (#5602): Gibt es für dasselbe Ziel und denselben Menschen schon eine offene Anfrage, kommt sie mit `bestehend: true` zurück, ohne zweite Karte. Findet der Mensch die Karte nicht mehr, ruft der Agent `geheimnis_anfordern(..., neu_zustellen=true)` auf. Dann geht eine neue Karte zur selben Anfrage hinaus (`neu_zugestellt: true`), und die alte wird geschlossen. Das Werkzeug reicht den Parameter nur gesetzt weiter. Wirkung ab cloud-api PR #231, ein älterer Stand übergeht ihn (200, keine neue Karte). Rückweg: Revert und Release, keine Daten.
+
 Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld, Transport ohne Ausweis). Live: `postfach_liste` mit dem Ausweis eines Agenten ohne Recht ergibt 403 `kein_einrichter`.
 
 Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #71, main b21ae33a): vor 15:58:40Z mit Health 200, zurück auf 3c5953a3 um 16:00:08Z mit Health 200 und ohne `postfach_tools.py`, wieder vor um 16:02:04Z mit Health 200 um 16:02:47Z. Live-Probe Comm 16:13Z: `postfach_liste` 200, mit dem Ausweis vor der Vergabe des Rechts 403 `kein_einrichter`.

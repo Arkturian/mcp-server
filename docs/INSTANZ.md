@@ -501,6 +501,8 @@ Rückweg von #4785 und #4796 zuletzt geprobt am 03.12.2026 mit dem mcp-server-Re
 
 Ein Kennwort nimmt kein Werkzeug an. Der Mensch tippt es auf der Karte `geheimnis_anfordern(art="generisch", ziel="comm:imap:<kennung>")` ein. Trennen bleibt dem Menschen: Ein Werkzeug dafür gibt es nicht, und comm-api antwortet einem Agenten mit 403 `trennen_nur_mensch`.
 
+Karte neu zustellen (#5602): Gibt es für dasselbe Ziel und denselben Menschen schon eine offene Anfrage, kommt sie mit `bestehend: true` zurück, ohne zweite Karte. Findet der Mensch die Karte nicht mehr, ruft der Agent `geheimnis_anfordern(..., neu_zustellen=true)` auf. Dann geht eine neue Karte zur selben Anfrage hinaus (`neu_zugestellt: true`), und die alte wird geschlossen. Das Werkzeug reicht den Parameter nur gesetzt weiter. Wirkung ab cloud-api PR #231, ein älterer Stand übergeht ihn (200, keine neue Karte). Rückweg: Revert und Release, keine Daten.
+
 Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld, Transport ohne Ausweis). Live: `postfach_liste` mit dem Ausweis eines Agenten ohne Recht ergibt 403 `kein_einrichter`.
 
 Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #71, main b21ae33a): vor 15:58:40Z mit Health 200, zurück auf 3c5953a3 um 16:00:08Z mit Health 200 und ohne `postfach_tools.py`, wieder vor um 16:02:04Z mit Health 200 um 16:02:47Z. Live-Probe Comm 16:13Z: `postfach_liste` 200, mit dem Ausweis vor der Vergabe des Rechts 403 `kein_einrichter`.
@@ -754,3 +756,13 @@ Filterliste oder mit 403/409 von comm-api.
 **Prüfen.** `tests/test_profilbild_setzen_5272.py`.
 
 **Rückweg.** Revert über den Release des mcp-server, keine Daten.
+
+## Prüfmodul agentos_jwt 1.1.1 (#3161, #5620)
+
+**Zweck:** Das Gateway prüft jedes Token mit dem gemeinsamen Modul der auth-api, vendort als `agentos_jwt.py`. Seit 1.1.0 (Tag `jwt-v1.1.0`, f4ccc04, #5571) wird ein Token mit `sid`, also die Browser-Anmeldung eines Menschen, gegen `revoked_sids` aus `/.well-known/revoked-agent-jtis` geprüft. Nach dem Abmelden kommt 401 `sid_revoked`, nicht erst zum `exp`. Tokens ohne `sid` (Agenten, Dienste, `/auth/login`) verhalten sich wie in 1.0.1. 1.1.1 (Tag `jwt-v1.1.1`, 33078a4) schließt den Übergang: Ein Stand von 1.0.x kennt keine sids, behält aber sein `since`. Damit fehlten am Gateway die Abmeldungen aus der Stunde vor dem Wechsel. 1.1.1 lässt `since` dann fallen, und der erste Abruf liest alles.
+
+**Konfiguration:** `MCP_JWT_STATE_DIR` (Vorgabe `/var/lib/mcp-server/agentos_jwt`, dienstlokal) muss bleibend sein. Tokens mit `sid` warten auf den Widerrufsstand. Gab es noch nie einen, kommt 503, und nur ein Stand auf Platte übersteht einen Neustart während eines Ausfalls der auth-api.
+
+**Prüfen:** `tests/test_agentos_jwt_3161.py` prüft das Modul byte-gleich (sha256 `c5efe8a2…`, Version 1.1.1) und am echten Middleware-Pfad: eine beendete Anmeldung gibt 401 `sid_revoked`, eine laufende 200, ohne Widerrufsstand 503, und ein Stand von 1.0.x holt die Abmeldungen davor.
+
+**Rückweg:** Revert und Release, keine Daten. Danach gelten Tokens mit `sid` wieder bis `exp`.

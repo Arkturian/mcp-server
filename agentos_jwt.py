@@ -34,7 +34,7 @@ Rules (fail-closed):
 """
 from __future__ import annotations
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 import asyncio
 import json
@@ -545,6 +545,11 @@ class Verifier:
             since = data.get("since")
             if since is not None and not isinstance(since, str):
                 raise TypeError("since")
+            if "sids" not in data:
+                # 1.1.1 (Cloud-worker2 68469c00): a state written by 1.0.x read revoked_sids and dropped
+                # them; keeping its `since` would never fetch the endings of the hour before. Drop
+                # `since`, the first poll then reads the whole published window.
+                since = None
             sids = {str(k): int(v) for k, v in data.get("sids", {}).items()}
             self._jtis, self._min_iat, self._owner_min_iat, self._since = jtis, min_iat, owners, since
             self._sids = sids

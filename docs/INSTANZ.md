@@ -757,12 +757,12 @@ Filterliste oder mit 403/409 von comm-api.
 
 **Rückweg.** Revert über den Release des mcp-server, keine Daten.
 
-## Prüfmodul agentos_jwt 1.1.0 (#3161, #5620)
+## Prüfmodul agentos_jwt 1.1.1 (#3161, #5620)
 
-**Zweck:** Das Gateway prüft jedes Token mit dem gemeinsamen Modul der auth-api, vendort als `agentos_jwt.py`. Seit 1.1.0 (Tag `jwt-v1.1.0`, f4ccc04, #5571) wird ein Token mit `sid`, also die Browser-Anmeldung eines Menschen, gegen `revoked_sids` aus `/.well-known/revoked-agent-jtis` geprüft. Nach dem Abmelden kommt 401 `sid_revoked`, nicht erst zum `exp`. Tokens ohne `sid` (Agenten, Dienste, `/auth/login`) verhalten sich wie in 1.0.1.
+**Zweck:** Das Gateway prüft jedes Token mit dem gemeinsamen Modul der auth-api, vendort als `agentos_jwt.py`. Seit 1.1.0 (Tag `jwt-v1.1.0`, f4ccc04, #5571) wird ein Token mit `sid`, also die Browser-Anmeldung eines Menschen, gegen `revoked_sids` aus `/.well-known/revoked-agent-jtis` geprüft. Nach dem Abmelden kommt 401 `sid_revoked`, nicht erst zum `exp`. Tokens ohne `sid` (Agenten, Dienste, `/auth/login`) verhalten sich wie in 1.0.1. 1.1.1 (auth-api 33078a4, noch ohne Tag) schließt den Übergang: Ein Stand von 1.0.x kennt keine sids, behält aber sein `since`. Damit fehlten am Gateway die Abmeldungen aus der Stunde vor dem Wechsel. 1.1.1 lässt `since` dann fallen, und der erste Abruf liest alles.
 
 **Konfiguration:** `MCP_JWT_STATE_DIR` (Vorgabe `/var/lib/mcp-server/agentos_jwt`, dienstlokal) muss bleibend sein. Tokens mit `sid` warten auf den Widerrufsstand. Gab es noch nie einen, kommt 503, und nur ein Stand auf Platte übersteht einen Neustart während eines Ausfalls der auth-api.
 
-**Prüfen:** `tests/test_agentos_jwt_3161.py` prüft das Modul byte-gleich (sha256 `c06eaa61…`, Version 1.1.0) und am echten Middleware-Pfad: eine beendete Anmeldung gibt 401 `sid_revoked`, eine laufende 200, ohne Widerrufsstand 503.
+**Prüfen:** `tests/test_agentos_jwt_3161.py` prüft das Modul byte-gleich (sha256 `c5efe8a2…`, Version 1.1.1) und am echten Middleware-Pfad: eine beendete Anmeldung gibt 401 `sid_revoked`, eine laufende 200, ohne Widerrufsstand 503, und ein Stand von 1.0.x holt die Abmeldungen davor.
 
 **Rückweg:** Revert und Release, keine Daten. Danach gelten Tokens mit `sid` wieder bis `exp`.

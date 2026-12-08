@@ -39,7 +39,7 @@ for _k in ("ARKTURIAN_API_KEY", "ONEAL_STORAGE_API_KEY", "JWT_PUBLIC_KEY", "COMM
 import agentos_jwt  # noqa: E402
 import auth  # noqa: E402
 
-SHA256 = "c06eaa61a0ae502b46ae4bf270c0bf5c57fdd2869a639172e0ffee8e14d5a78f"   # jwt-v1.1.0 (f4ccc04, #5620)
+SHA256 = "c5efe8a25d9e89740dc0fefa7547ccc8b30835f951863e81b71f6a5eb4239963"   # agentos_jwt 1.1.1 (auth-api 33078a4, #5620, CW2 22781)
 CALL = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "werkzeug", "arguments": {}}})
 CHATGPT = "e03f38c4-0000-4000-8000-000000000001"          # Form wie in auth_db, ausgedacht
@@ -91,6 +91,8 @@ class Welt:
         self.keys = [_jwk(_K1, "k1")]
         self.revoked: list[str] = []
         self.revoked_sids: list[str] = []          # #5620: beendete Browser-Anmeldungen (agentos_jwt 1.1.0)
+        self.sids_seit: dict[str, str] = {}        # sid -> revoked_at; mit since nur neuere (wie die auth-api)
+        self.params: list = []
         self.min_iat = None
         self.jwks_weg = False
         self.rev_weg = False
@@ -99,6 +101,7 @@ class Welt:
 
     async def afetch(self, url, params):
         self.abrufe.append(url.rsplit("/", 1)[-1])
+        self.params.append(params)
         if url.endswith("/jwks.json"):
             if self.jwks_weg:
                 raise httpx.ConnectError("auth-api weg")
@@ -107,7 +110,10 @@ class Welt:
             if self.rev_weg:
                 raise httpx.ConnectError("auth-api weg")
             return {"revoked_jtis": [{"jti": j} for j in self.revoked], "as_of": "2026-11-16T10:00:00Z",
-                    "min_agent_iat": self.min_iat, "revoked_sids": [{"sid": s} for s in self.revoked_sids]}
+                    "min_agent_iat": self.min_iat,
+                    "revoked_sids": [{"sid": s} for s in self.revoked_sids]
+                    + [{"sid": s, "revoked_at": t} for s, t in self.sids_seit.items()
+                       if not (params or {}).get("since") or t > params["since"]]}
         raise AssertionError(url)
 
 
@@ -139,10 +145,10 @@ def gw(monkeypatch, tmp_path):
 
 
 # ── Das Modul selbst ────────────────────────────────────────────────────────────
-def test_vendort_byte_gleich_zu_jwt_v1_1_0():
+def test_vendort_byte_gleich_zu_agentos_jwt_1_1_1():
     roh = (Path(auth.__file__).parent / "agentos_jwt.py").read_bytes()
     assert hashlib.sha256(roh).hexdigest() == SHA256
-    assert agentos_jwt.__version__ == "1.1.0"
+    assert agentos_jwt.__version__ == "1.1.1"
 
 
 def test_angenommene_klassen_und_issuer(monkeypatch):
@@ -388,6 +394,22 @@ def test_zustand_auf_platte_ueberlebt_neustart_ohne_auth_api(gw, tmp_path):
     gw.neu(state_dir=ort)
     assert gw.ruf(_token(_agent())).status_code == 200
     assert gw.ruf(_token(_agent(), jti="weg-1")).json()["reason"] == "jti_revoked"
+
+
+def test_stand_von_1_0_x_holt_die_abmeldungen_davor(gw, tmp_path):
+    """#5620 mit 1.1.1 (CW2 22781): Ein Stand, den 1.0.x geschrieben hat, kennt keine sids, aber ein `since`. Mit
+    diesem `since` lieferte die auth-api nur neuere Abmeldungen, eine Abmeldung der Stunde davor fehlte am Gateway.
+    1.1.1 laesst `since` dann fallen, der erste Abruf liest alles."""
+    ort = tmp_path / "agentos_jwt"
+    ort.mkdir(mode=0o700)
+    (ort / "revocation.json").write_text(json.dumps({"version": "1.0.1", "since": "2026-11-16T09:30:00Z",
+                                                     "jtis": {}, "min_iat": None, "owner_min_iat": {}}))
+    os.chmod(ort / "revocation.json", 0o600)
+    gw.sids_seit = {"sid-davor": "2026-11-16T09:10:00Z"}          # vor dem gespeicherten since abgemeldet
+    gw.neu(state_dir=ort)
+    r = gw.ruf(_token({"type": "user", "sub": "u-alex", "is_superadmin": True, "sid": "sid-davor"}))
+    assert r.status_code == 401 and r.json()["reason"] == "sid_revoked"
+    assert not (gw.params[-1] or {}).get("since")                 # erster Abruf ohne since
 
 
 def test_notnagel_revoked_agent_jtis(gw, monkeypatch):

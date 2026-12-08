@@ -115,19 +115,31 @@ def test_server_meldet_kanal_anhang_an():
     assert "kanal_anhang" in namen
 
 
-def _storage(monkeypatch, *, meta):
+def _jpeg(breite: int, hoehe: int, *, sof: int = 0xC0) -> bytes:
+    """Kleinstes JPEG-Geruest mit APP0, DHT und SOF-Kopf (nur fuer die Masse)."""
+    app0 = b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    dht = b"\xff\xc4\x00\x05\x00\x00\x00"
+    kopf = (b"\xff" + bytes([sof]) + b"\x00\x11\x08" + hoehe.to_bytes(2, "big") + breite.to_bytes(2, "big")
+            + b"\x03" + b"\x00" * 9)
+    return b"\xff\xd8" + app0 + dht + kopf + b"\xff\xda" + b"z" * 32
+
+
+def _storage(monkeypatch, *, antworten):
+    """Fake-Storage wie in echt: Metadaten eines Kanal-Anhangs gibt es fuer den Agenten nicht (404).
+    `antworten` sind (Status, Inhaltstyp, Koerper) je Abruf der Reihe nach."""
     import server
     geholt, json_aufrufe = [], []
 
     async def _fake_json(method, url, **kw):
         json_aufrufe.append((method, url))
-        if f"/storage/objects/{SID}" in url:
-            return meta
-        raise AssertionError(url)
+        raise RuntimeError(f"Upstream 404 from {method} {url}: Not found")
+
+    folge = list(antworten)
 
     def _handler(request):
         geholt.append(request)
-        return httpx.Response(200, content=JPEG, headers={"content-type": "image/jpeg"})
+        status, ctype, koerper = folge.pop(0)
+        return httpx.Response(status, content=koerper, headers={"content-type": ctype})
 
     echt = httpx.AsyncClient
     monkeypatch.setattr(server, "_fetch_json", _fake_json)
@@ -136,33 +148,59 @@ def _storage(monkeypatch, *, meta):
     return server, geholt, json_aufrufe
 
 
-def test_bild_ueber_eigenen_storage_mit_kanal_signatur(monkeypatch):
-    server, geholt, _ = _storage(monkeypatch, meta={"mime_type": "image/png", "width": 3000, "height": 1000,
-                                                    "original_filename": "bildschirm.png"})
+def test_bild_ohne_metadaten_nur_ueber_signatur(monkeypatch):
+    """CloudV2 21512/21813: Der Bildweg las /storage/objects mit dem Agentenausweis und bekam 404."""
+    hoch = _jpeg(722, 1568)
+    server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[(200, "image/jpeg", hoch)])
     r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(host="fremd.example"), 1568, K))
-    assert isinstance(r[0], Image) and r[0].data == JPEG
-    assert "bildschirm.png" in r[1] and f"Anhang im Kanal {K}" in r[1]
+    assert isinstance(r[0], Image) and r[0].data == hoch
+    assert "722×1568" in r[1] and f"Anhang im Kanal {K}" in r[1]
+    assert json_aufrufe == [], "keine Metadaten mit dem Agentenausweis"
+    assert len(geholt) == 1
     url = geholt[0].url
     assert url.host == httpx.URL(server.STORAGE_API_BASE).host, "nie der Host aus dem Link"
     q = dict(url.params)
-    assert q["scope"] == f"chat:{K}" and q["sig"] == "abc" and q["width"] == "1568"
+    assert q["scope"] == f"chat:{K}" and q["sig"] == "abc" and q["exp"] == "99" and q["kid"] == "k1"
+    assert q["height"] == "1568" and q["format"] == "jpg" and "width" not in q
     assert "x-api-key" not in {k.lower() for k in geholt[0].headers}
+    assert "authorization" not in {k.lower() for k in geholt[0].headers}
 
 
-def test_verschluesselt_laut_storage_nicht_geholt(monkeypatch):
-    server, geholt, _ = _storage(monkeypatch, meta={"mime_type": "image/png", "encrypted": True})
+def test_breites_bild_zweiter_abruf_mit_breite(monkeypatch):
+    server, geholt, _ = _storage(monkeypatch, antworten=[(200, "image/jpeg", _jpeg(2509, 1568)),
+                                                         (200, "image/jpeg", _jpeg(1200, 750))])
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    assert "1200×750" in r[1]
+    assert len(geholt) == 2
+    q1, q2 = dict(geholt[0].url.params), dict(geholt[1].url.params)
+    assert q1["height"] == "1200" and "width" not in q1
+    assert q2["width"] == "1200" and "height" not in q2 and q2["sig"] == "abc" and q2["scope"] == f"chat:{K}"
+
+
+def test_verschluesselt_laut_storage_keine_variante(monkeypatch):
+    server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[(409, "application/json", b"{}")])
     r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, K))
-    assert r["error"] == "encrypted_no_preview" and not geholt
+    assert r["error"] == "storage_409" and len(geholt) == 1 and not json_aufrufe
 
 
 def test_link_fuer_anderes_objekt_abgelehnt(monkeypatch):
-    server, geholt, json_aufrufe = _storage(monkeypatch, meta={"mime_type": "image/png"})
+    server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[])
     r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(sid=7), 1568, K))
     assert r["error"] == "unexpected_media_url" and not geholt and not json_aufrufe
 
 
-@pytest.mark.parametrize("mime", ["audio/mpeg", "application/zip"])
-def test_andere_typen_nicht_geholt(monkeypatch, mime):
-    server, geholt, _ = _storage(monkeypatch, meta={"mime_type": mime})
+@pytest.mark.parametrize("ctype,fehler", [("audio/mpeg", "unsupported_type"),
+                                          ("application/zip", "unsupported_type"),
+                                          ("application/pdf", "pdf_preview_unavailable")])
+def test_kein_bild_geliefert(monkeypatch, ctype, fehler):
+    server, geholt, _ = _storage(monkeypatch, antworten=[(200, ctype, b"x" * 64)])
     r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, K))
-    assert r["error"] == "unsupported_type" and not geholt
+    assert r["error"] == fehler and r["mime_type"] == ctype and len(geholt) == 1
+
+
+def test_jpeg_masse():
+    import server
+    assert server._jpeg_masse(_jpeg(1320, 2868)) == (1320, 2868)
+    assert server._jpeg_masse(_jpeg(640, 480, sof=0xC2)) == (640, 480), "progressiv"
+    assert server._jpeg_masse(b"\x89PNG\r\n\x1a\n" + b"0" * 40) is None
+    assert server._jpeg_masse(b"\xff\xd8\xff\xe0\x00") is None, "abgeschnitten"

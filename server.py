@@ -1842,8 +1842,8 @@ async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id
 
     Kanal-Anhaenge sind an den Kanal gebunden, nicht an den Agenten: Metadaten unter /storage/objects
     bekommt er nicht (404). Geholt wird deshalb nur ueber die Signatur, als JPEG mit begrenzter Hoehe;
-    Storage verkleinert nur, nie vergroessert (#5429). Ist das Bild danach breiter als `max_px`, folgt ein
-    zweiter Abruf mit begrenzter Breite. Verschluesseltes weist das Werkzeug vorher ab (`encrypted` der
+    Storage verkleinert nur, nie vergroessert (#5429). Ist danach eine Kante groesser als `max_px`, folgt ein
+    zweiter Abruf mit proportional begrenzter Breite (Videobilder kennen nur `width`). Verschluesseltes weist das Werkzeug vorher ab (`encrypted` der
     content-api); Varianten gibt Storage dafuer ohnehin nicht heraus."""
     from mcp.server.fastmcp import Image as _McpImage
 
@@ -1855,12 +1855,18 @@ async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id
     if isinstance(geholt, dict):
         return geholt
     masse = _jpeg_masse(geholt[0])
-    if masse and masse[0] > max_px:
+    if masse and max(masse) > max_px:
+        # Beide Kanten pruefen: Videobilder begrenzt Storage nur ueber `width` und uebergeht `height`
+        # (ReviewCodex 116fc7c9: Hochkant-Video 1080x1920 trotz max_px 1200). Deshalb proportional
+        # ueber die Breite nachfordern; `width` gilt fuer Bilder wie fuer Videobilder.
+        breite = max(1, masse[0] * max_px // max(masse))
         geholt = await _bild_holen(
-            basis.copy_merge_params({"format": "jpg", "quality": 82, "width": max_px}), storage_id)
+            basis.copy_merge_params({"format": "jpg", "quality": 82, "width": breite}), storage_id)
         if isinstance(geholt, dict):
             return geholt
         masse = _jpeg_masse(geholt[0])
+        if masse and max(masse) > max_px:
+            return {"id": storage_id, "error": "too_large", "hint": "als=\"link\""}
     data, ctype, name = geholt
     groesse = f"{masse[0]}×{masse[1]}" if masse else "?"
     return [_McpImage(data=data, format=_bild_format(ctype)),

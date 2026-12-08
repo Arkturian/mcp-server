@@ -177,6 +177,23 @@ def test_breites_bild_zweiter_abruf_mit_breite(monkeypatch):
     assert q2["width"] == "1200" and "height" not in q2 and q2["sig"] == "abc" and q2["scope"] == f"chat:{K}"
 
 
+def test_hochkant_videobild_proportional_ueber_breite(monkeypatch):
+    """ReviewCodex 116fc7c9: Fuer Videobilder uebergeht Storage `height`; beide Kanten werden geprueft."""
+    server, geholt, _ = _storage(monkeypatch, antworten=[(200, "image/jpeg", _jpeg(1080, 1920)),
+                                                         (200, "image/jpeg", _jpeg(675, 1200))])
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    assert "675×1200" in r[1]
+    q2 = dict(geholt[1].url.params)
+    assert q2["width"] == "675" and "height" not in q2 and q2["sig"] == "abc"
+
+
+def test_bleibt_zu_gross_kein_bild(monkeypatch):
+    server, geholt, _ = _storage(monkeypatch, antworten=[(200, "image/jpeg", _jpeg(1080, 1920)),
+                                                         (200, "image/jpeg", _jpeg(1080, 1920))])
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    assert r["error"] == "too_large" and len(geholt) == 2
+
+
 def test_verschluesselt_laut_storage_keine_variante(monkeypatch):
     server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[(409, "application/json", b"{}")])
     r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, K))

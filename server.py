@@ -1752,13 +1752,13 @@ def _bild_beschreibung(object_id: int, meta: Dict[str, Any], echter_name: Option
             f" · original {meta.get('width') or '?'}×{meta.get('height') or '?'}")
 
 
-async def _signiert_ansehen(object_id: int, url: str, max_px: int, *, verschluesselt_erlaubt: bool = True):
-    """Bild, Videobild oder PDF-Seite zu einem schon signierten Storage-Link holen (media_view;
-    kanal_anhang #5428 mit dem Link der content-api fuer `chat:<kanal_id>`).
+async def _signiert_ansehen(object_id: int, url: str, max_px: int):
+    """Bild, Videobild oder PDF-Seite zu einem schon signierten Storage-Link holen (media_view).
 
     Geholt wird nur beim eigenen Storage (#4746) und nur ueber die Signatur, ohne Dienstschluessel
-    (Post 5782): was der Aufrufer nicht lesen darf, bekommt auch das Gateway nicht. Rueckgabe: ein
-    Fehler als dict mit `id` und `error`, sonst (Bild, meta, Name aus dem Kopf, verschluesselt)."""
+    (Post 5782): was der Aufrufer nicht lesen darf, bekommt auch das Gateway nicht. Die Metadaten liest
+    der Aufrufer mit seinem Ausweis, die Datei muss also an ihn gebunden oder mit ihm geteilt sein.
+    Rueckgabe: ein Fehler als dict mit `id` und `error`, sonst (Bild, meta, Name aus dem Kopf, verschluesselt)."""
     from mcp.server.fastmcp import Image as _McpImage
 
     max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
@@ -1773,42 +1773,112 @@ async def _signiert_ansehen(object_id: int, url: str, max_px: int, *, verschlues
         return {"id": object_id, "error": "unsupported_type", "mime_type": mime}
 
     verschl = bool(meta.get("encrypted"))
-    if verschl and not verschluesselt_erlaubt:
-        return {"id": object_id, "error": "encrypted_no_preview", "mime_type": mime}
     if verschl and not mime.startswith("image/"):
         # #3234: Fuer verschluesselte Objekte rechnet Storage nichts um (409 encrypted_no_variants):
         # kein Videobild, keine PDF-Seite.
         return {"id": object_id, "error": "encrypted_no_preview", "mime_type": mime, "hint": "assets_download"}
+    # Anhängen, nicht ersetzen: `params=` würde exp/kid/sig aus dem Link werfen.
+    abruf = abruf_basis if verschl else abruf_basis.copy_merge_params(_media_view_params(meta, max_px))
+    geholt = await _bild_holen(abruf, object_id, mime=mime)
+    if isinstance(geholt, dict):
+        return geholt
+    data, ctype, name = geholt
+    return _McpImage(data=data, format=_bild_format(ctype)), meta, (name if verschl else None), verschl
+
+
+def _bild_format(ctype: str) -> str:
+    return {"image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(ctype, "jpeg")
+
+
+async def _bild_holen(abruf: httpx.URL, object_id: int, *, mime: str = ""):
+    """Ein Bild nur ueber den signierten Link holen, ohne Dienstschluessel und ohne JWT (Post 5782).
+
+    Den Inhaltstyp prueft es vor dem Koerper. `mime` ist der Typ laut Metadaten, sofern der Aufrufer sie
+    kennt; ohne ihn (kanal_anhang) zaehlt der gelieferte Typ. Rueckgabe: Fehler als dict mit `id` und
+    `error`, sonst (Daten, Inhaltstyp, Name aus Content-Disposition)."""
     data = bytearray()
-    echter_name = None
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
-        # Anhängen, nicht ersetzen: `params=` würde exp/kid/sig aus dem Link werfen.
-        abruf = abruf_basis if verschl else abruf_basis.copy_merge_params(_media_view_params(meta, max_px))
         async with client.stream("GET", abruf) as r:
             if r.status_code != 200:
                 return {"id": object_id, "error": f"storage_{r.status_code}"}
-            if verschl:
-                echter_name = _cd_name(r.headers.get("content-disposition"))
             ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
             if not ctype.startswith("image/"):
-                return {"id": object_id, "error": "pdf_preview_unavailable" if is_pdf else "no_image_returned",
-                        "mime_type": mime}
+                art = mime or ctype
+                if art == "application/pdf":
+                    fehler = "pdf_preview_unavailable"
+                else:
+                    fehler = "no_image_returned" if mime else "unsupported_type"
+                return {"id": object_id, "error": fehler, "mime_type": art}
             async for chunk in r.aiter_bytes():
                 data += chunk
                 if len(data) > _MEDIA_VIEW_MAX_BYTES:
                     return {"id": object_id, "error": "too_large", "hint": "smaller max_px"}
-    fmt = {"image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(ctype, "jpeg")
-    return _McpImage(data=bytes(data), format=fmt), meta, echter_name, verschl
+            return bytes(data), ctype, _cd_name(r.headers.get("content-disposition"))
+
+
+def _jpeg_masse(data: bytes) -> Optional[tuple]:
+    """(Breite, Hoehe) aus dem SOF-Kopf eines JPEG, beide groesser 0, sonst None. Das Gateway hat kein
+    Pillow (#5428)."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 9 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:                                   # Fuellbyte vor dem Marker
+            i += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:         # Marker ohne Laenge
+            i += 2
+            continue
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            breite, hoehe = int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+            return (breite, hoehe) if breite > 0 and hoehe > 0 else None
+        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return None
 
 
 async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id: str):
-    """Fuer kanal_anhang (#5428): wie media_view, Quelle ist der Link der content-api. Verschluesselte
-    Anhaenge holt das Gateway nicht (sie gehoeren privaten Konten, #5340)."""
-    geholt = await _signiert_ansehen(storage_id, url, max_px, verschluesselt_erlaubt=False)
+    """Fuer kanal_anhang (#5428): Quelle ist der Link der content-api fuer `chat:<kanal_id>`.
+
+    Kanal-Anhaenge sind an den Kanal gebunden, nicht an den Agenten: Metadaten unter /storage/objects
+    bekommt er nicht (404). Geholt wird deshalb nur ueber die Signatur, als JPEG mit begrenzter Hoehe;
+    Storage verkleinert nur, nie vergroessert (#5429). Ist danach eine Kante groesser als `max_px`, folgt ein
+    zweiter Abruf mit proportional begrenzter Breite (Videobilder kennen nur `width`). Verschluesseltes weist das Werkzeug vorher ab (`encrypted` der
+    content-api); Varianten gibt Storage dafuer ohnehin nicht heraus."""
+    from mcp.server.fastmcp import Image as _McpImage
+
+    max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
+    basis = _eigener_storage_abruf(url, storage_id)            # #4746: nie der Host aus dem Link
+    if basis is None:
+        return {"id": storage_id, "error": "unexpected_media_url"}
+    geholt = await _bild_holen(basis.copy_merge_params(_media_view_params({}, max_px)), storage_id)
     if isinstance(geholt, dict):
         return geholt
-    bild, meta, echter_name, _ = geholt
-    return [bild, _bild_beschreibung(storage_id, meta, echter_name) + f" · Anhang im Kanal {kanal_id}"]
+    unbestimmt = {"id": storage_id, "error": "image_size_unknown",
+                  "hint": "Die Maße des gelieferten Bildes sind nicht bestimmbar; als=\"link\" holt die Datei."}
+    masse = _jpeg_masse(geholt[0])
+    if masse is None:
+        return unbestimmt                                     # ReviewCodex 3cf413cb: nur bestimmbare Maße
+    if max(masse) > max_px:
+        # Beide Kanten pruefen: Videobilder begrenzt Storage nur ueber `width` und uebergeht `height`
+        # (ReviewCodex 116fc7c9: Hochkant-Video 1080x1920 trotz max_px 1200). Deshalb proportional
+        # ueber die Breite nachfordern; `width` gilt fuer Bilder wie fuer Videobilder.
+        breite = max(1, masse[0] * max_px // max(masse))
+        geholt = await _bild_holen(
+            basis.copy_merge_params({"format": "jpg", "quality": 82, "width": breite}), storage_id)
+        if isinstance(geholt, dict):
+            return geholt
+        masse = _jpeg_masse(geholt[0])
+        if masse is None:
+            return unbestimmt
+        if max(masse) > max_px:
+            return {"id": storage_id, "error": "too_large", "hint": "als=\"link\""}
+    data, ctype, name = geholt
+    groesse = f"{masse[0]}×{masse[1]}"
+    return [_McpImage(data=data, format=_bild_format(ctype)),
+            f"id {storage_id} · {name or ''} · {ctype} · geliefert {groesse} · Anhang im Kanal {kanal_id}"]
 
 
 @storage_mcp.tool(

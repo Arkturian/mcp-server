@@ -12998,7 +12998,8 @@ async def cloud_send_draft_for_review(
 # #3915/#3985: Was die Anfrage an den Agenten zurueckgibt. Eine feste Liste, damit nie mehr als der
 # Stand hinausgeht, auch wenn die cloud-api spaeter weitere Felder liefert. Einen Wert gibt es dort nie.
 _GEHEIMNIS_FELDER = ("id", "status", "zweck", "art", "ziel", "ziel_text", "fuer", "von", "laeuft_ab",
-                     "versuche_rest", "laenge", "sha256_praefix", "karte", "knoten")
+                     "versuche_rest", "laenge", "sha256_praefix", "karte", "knoten",
+                     "bestehend", "neu_zugestellt")       # #5602: offene Anfrage, ggf. neue Karte
 # Ein benanntes Ziel `<ort>:<kennung>` (etwa arkserver:github-dispatch), nie ein Pfad. Welche Ziele es
 # gibt, entscheidet allein die feste Liste der cloud-api (sonst 422 ziel_unbekannt).
 _GEHEIMNIS_ZIEL_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}:[A-Za-z0-9][A-Za-z0-9_.:-]{0,80}")
@@ -13019,15 +13020,22 @@ _GEHEIMNIS_ZIEL_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}:[A-Za-z0-9][A-Za-z0-9_
         "who enters it. Allowed for admins and the agents Cloud, Cloud-Operator and Comm; others "
         "get 403 nicht_erlaubt. Returns only the state {id, status, ziel, ziel_text, karte, "
         "laeuft_ab, ...}, never a value. Afterwards you get system notices (abgelegt with length "
-        "and sha256 prefix, gesperrt after 5 provider rejections, uebernommen); the link is valid 24 h."
+        "and sha256 prefix, gesperrt after 5 provider rejections, uebernommen); the link is valid 24 h. "
+        "If the same target is already open for this human, you get that request back (bestehend: true) "
+        "and no second card. If the human cannot find the card any more, call again with "
+        "neu_zustellen=true: the same request gets a new card at the bottom of the chat "
+        "(neu_zugestellt: true), the old card is closed (#5602)."
     ),
 )
-async def cloud_geheimnis_anfordern(zweck: str, art: str, ziel: str, fuer: str) -> Dict[str, Any]:
+async def cloud_geheimnis_anfordern(zweck: str, art: str, ziel: str, fuer: str,
+                                    neu_zustellen: bool = False) -> Dict[str, Any]:
     z = (ziel or "").strip()
     if not _GEHEIMNIS_ZIEL_RE.fullmatch(z):
         raise ValueError("geheimnis_anfordern: ziel ist ein benanntes Ziel wie 'arkserver:github-dispatch', "
                          "kein Pfad und kein freier Text")
     body = {"zweck": (zweck or "").strip(), "art": (art or "").strip(), "ziel": z, "fuer": (fuer or "").strip()}
+    if neu_zustellen is True:
+        body["neu_zustellen"] = True      # #5602; nur gesetzt, ein alter Stand der cloud-api uebergeht es
     out = await call_cloud_api("POST", "/api/geheimnisse/anfragen", json_body=body)
     if not isinstance(out, dict):
         return {}

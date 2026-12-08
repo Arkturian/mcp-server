@@ -308,20 +308,25 @@ def _match_permission(held: str, required: str) -> bool:
 
 
 # ──────────────────────────────────────────────────────────────
-# JWT-Pruefung: agentos_jwt v1.0.1 (#3161, Teil von #2972/#2970)
+# JWT-Pruefung: agentos_jwt v1.1.1 (#3161, Teil von #2972/#2970; 1.1.x mit #5620)
 # ──────────────────────────────────────────────────────────────
 # Vorher stand hier eine eigene Pruefung: JWKS je kid mit Rueckfall auf den einzigen
 # Schluessel bei Tokens ohne kid, eigener Abruf der Widerrufsliste (revoked-agent-jtis,
 # min_agent_iat) mit eigenem Zustand, aud-Tor in _token_abweisen, verify_aud=False.
 # Jetzt das gemeinsame Pruefmodul der auth-api, von Cloud-Security abgenommen (#2987,
-# Kommentar 8827): vendort als agentos_jwt.py, Tag jwt-v1.0.1 (225a7e7),
-# sha256 ff39755338d7e96d24e2b6a5bdfb6f16e4b6b5f07e7cd541f706f2c6dee2063d
+# Kommentar 8827): vendort als agentos_jwt.py, Tag jwt-v1.1.1 (33078a4, #5620, CW2 22781; vorher jwt-v1.0.1
+# 225a7e7), sha256 c5efe8a25d9e89740dc0fefa7547ccc8b30835f951863e81b71f6a5eb4239963
 # (tests/test_agentos_jwt_3161.py prueft die Summe). Es prueft:
 #   - Signatur nur RS256, Schluessel nur nach kid (ohne kid: abgewiesen), JWKS
 #     hoechstens 300 s alt, unbekannter kid laedt einmal nach (hoechstens alle 10 s);
 #   - Klasse (type) und aud je Klasse, seltsame Claim-Formen als `malformed` (401);
 #   - Widerruf fuer agent/service: jti-Liste, min_agent_iat, owner_min_iat, Zustand in
 #     MCP_JWT_STATE_DIR (ein Fehlschlag beim Abruf loescht ihn nie).
+#   - 1.1.0 (#5571, #5620): jedes Token mit `sid` (Browser-Anmeldung eines Menschen) gegen
+#     `revoked_sids`: nach dem Abmelden 401 `sid_revoked`; ohne je geladenen Stand 503. Darum
+#     muss MCP_JWT_STATE_DIR bleibend sein (nicht tmpfs), auch wenn nur Menschen-Tokens kaemen.
+#   - 1.1.1: ein Stand, den 1.0.x geschrieben hat (ohne sids), verliert sein `since`; der erste Abruf
+#     liest alles, damit Abmeldungen der Stunde davor nicht fehlen.
 # Angenommen am Gateway:
 #   agent, service, user  -- ohne aud
 #   oauth_access          -- aud aus MCP_ERLAUBTE_AUD (genaue client_ids, #2976)

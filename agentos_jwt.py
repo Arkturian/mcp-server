@@ -25,10 +25,16 @@ Rules (fail-closed):
     `/.well-known/revoked-agent-jtis` (jti list, `min_agent_iat`,
     `owner_min_iat`) is polled every 60 s and kept on disk. A failed poll
     never clears it. With no state ever loaded -> RevocationUnknown (503).
+  * 1.1.0 (#5571): any token carrying `sid` (a browser sign-in of a human)
+    is checked against `revoked_sids` of the same document: a sign-in ended
+    before its natural end (logout, account change) rejects every token of
+    it with `sid_revoked`. Such tokens also wait for the revocation state;
+    with none ever loaded -> RevocationUnknown (503). Tokens without `sid`
+    behave as in 1.0.1. Listed sids age out after `_SID_KEEP_SECONDS`.
 """
 from __future__ import annotations
 
-__version__ = "1.0.1"
+__version__ = "1.1.1"
 
 import asyncio
 import json
@@ -66,7 +72,7 @@ TOKEN_TYPES = frozenset({
 REASONS = frozenset({
     "malformed", "bad_signature", "unknown_kid", "expired", "not_yet_valid",
     "missing_claim", "bad_issuer", "type_not_accepted", "aud_mismatch",
-    "jti_revoked", "iat_before_cutoff", "owner_revoked",
+    "jti_revoked", "iat_before_cutoff", "owner_revoked", "sid_revoked",
 })
 
 _REVOCABLE = frozenset({"agent", "service"})
@@ -74,6 +80,9 @@ _SUPERADMIN_TYPES = frozenset({"user", "delegated"})
 # Longest agent-token lifetime auth-api has ever issued is 365 d; a jti
 # revoked longer ago than that cannot belong to a live token.
 _JTI_KEEP_SECONDS = 366 * 86400
+# auth-api publishes an ended sign-in for 3600 s; no access token carrying a
+# `sid` lives that long (15 min login/OAuth, 5 min OIDC; auth-api test).
+_SID_KEEP_SECONDS = 3600
 
 Fetch = Callable[[str, Optional[dict]], dict]
 AFetch = Callable[[str, Optional[dict]], Awaitable[dict]]
@@ -181,6 +190,7 @@ class Verifier:
         self._jtis: dict[str, int] = {}
         self._min_iat: Optional[int] = None
         self._owner_min_iat: dict[str, int] = {}
+        self._sids: dict[str, int] = {}
         self._load_state()
 
         self._tlock = threading.Lock()
@@ -211,13 +221,15 @@ class Verifier:
         # user request never waits for (or fails on) the poll. The unverified
         # type is just a hint; `_check` decides on the verified claims and
         # refuses a revocable type when no state is loaded.
-        if not self._needs_revocation:
-            return False
         try:
             payload = jwt.decode(token, options={"verify_signature": False})
         except jwt.PyJWTError:
             return False
         if not isinstance(payload, dict):
+            return False
+        if payload.get("sid"):
+            return True                          # 1.1.0: a browser sign-in may have ended
+        if not self._needs_revocation:
             return False
         typ = payload.get("type")
         if typ is None:
@@ -341,6 +353,15 @@ class Verifier:
             if owner and owner in self._owner_min_iat and iat < self._owner_min_iat[owner]:
                 self._reject(claims, "owner_revoked")
 
+        sid = claims.get("sid")
+        if sid is not None:
+            if not isinstance(sid, str) or not sid:
+                self._reject(claims, "malformed")
+            if not self._rev_loaded:
+                raise RevocationUnknown("no revocation state yet")
+            if sid in self._sids:
+                self._reject(claims, "sid_revoked")
+
         out = dict(claims)
         out["type"] = typ
         # Superadmin power only ever rides on a first-party login token or a
@@ -450,17 +471,26 @@ class Verifier:
                     v = _iso_to_epoch(v)
                     if v is not None and v > owners.get(str(k), 0):
                         owners[str(k)] = v
+                sids = dict(self._sids)
+                for row in doc.get("revoked_sids") or []:
+                    sid = row["sid"]
+                    if not isinstance(sid, str):
+                        raise TypeError("sid")
+                    sids[sid] = _iso_to_epoch(row.get("revoked_at")) or int(self._clock())
                 as_of = doc["as_of"]
                 if not isinstance(as_of, str):
                     raise TypeError("as_of")
                 horizon = int(self._clock()) - _JTI_KEEP_SECONDS
                 jtis = {j: t for j, t in jtis.items() if t >= horizon}
+                sid_horizon = int(self._clock()) - _SID_KEEP_SECONDS
+                sids = {k: t for k, t in sids.items() if t >= sid_horizon}
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 logger.warning("revocation: unreadable response (%s), keeping last state", exc)
             else:
                 self._jtis = jtis
                 self._min_iat = min_iat  # current value, lowering included
                 self._owner_min_iat = owners
+                self._sids = sids
                 self._since = as_of
                 self._rev_loaded = True
                 self._save_state()
@@ -515,7 +545,14 @@ class Verifier:
             since = data.get("since")
             if since is not None and not isinstance(since, str):
                 raise TypeError("since")
+            if "sids" not in data:
+                # 1.1.1 (Cloud-worker2 68469c00): a state written by 1.0.x read revoked_sids and dropped
+                # them; keeping its `since` would never fetch the endings of the hour before. Drop
+                # `since`, the first poll then reads the whole published window.
+                since = None
+            sids = {str(k): int(v) for k, v in data.get("sids", {}).items()}
             self._jtis, self._min_iat, self._owner_min_iat, self._since = jtis, min_iat, owners, since
+            self._sids = sids
             self._rev_loaded = True
         except Exception as exc:  # noqa: BLE001 — unreadable file = no state
             logger.warning("revocation state %s unreadable: %s", self._rev_path, exc)
@@ -537,6 +574,7 @@ class Verifier:
                     "jtis": self._jtis,
                     "min_iat": self._min_iat,
                     "owner_min_iat": self._owner_min_iat,
+                    "sids": self._sids,
                 }, fh)
                 fh.flush()
                 os.fsync(fh.fileno())

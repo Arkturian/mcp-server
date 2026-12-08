@@ -70,7 +70,8 @@ def test_antwort_nur_der_stand(cloud):
 
 
 def test_werkzeug_kennt_keinen_wert():
-    assert set(inspect.signature(server.cloud_geheimnis_anfordern).parameters) == {"zweck", "art", "ziel", "fuer"}
+    assert set(inspect.signature(server.cloud_geheimnis_anfordern).parameters) == {"zweck", "art", "ziel", "fuer",
+                                                                                 "neu_zustellen"}
 
 
 @pytest.mark.parametrize("ziel", ["/etc/cloud-api-github-dispatch.token", "../geheim", "arkserver", "",

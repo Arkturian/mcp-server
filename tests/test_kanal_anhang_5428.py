@@ -194,6 +194,21 @@ def test_bleibt_zu_gross_kein_bild(monkeypatch):
     assert r["error"] == "too_large" and len(geholt) == 2
 
 
+@pytest.mark.parametrize("erste,zweite", [
+    (b"\xff\xd8" + b"z" * 40, None),                        # erste Antwort ohne SOF
+    (_jpeg(0, 1568), None),                                  # Breite 0
+    (_jpeg(1080, 1920), b"\xff\xd8" + b"z" * 40),           # zweite Antwort ohne SOF
+    (_jpeg(1080, 1920), _jpeg(675, 0)),                      # zweite mit Hoehe 0
+])
+def test_unbestimmte_masse_kein_bild(monkeypatch, erste, zweite):
+    """ReviewCodex 3cf413cb: nur positive, bestimmbare Masse; sonst Vorschaufehler statt Bild."""
+    antworten = [(200, "image/jpeg", erste)] + ([(200, "image/jpeg", zweite)] if zweite is not None else [])
+    server, geholt, _ = _storage(monkeypatch, antworten=antworten)
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    assert isinstance(r, dict) and r["error"] == "image_size_unknown"
+    assert len(geholt) == len(antworten)
+
+
 def test_verschluesselt_laut_storage_keine_variante(monkeypatch):
     server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[(409, "application/json", b"{}")])
     r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, K))
@@ -221,3 +236,4 @@ def test_jpeg_masse():
     assert server._jpeg_masse(_jpeg(640, 480, sof=0xC2)) == (640, 480), "progressiv"
     assert server._jpeg_masse(b"\x89PNG\r\n\x1a\n" + b"0" * 40) is None
     assert server._jpeg_masse(b"\xff\xd8\xff\xe0\x00") is None, "abgeschnitten"
+    assert server._jpeg_masse(_jpeg(0, 10)) is None and server._jpeg_masse(_jpeg(10, 0)) is None, "Kante 0"

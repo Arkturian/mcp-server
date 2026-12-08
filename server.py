@@ -1817,7 +1817,8 @@ async def _bild_holen(abruf: httpx.URL, object_id: int, *, mime: str = ""):
 
 
 def _jpeg_masse(data: bytes) -> Optional[tuple]:
-    """(Breite, Hoehe) aus dem SOF-Kopf eines JPEG, sonst None. Das Gateway hat kein Pillow (#5428)."""
+    """(Breite, Hoehe) aus dem SOF-Kopf eines JPEG, beide groesser 0, sonst None. Das Gateway hat kein
+    Pillow (#5428)."""
     if data[:2] != b"\xff\xd8":
         return None
     i = 2
@@ -1832,7 +1833,8 @@ def _jpeg_masse(data: bytes) -> Optional[tuple]:
             i += 2
             continue
         if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+            breite, hoehe = int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+            return (breite, hoehe) if breite > 0 and hoehe > 0 else None
         i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
     return None
 
@@ -1854,8 +1856,12 @@ async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id
     geholt = await _bild_holen(basis.copy_merge_params(_media_view_params({}, max_px)), storage_id)
     if isinstance(geholt, dict):
         return geholt
+    unbestimmt = {"id": storage_id, "error": "image_size_unknown",
+                  "hint": "Die Maße des gelieferten Bildes sind nicht bestimmbar; als=\"link\" holt die Datei."}
     masse = _jpeg_masse(geholt[0])
-    if masse and max(masse) > max_px:
+    if masse is None:
+        return unbestimmt                                     # ReviewCodex 3cf413cb: nur bestimmbare Maße
+    if max(masse) > max_px:
         # Beide Kanten pruefen: Videobilder begrenzt Storage nur ueber `width` und uebergeht `height`
         # (ReviewCodex 116fc7c9: Hochkant-Video 1080x1920 trotz max_px 1200). Deshalb proportional
         # ueber die Breite nachfordern; `width` gilt fuer Bilder wie fuer Videobilder.
@@ -1865,10 +1871,12 @@ async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id
         if isinstance(geholt, dict):
             return geholt
         masse = _jpeg_masse(geholt[0])
-        if masse and max(masse) > max_px:
+        if masse is None:
+            return unbestimmt
+        if max(masse) > max_px:
             return {"id": storage_id, "error": "too_large", "hint": "als=\"link\""}
     data, ctype, name = geholt
-    groesse = f"{masse[0]}×{masse[1]}" if masse else "?"
+    groesse = f"{masse[0]}×{masse[1]}"
     return [_McpImage(data=data, format=_bild_format(ctype)),
             f"id {storage_id} · {name or ''} · {ctype} · geliefert {groesse} · Anhang im Kanal {kanal_id}"]
 

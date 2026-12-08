@@ -308,20 +308,23 @@ def _match_permission(held: str, required: str) -> bool:
 
 
 # ──────────────────────────────────────────────────────────────
-# JWT-Pruefung: agentos_jwt v1.0.1 (#3161, Teil von #2972/#2970)
+# JWT-Pruefung: agentos_jwt v1.1.0 (#3161, Teil von #2972/#2970; 1.1.0 mit #5620)
 # ──────────────────────────────────────────────────────────────
 # Vorher stand hier eine eigene Pruefung: JWKS je kid mit Rueckfall auf den einzigen
 # Schluessel bei Tokens ohne kid, eigener Abruf der Widerrufsliste (revoked-agent-jtis,
 # min_agent_iat) mit eigenem Zustand, aud-Tor in _token_abweisen, verify_aud=False.
 # Jetzt das gemeinsame Pruefmodul der auth-api, von Cloud-Security abgenommen (#2987,
-# Kommentar 8827): vendort als agentos_jwt.py, Tag jwt-v1.0.1 (225a7e7),
-# sha256 ff39755338d7e96d24e2b6a5bdfb6f16e4b6b5f07e7cd541f706f2c6dee2063d
+# Kommentar 8827): vendort als agentos_jwt.py, Tag jwt-v1.1.0 (f4ccc04, #5620; vorher jwt-v1.0.1 225a7e7),
+# sha256 c06eaa61a0ae502b46ae4bf270c0bf5c57fdd2869a639172e0ffee8e14d5a78f
 # (tests/test_agentos_jwt_3161.py prueft die Summe). Es prueft:
 #   - Signatur nur RS256, Schluessel nur nach kid (ohne kid: abgewiesen), JWKS
 #     hoechstens 300 s alt, unbekannter kid laedt einmal nach (hoechstens alle 10 s);
 #   - Klasse (type) und aud je Klasse, seltsame Claim-Formen als `malformed` (401);
 #   - Widerruf fuer agent/service: jti-Liste, min_agent_iat, owner_min_iat, Zustand in
 #     MCP_JWT_STATE_DIR (ein Fehlschlag beim Abruf loescht ihn nie).
+#   - 1.1.0 (#5571, #5620): jedes Token mit `sid` (Browser-Anmeldung eines Menschen) gegen
+#     `revoked_sids`: nach dem Abmelden 401 `sid_revoked`; ohne je geladenen Stand 503. Darum
+#     muss MCP_JWT_STATE_DIR bleibend sein (nicht tmpfs), auch wenn nur Menschen-Tokens kaemen.
 # Angenommen am Gateway:
 #   agent, service, user  -- ohne aud
 #   oauth_access          -- aud aus MCP_ERLAUBTE_AUD (genaue client_ids, #2976)

@@ -39,7 +39,7 @@ for _k in ("ARKTURIAN_API_KEY", "ONEAL_STORAGE_API_KEY", "JWT_PUBLIC_KEY", "COMM
 import agentos_jwt  # noqa: E402
 import auth  # noqa: E402
 
-SHA256 = "ff39755338d7e96d24e2b6a5bdfb6f16e4b6b5f07e7cd541f706f2c6dee2063d"
+SHA256 = "c06eaa61a0ae502b46ae4bf270c0bf5c57fdd2869a639172e0ffee8e14d5a78f"   # jwt-v1.1.0 (f4ccc04, #5620)
 CALL = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "werkzeug", "arguments": {}}})
 CHATGPT = "e03f38c4-0000-4000-8000-000000000001"          # Form wie in auth_db, ausgedacht
@@ -90,6 +90,7 @@ class Welt:
     def __init__(self):
         self.keys = [_jwk(_K1, "k1")]
         self.revoked: list[str] = []
+        self.revoked_sids: list[str] = []          # #5620: beendete Browser-Anmeldungen (agentos_jwt 1.1.0)
         self.min_iat = None
         self.jwks_weg = False
         self.rev_weg = False
@@ -106,7 +107,7 @@ class Welt:
             if self.rev_weg:
                 raise httpx.ConnectError("auth-api weg")
             return {"revoked_jtis": [{"jti": j} for j in self.revoked], "as_of": "2026-11-16T10:00:00Z",
-                    "min_agent_iat": self.min_iat}
+                    "min_agent_iat": self.min_iat, "revoked_sids": [{"sid": s} for s in self.revoked_sids]}
         raise AssertionError(url)
 
 
@@ -138,10 +139,10 @@ def gw(monkeypatch, tmp_path):
 
 
 # ── Das Modul selbst ────────────────────────────────────────────────────────────
-def test_vendort_byte_gleich_zu_jwt_v1_0_1():
+def test_vendort_byte_gleich_zu_jwt_v1_1_0():
     roh = (Path(auth.__file__).parent / "agentos_jwt.py").read_bytes()
     assert hashlib.sha256(roh).hexdigest() == SHA256
-    assert agentos_jwt.__version__ == "1.0.1"
+    assert agentos_jwt.__version__ == "1.1.0"
 
 
 def test_angenommene_klassen_und_issuer(monkeypatch):
@@ -192,6 +193,28 @@ def test_widerrufene_jti_401(gw):
     gw.revoked = ["weg-1"]
     r = gw.ruf(_token(_agent(), jti="weg-1"))
     assert r.status_code == 401 and r.json()["reason"] == "jti_revoked"
+
+
+def test_beendete_anmeldung_401_sid_revoked(gw):
+    """#5620 (agentos_jwt 1.1.0, #5571): Nach dem Abmelden nennt die auth-api die sid in `revoked_sids`. Jedes
+    Token dieser Anmeldung wird am Gateway abgewiesen, auch wenn es noch nicht abgelaufen ist."""
+    gw.revoked_sids = ["sid-abgemeldet"]
+    r = gw.ruf(_token({"type": "user", "sub": "u-alex", "is_superadmin": True, "sid": "sid-abgemeldet"}))
+    assert r.status_code == 401 and r.json()["reason"] == "sid_revoked"
+
+
+def test_laufende_anmeldung_bleibt_200(gw):
+    gw.revoked_sids = ["sid-abgemeldet"]
+    r = gw.ruf(_token({"type": "user", "sub": "u-alex", "is_superadmin": True, "sid": "sid-laeuft"}))
+    assert r.status_code == 200 and r.json()["superadmin"] is True
+
+
+def test_anmeldung_mit_sid_ohne_widerrufsstand_503(gw):
+    """Ohne je geladenen Widerrufsstand wartet ein Token mit sid (503), statt durchzugehen."""
+    gw.rev_weg = True
+    gw.neu()
+    r = gw.ruf(_token({"type": "user", "sub": "u-alex", "is_superadmin": True, "sid": "sid-x"}))
+    assert r.status_code == 503
 
 
 def test_unbekannte_kid_401(gw):

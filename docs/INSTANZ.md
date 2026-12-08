@@ -756,3 +756,13 @@ Filterliste oder mit 403/409 von comm-api.
 **Prüfen.** `tests/test_profilbild_setzen_5272.py`.
 
 **Rückweg.** Revert über den Release des mcp-server, keine Daten.
+
+## Prüfmodul agentos_jwt 1.1.0 (#3161, #5620)
+
+**Zweck:** Das Gateway prüft jedes Token mit dem gemeinsamen Modul der auth-api, vendort als `agentos_jwt.py`. Seit 1.1.0 (Tag `jwt-v1.1.0`, f4ccc04, #5571) wird ein Token mit `sid`, also die Browser-Anmeldung eines Menschen, gegen `revoked_sids` aus `/.well-known/revoked-agent-jtis` geprüft. Nach dem Abmelden kommt 401 `sid_revoked`, nicht erst zum `exp`. Tokens ohne `sid` (Agenten, Dienste, `/auth/login`) verhalten sich wie in 1.0.1.
+
+**Konfiguration:** `MCP_JWT_STATE_DIR` (Vorgabe `/var/lib/mcp-server/agentos_jwt`, dienstlokal) muss bleibend sein. Tokens mit `sid` warten auf den Widerrufsstand. Gab es noch nie einen, kommt 503, und nur ein Stand auf Platte übersteht einen Neustart während eines Ausfalls der auth-api.
+
+**Prüfen:** `tests/test_agentos_jwt_3161.py` prüft das Modul byte-gleich (sha256 `c06eaa61…`, Version 1.1.0) und am echten Middleware-Pfad: eine beendete Anmeldung gibt 401 `sid_revoked`, eine laufende 200, ohne Widerrufsstand 503.
+
+**Rückweg:** Revert und Release, keine Daten. Danach gelten Tokens mit `sid` wieder bis `exp`.

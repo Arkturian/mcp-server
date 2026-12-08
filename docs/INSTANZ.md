@@ -493,6 +493,8 @@ Rechte prüft comm-api: `comm:quellen:einrichten` wörtlich im JWT, nur im eigen
 
 Dienstkonto und Freigaben (#4796): `postfach_anlegen` nimmt zusätzlich `dienstkonto`, `alias`, `senden` und `gesendet_ordner`, `postfach_aendern` `alias`, `senden` und `gesendet_ordner`; nur gesetzt weitergereicht. Regeln und Fehlercodes liegen bei comm-api ab dem Stand mit #4796 (vorher 422 `feld_unbekannt`). Rückweg: Revert und Release, keine Daten.
 
+Zugriff per Karte (#5594): `postfach_anlegen` und `postfach_aendern` nehmen `zugriff` (`besitzer_agenten` oder `""`) und reichen es nur gesetzt an comm-api weiter. Ein Agent setzt es dort nicht selbst: comm schickt dem Besitzer eine Karte (`zugriff_antrag`), erst sein Ja wirkt; zurücknehmen darf der Agent direkt. Wirkung ab comm-api bbdecef. Rückweg: Revert und Release, keine Daten.
+
 Interne Mailserver (#4785): `postfach_anlegen` und `postfach_aendern` nehmen `intern` (bool) und reichen es nur gesetzt an comm-api weiter. Wirkung und Recht (`comm:quellen:intern`, sonst 403 `kein_intern_recht`) liegen bei comm-api ab dem Stand mit #4785; ein älterer Stand antwortet mit 422 `feld_unbekannt`. Rückweg: Revert und Release, keine Daten.
 
 Rückweg von #4785 und #4796 zuletzt geprobt am 03.12.2026 mit dem mcp-server-Release main 6467d08 (#4646). Vor 06:20:54Z, Health 200 06:21:12Z. Zurück auf main 80859f9 06:24:26Z, Health 200 06:24:31Z; dort fehlen `intern` und `gesendet_ordner` (`git grep` im Baum: 0). Wieder vor 06:25:43Z, Health 200 06:25:48Z. Die Gegenprobe vor dem Release: `postfach_tools.py` aus 6214f2c, 406065c bzw. f03a147 gibt 2, 1 bzw. 1 rote Tests, am Release 8 grün.

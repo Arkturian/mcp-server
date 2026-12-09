@@ -477,6 +477,20 @@ Grenzen:
 - Werkzeuge anderer Server, die selbst in den Storage schreiben (Comm, project-api), deckt N1 ab, nicht dieses Gateway.
 - Ein Mensch mit privatem Konto zählt hier nur über seinen Claim, eine Live-Abfrage gibt es nur für Agenten.
 
+## Google-Drive-Werkzeuge (#5803)
+
+Agenten lesen die Google-Ablage (Google Drive) eines Menschen über dessen Google-Quelle in comm-api
+(`/api/v1/drive/<quelle>`). Die Werkzeuge liegen auf dem Server `comm` (`google_drive_tools.py`). Sie heißen `google_drive_*`, damit
+sie nicht mit dem Server `drive` (AgentOS Drive) verwechselt werden:
+
+- `google_drive_liste(source, ordner|ordner_id, seite, anzahl)`
+- `google_drive_datei(source, datei_id, format)`: kurzer Text direkt, sonst `storage_id` (privat, an den Agenten gebunden)
+- `google_drive_freigabe_anfordern(source)`: comm schickt den Einmal-Link an das Postfach der Quelle, nie in die Antwort
+
+Abhängigkeiten: comm-api mit #5803. Ältere Stände antworten 404. Konfiguration: keine eigene. Transport
+`call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Rechte prüft comm-api: Schalter `drive_lesen` an der Quelle und Zugriff
+auf die Quelle wie beim Mail-Lesen. Prüfen: `tests/test_google_drive_tools_5803.py`. Rückweg: `git revert` und Release.
+
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 
 Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`/api/v1/postfaecher`). Die Werkzeuge liegen auf dem Server `comm` (`postfach_tools.py`):

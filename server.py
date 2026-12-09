@@ -10985,6 +10985,9 @@ async def call_comm_api_als_aufrufer(method: str, endpoint: str, **kwargs: Any) 
 from postfach_tools import register_postfach_tools  # noqa: E402
 register_postfach_tools(comm_mcp, call_comm_api_als_aufrufer)
 
+from google_drive_tools import register_google_drive_tools  # noqa: E402
+register_google_drive_tools(comm_mcp, call_comm_api_als_aufrufer)  # #5803
+
 
 # --- WhatsApp Profilbild (Post #5229 / Issue #2272) ---
 

@@ -219,3 +219,40 @@ class DriveServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DriveFuerTests(unittest.IsolatedAsyncioTestCase):
+    """#5744: `fuer` geht als Abfrageparameter an die drive-api, bei jedem Werkzeug; ohne bleibt alles gleich."""
+
+    FUER = "pruefkonto@testpostfach.example.org"
+
+    async def test_fuer_geht_bei_jedem_werkzeug_mit(self):
+        aufrufe = {
+            "drive_bereiche": {},
+            "drive_suchen": {"text": "Meetings"},
+            "drive_eintrag": {"kennung": "a$b!c"},
+            "drive_ordner_anlegen": {"pfad": "x", "bereich": "a$b"},
+            "drive_ablegen": {"storage_id": 1, "bereich": "a$b"},
+            "drive_holen": {"kennung": "a$b!c"},
+        }
+        for name, args in aufrufe.items():
+            w = Welt()
+            await w.rufe(name, {**args, "fuer": self.FUER})
+            drive = [a for a in w.anfragen if "drive-api.example" in a[1]]
+            self.assertTrue(drive, name)
+            q = httpx.URL(drive[0][1]).params
+            self.assertEqual(q.get("fuer"), self.FUER, name)
+
+    async def test_ohne_fuer_kein_parameter(self):
+        for name, args in (("drive_bereiche", {}), ("drive_ablegen", {"storage_id": 1, "bereich": "a$b"}),
+                           ("drive_holen", {"kennung": "a$b!c"})):
+            w = Welt()
+            await w.rufe(name, args)
+            drive = [a for a in w.anfragen if "drive-api.example" in a[1]]
+            self.assertNotIn("fuer", httpx.URL(drive[0][1]).params, name)
+
+    async def test_beschreibung_nennt_fuer(self):
+        tools = {t.name: t for t in await Welt().mcp.list_tools()}
+        for name in ("drive_ordner_anlegen", "drive_ablegen", "drive_bereiche", "drive_holen"):
+            self.assertIn("fuer=", tools[name].description, name)
+            self.assertIn("fuer", tools[name].inputSchema["properties"], name)

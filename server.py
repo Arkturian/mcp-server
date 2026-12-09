@@ -4563,14 +4563,17 @@ async def content_posts_export_pdf(
     name="posts_export_themed_pdf",
     description="""Export a post as a themed PDF via the markdown-api.
 
-    Available themes: default, minimal, technical, business, arkturian.
-    The markdown-api renders the post with professional styling and typography.
+    Which themes exist depends on the instance: call posts_export_themes(post_id)
+    first. It lists the base themes and the instance's own themes (ids start
+    with "instanz-"); an entry with "fehler" cannot be chosen. An unknown theme
+    renders as "default". On an instance without markdown-api the export
+    answers 501 themed_export_not_configured; posts_export_pdf works there.
 
     Returns metadata + a publicly fetchable download_url.
 
     Args:
         post_id: ID of the post to export
-        theme: Visual theme (default, minimal, technical, business, arkturian)
+        theme: Theme id from posts_export_themes (default "default")
         logo_url: Optional logo URL for branding (overrides post.logo_url).
                   Can be a Storage URL (e.g. https://api-storage.arkturian.com/storage/media/12345)
                   or any public image URL.
@@ -4633,6 +4636,27 @@ async def content_posts_export_themed_pdf(
     if include_base64:
         result["pdf_base64"] = base64.b64encode(pdf_bytes).decode("ascii")
     return result
+
+
+@content_mcp.tool(
+    name="posts_export_themes",
+    description="""List the PDF themes a post can be exported with (#5605).
+
+    Comes from the markdown-api of this instance through content-api, so new
+    themes appear without a tool change. Each entry: id, description, cover
+    (theme makes a cover page), quelle ("grund" = base theme, "instanz" =
+    this instance's own theme, id starts with "instanz-") and fehler (why an
+    instance theme cannot be chosen, else null). Needs read access to the post.
+
+    Args:
+        post_id: ID of the post to export
+
+    Returns:
+        dict with "themes": list of theme entries
+    """,
+)
+async def content_posts_export_themes(post_id: int) -> Dict[str, Any]:
+    return await call_content_api("GET", f"/api/v1/posts/{post_id}/export-themes")
 
 
 @content_mcp.tool(

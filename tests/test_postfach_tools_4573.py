@@ -17,7 +17,7 @@ import server  # noqa: E402
 from postfach_tools import register_postfach_tools  # noqa: E402
 
 NAMEN = {"postfach_liste", "postfach_erkennen", "postfach_anlegen", "postfach_aendern", "postfach_pruefen",
-         "postfach_verbinden", "postfach_verlauf"}
+         "postfach_verbinden", "postfach_verlauf", "postfach_signatur"}
 
 
 class PostfachWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
@@ -156,3 +156,31 @@ class GrenzenInBeschreibungTests(unittest.IsolatedAsyncioTestCase):
         for name in ("postfach_anlegen", "postfach_aendern"):
             self.assertIn("server_passt_nicht", tools[name])
             self.assertIn("verbundenes_postfach_nur_mensch", tools[name])
+
+
+class PostfachSignaturTests(unittest.IsolatedAsyncioTestCase):
+    """#5770: postfach_signatur liest, setzt und entfernt über comm-api."""
+
+    async def asyncSetUp(self):
+        self.calls = []
+
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return {"ok": True}
+
+        self.mcp = FastMCP("isolated-signatur")
+        register_postfach_tools(self.mcp, transport)
+
+    async def test_lesen_setzen_entfernen(self):
+        await self.mcp.call_tool("postfach_signatur", {"kennung": "graf_petschnig_praxis"})
+        await self.mcp.call_tool("postfach_signatur", {"kennung": "graf_petschnig_praxis", "text": "Praxis",
+                                                       "html": "<p>Praxis</p>"})
+        await self.mcp.call_tool("postfach_signatur", {"kennung": "graf_petschnig_praxis", "text": "Nur Text"})
+        await self.mcp.call_tool("postfach_signatur", {"kennung": "graf_petschnig_praxis", "entfernen": True})
+        pfad = "/api/v1/postfaecher/graf_petschnig_praxis/signatur"
+        self.assertEqual(self.calls, [
+            ("GET", pfad, {}),
+            ("PUT", pfad, {"json_body": {"text": "Praxis", "html": "<p>Praxis</p>"}}),
+            ("PUT", pfad, {"json_body": {"text": "Nur Text", "html": ""}}),
+            ("DELETE", pfad, {}),
+        ])

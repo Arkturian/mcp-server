@@ -1140,12 +1140,14 @@ async def call_kanal_api(
     *,
     params: Optional[Dict[str, Any]] = None,
     json_body: Any = None,
+    headers: Optional[Dict[str, str]] = None,
 ) -> Any:
-    """content-api, Chat-Routen (siehe kanal_tools)."""
+    """content-api, Chat-Routen (siehe kanal_tools). ``headers`` ergaenzt den Ausweis, ersetzt ihn nie
+    (#5809: ``X-Auftrag``)."""
     return await _fetch_json(
         method,
         f"{CONTENT_API_BASE}{endpoint}",
-        headers=_kanal_headers(),
+        headers={**(headers or {}), **_kanal_headers()},
         params=params,
         json_body=json_body,
     )

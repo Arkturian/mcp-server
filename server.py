@@ -160,6 +160,9 @@ if _requires("oneal-storage") and not ONEAL_STORAGE_API_KEY:
     raise RuntimeError("ONEAL_STORAGE_API_KEY environment variable must be set.")
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+# #5843: httpx schreibt jede Anfrage mit voller URL als INFO; bei signierten Links stand `sig=` im Journal.
+import log_schutz  # noqa: E402
+log_schutz.einrichten()
 logger = logging.getLogger("arkturian-mcp")
 
 STORAGE_PATH = "/storage"

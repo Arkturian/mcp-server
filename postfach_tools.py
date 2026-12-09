@@ -120,3 +120,21 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
         Feldnamen, nie Werte). {RECHT}""")
     async def postfach_verlauf(kennung: str) -> Dict[str, Any]:
         return await transport("GET", f"{API}/{_seg(kennung)}/verlauf")
+
+    @mcp.tool(name="postfach_signatur", description="""Signatur eines Postfachs lesen, setzen oder entfernen (#5770).
+        Ohne `text`/`html`: lesen (404 `keine_signatur`). Mit `text` (Pflicht) und optional `html`: setzen. Mit
+        `entfernen=true`: entfernen. comm hängt sie an jede Mail dieses Postfachs (Entwurfskarte und send_email): im
+        Text nach „-- “, im HTML vor `</body>`. Setzen und entfernen darf nur der Besitzer bzw. sein Agent in einem
+        Zug, den der Besitzer selbst begonnen hat (sonst 403 `signatur_nur_besitzer` bzw. `initiator_*`): Die
+        Signatur spricht in seinem Namen. HTML: Tabellen-HTML mit Inline-Stilen, Links https/mailto/tel, Bilder nur
+        per https (eigene Domain, mit alt/width/height), keine `<style>`, `<link>`, Skripte, Kommentare oder `url()`;
+        `<` und `&` im Text als `&lt;`/`&amp;`. Sonst 422 `signatur_ungueltig` mit `fund`. Die Entwurfskarte zeigt
+        die Signatur noch nicht; eine Probe an die eigene Adresse lohnt.""")
+    async def postfach_signatur(kennung: str, text: Optional[str] = None, html: Optional[str] = None,
+                                entfernen: bool = False) -> Dict[str, Any]:
+        pfad = f"{API}/{_seg(kennung)}/signatur"
+        if entfernen:
+            return await transport("DELETE", pfad)
+        if text is None and html is None:
+            return await transport("GET", pfad)
+        return await transport("PUT", pfad, json_body={"text": text or "", "html": html or ""})

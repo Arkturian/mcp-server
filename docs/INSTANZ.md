@@ -484,6 +484,9 @@ Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`
 - `postfach_liste`, `postfach_erkennen`, `postfach_verlauf`
 - `postfach_anlegen`, `postfach_aendern`
 - `postfach_pruefen` (nur der gespeicherte Zugang), `postfach_verbinden` (Einmal-Link für Google oder Microsoft, den der Agent dem Menschen gibt)
+- `postfach_signatur` (#5770): Signatur eines Postfachs lesen (GET), setzen (PUT `{text, html}`) oder entfernen (DELETE) über
+  `/api/v1/postfaecher/<kennung>/signatur`. Rechte prüft comm-api: nur Besitzer bzw. sein Agent in einem vom Besitzer
+  begonnenen Zug. Braucht comm-api mit #5770 (PR #148), ältere Stände antworten 404. Rückweg: `git revert` und Release.
 
 Abhängigkeiten: comm-api ab 98a6236 (Grenzen aus der Sicherheitsprüfung, #4573 Kommentar 16361). Ältere Stände vor ce5d56c antworten auf jeden Aufruf eines Agenten mit 403 `kein_einrichter`.
 

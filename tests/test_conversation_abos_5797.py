@@ -21,10 +21,11 @@ import server  # noqa: E402
 
 
 class AboWerkzeugeTests(unittest.TestCase):
-    def _ruf(self, werkzeug, *args, antwort=None, agent="Cloud", **kwargs):
+    def _ruf(self, werkzeug, *args, antwort=None, agent="Cloud", geprueft="__wie_agent__", **kwargs):
+        geprueft = agent if geprueft == "__wie_agent__" else geprueft
         with patch.object(auth, "current_caller_jwt", return_value="jwt-cloud"), \
              patch.object(auth, "current_caller_agent_name", return_value=agent), \
-             patch.object(auth, "current_caller_verified_agent", return_value=agent), \
+             patch.object(auth, "current_caller_verified_agent", return_value=geprueft), \
              patch.object(server, "_fetch_json", new=AsyncMock(return_value=antwort or {"ok": True})) as f:
             erg = asyncio.run(getattr(server, werkzeug)(*args, **kwargs))
         return erg, f
@@ -60,6 +61,13 @@ class AboWerkzeugeTests(unittest.TestCase):
 
     def test_anlegen_ohne_aufrufer_und_ohne_subscriber_geht_nicht_hinaus(self):
         erg, f = self._ruf("conversation_abo_anlegen", conversation_ids=["c_1"], agent=None)
+        self.assertEqual(erg["error"], "subscriber_fehlt")
+        f.assert_not_called()
+
+    def test_anlegen_nimmt_nur_einen_geprueften_agenten(self):
+        """H1 (Cloud-worker2): Ein Menschen-Token kann `agent_name` tragen, ohne ein Agent zu sein. Ohne geprueften
+        Agenten und ohne `subscriber` geht nichts hinaus, auch wenn der ungepruefte Name gesetzt ist."""
+        erg, f = self._ruf("conversation_abo_anlegen", conversation_ids=["c_1"], agent="Fremd", geprueft=None)
         self.assertEqual(erg["error"], "subscriber_fehlt")
         f.assert_not_called()
 

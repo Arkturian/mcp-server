@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("MCP_SERVERS", "comm")
 from mcp.server.fastmcp import FastMCP  # noqa: E402
@@ -42,11 +43,27 @@ class GoogleDriveWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
             ("POST", "/api/v1/drive/tsaier/freigabe", {}),
         ])
 
-    async def test_im_comm_server_mit_ausweis_pflicht(self):
+    async def test_im_comm_server_ohne_ausweis_keine_anfrage(self):
+        """Die Werkzeuge im comm-Server gehen ueber den Transport mit Ausweispflicht:
+        ohne JWT des Aufrufers erreicht keine Anfrage comm-api (auch nicht mit COMM_API_KEY)."""
         namen = {t.name for t in await server.comm_mcp.list_tools()}
         self.assertTrue(NAMEN <= namen)
-        with self.assertRaises(ValueError):
-            await server.call_comm_api_als_aufrufer("GET", "/api/v1/drive/tsaier/liste")
+        with patch.object(server, "call_comm_api", AsyncMock(return_value={"ok": True})) as comm:
+            for name, args in (("google_drive_liste", {"source": "tsaier"}),
+                               ("google_drive_datei", {"source": "tsaier", "datei_id": "d1"}),
+                               ("google_drive_freigabe_anfordern", {"source": "tsaier"})):
+                with self.assertRaises(Exception) as ctx:
+                    await server.comm_mcp.call_tool(name, args)
+                self.assertIn("caller_identity_required", str(ctx.exception))
+            comm.assert_not_called()
+
+    async def test_punkte_brechen_nicht_aus_dem_pfad(self):
+        for wert in ("..", ".", ""):
+            with self.assertRaises(Exception):
+                await self.mcp.call_tool("google_drive_datei", {"source": "tsaier", "datei_id": wert})
+            with self.assertRaises(Exception):
+                await self.mcp.call_tool("google_drive_liste", {"source": wert})
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

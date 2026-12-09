@@ -19,8 +19,13 @@ FEHLER = ("Fehler kommen als `{code, hinweis}`: 403 `drive_nicht_eingeschaltet` 
           "Betrieb (Comm) Bescheid geben.")
 
 
-def _seg(wert: str) -> str:
-    return quote(str(wert), safe="")
+def _seg(wert: Any) -> str:
+    """Ein Wert als EIN Pfadsegment, wie `server._seg` (#2892): leer, `.`, `..`
+    und Steuerzeichen werden abgewiesen statt kodiert."""
+    s = "" if wert is None else str(wert)
+    if s in ("", ".", "..") or any(ord(c) < 32 for c in s):
+        raise ValueError(f"ungueltiger Pfadteil: {s!r}")
+    return quote(s, safe="")
 
 
 def register_google_drive_tools(mcp, transport: Transport) -> None:

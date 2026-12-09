@@ -29,7 +29,9 @@ KENNUNG = (
 )
 MENSCH = (
     "Du handelst im Namen des Menschen hinter deinem Zug (sonst deines Besitzers) und siehst nur, was er sieht. "
-    "Fehler `keine_vollmacht`, `kein_auftrag`, `recht_fehlt`: nicht umgehen, den Menschen bzw. AuthAPI fragen."
+    "Fehler `keine_vollmacht`, `kein_auftrag`, `recht_fehlt`: nicht umgehen, den Menschen bzw. AuthAPI fragen. "
+    "Handelst du für einen bestimmten Menschen, etwa auf einen Auftrag aus einer Kette, setz `fuer=<seine E-Mail>`: "
+    "Lautet dein Zug nicht auf ihn, kommt `kein_auftrag`, statt dass still für deinen Besitzer gehandelt wird (#5744)."
 )
 ZEIGEN = "Dem Menschen auf seinem Mac zeigen: geraet_aufruf(\"opencloud_zeigen\", {\"id\": <kennung>})."
 
@@ -94,7 +96,7 @@ class DriveKlient:
             return _fehler(body.get("error") or f"http_{r.status_code}", body.get("detail"), r.status_code)
         return body
 
-    async def holen(self, kennung: str) -> Dict[str, Any]:
+    async def holen(self, kennung: str, fuer: Optional[str] = None) -> Dict[str, Any]:
         """Datei aus der drive-api in eine temporäre Datei streamen (nicht in den Speicher, Zweitprüfung H1),
         Prüfsumme vergleichen, dann als Aufrufer privat in den Storage legen."""
         if (aus := self._nicht_eingerichtet()) is not None:
@@ -108,7 +110,7 @@ class DriveKlient:
         with tempfile.TemporaryFile() as f:
             h, n = hashlib.sha256(), 0
             async with self._neu(timeout=300.0) as c:
-                async with c.stream("GET", url, headers=kopf) as r:
+                async with c.stream("GET", url, headers=kopf, params={"fuer": fuer} if fuer else None) as r:
                     if r.status_code >= 400:
                         await r.aread()
                         try:
@@ -159,7 +161,9 @@ def _ohne_none(d: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def register_drive_tools(mcp, klient: DriveKlient) -> None:
-    async def call(method, endpoint, **kw):
+    async def call(method, endpoint, fuer: Optional[str] = None, **kw):
+        if fuer:   # #5744: nur mitschicken, wenn gesetzt; ohne bleibt der Aufruf wie bisher
+            kw["params"] = {**(kw.get("params") or {}), "fuer": fuer}
         return await klient.rufen(method, endpoint, **kw)
 
     def kennung_ok(kennung: str) -> Optional[Dict[str, Any]]:
@@ -170,30 +174,32 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
     @mcp.tool(name="drive_bereiche", description=(
         "Bereiche (Spaces) der OpenCloud, die der Mensch sieht: Name, Art, Kennung. Ausgangspunkt für "
         "drive_suchen und drive_ablegen. " + MENSCH))
-    async def drive_bereiche() -> Any:
-        return await call("GET", "/api/v1/bereiche")
+    async def drive_bereiche(fuer: Optional[str] = None) -> Any:
+        return await call("GET", "/api/v1/bereiche", fuer=fuer)
 
     @mcp.tool(name="drive_suchen", description=(
         "Ordner und Dateien in der OpenCloud nach Namen suchen (mind. 2 Zeichen, höchstens 50 Treffer). "
         "Liefert je Treffer kennung, name, art (ordner|datei), pfad im Bereich und link. "
         "`nur_ordner=true` für Ordner; `bereich` = Kennung eines Bereichs grenzt ein. " + KENNUNG + " " + ZEIGEN))
-    async def drive_suchen(text: str, bereich: Optional[str] = None, nur_ordner: bool = False) -> Any:
-        return await call("GET", "/api/v1/suchen",
+    async def drive_suchen(text: str, bereich: Optional[str] = None, nur_ordner: bool = False,
+                           fuer: Optional[str] = None) -> Any:
+        return await call("GET", "/api/v1/suchen", fuer=fuer,
                           params=_ohne_none({"q": text, "bereich": bereich, "nur_ordner": str(nur_ordner).lower()}))
 
     @mcp.tool(name="drive_eintrag", description=(
         "Angaben zu einer Kennung: name, art, groesse, geaendert, pfad, link; bei Ordnern der Inhalt eine Ebene "
         "tief. " + KENNUNG))
-    async def drive_eintrag(kennung: str) -> Any:
-        return kennung_ok(kennung) or await call("GET", f"/api/v1/eintraege/{_seg(kennung)}")
+    async def drive_eintrag(kennung: str, fuer: Optional[str] = None) -> Any:
+        return kennung_ok(kennung) or await call("GET", f"/api/v1/eintraege/{_seg(kennung)}", fuer=fuer)
 
     @mcp.tool(name="drive_ordner_anlegen", description=(
         "Ordner in der OpenCloud anlegen, im Namen des Menschen (er ist Urheber). Ziel: `ziel` = Kennung eines "
         "Ordners ODER `bereich` = Kennung eines Bereichs; `pfad` = neuer Ordner darunter, z. B. "
         "\"00_Admin/03_Meetings/2026-12-07_SAL\" (fehlende Zwischenordner werden mit angelegt). Gibt es ihn "
         "schon, kommt er zurück (`neu: false`). " + MENSCH))
-    async def drive_ordner_anlegen(pfad: str, ziel: Optional[str] = None, bereich: Optional[str] = None) -> Any:
-        return await call("POST", "/api/v1/ordner", json_body=_ohne_none({"ziel": ziel, "bereich": bereich,
+    async def drive_ordner_anlegen(pfad: str, ziel: Optional[str] = None, bereich: Optional[str] = None,
+                                   fuer: Optional[str] = None) -> Any:
+        return await call("POST", "/api/v1/ordner", fuer=fuer, json_body=_ohne_none({"ziel": ziel, "bereich": bereich,
                                                                           "pfad": pfad}))
 
     @mcp.tool(name="drive_ablegen", description=(
@@ -203,8 +209,9 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "Storage. Überschreibt nie (Fehler `existiert`). Prüft danach Größe und Prüfsumme und liefert kennung, "
         "pfad, groesse, sha256. " + MENSCH + " " + ZEIGEN))
     async def drive_ablegen(storage_id: int, ziel: Optional[str] = None, bereich: Optional[str] = None,
-                            pfad: str = "", name: Optional[str] = None, ordner_anlegen: bool = False) -> Any:
-        return await call("POST", "/api/v1/ablegen", json_body=_ohne_none({
+                            pfad: str = "", name: Optional[str] = None, ordner_anlegen: bool = False,
+                            fuer: Optional[str] = None) -> Any:
+        return await call("POST", "/api/v1/ablegen", fuer=fuer, json_body=_ohne_none({
             "storage_id": storage_id, "ziel": ziel, "bereich": bereich, "pfad": pfad, "name": name,
             "ordner_anlegen": ordner_anlegen}))
 
@@ -212,5 +219,5 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "Eine Datei aus der OpenCloud als Kopie in den Storage holen (privat, an dich gebunden), etwa um sie zu "
         "lesen oder weiterzugeben. Liefert storage_id, name, groesse, sha256; lesen mit assets_download. "
         "Höchstens 100 MB. " + KENNUNG + " " + MENSCH))
-    async def drive_holen(kennung: str) -> Any:
-        return await klient.holen(kennung)
+    async def drive_holen(kennung: str, fuer: Optional[str] = None) -> Any:
+        return await klient.holen(kennung, fuer=fuer)

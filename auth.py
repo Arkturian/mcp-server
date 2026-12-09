@@ -916,6 +916,14 @@ _OHNE_TOKEN_HOECHSTENS = 512                     # Schluessel im Speicher; darue
 _ohne_token: dict = {}
 _ohne_token_lock = threading.Lock()
 _uhr = time.monotonic                            # Naht fuer Tests (nicht das globale time.monotonic patchen)
+# Cloud-worker2 M1: Nur Server, die das Gateway einhaengt, stehen im Klartext in der Zeile (server.mount_mcp traegt
+# sie ein); jeder andere Pfad heisst "?" und teilt sich einen Schluessel. Sonst schrieb ein Aufrufer ohne Anmeldung
+# Steuerzeichen und beliebig lange Texte ins Journal, und jeder Pfad umging die Drossel.
+GATEWAY_SERVER: set = set()
+# Cloud-worker2 H2: hoechstens so viele Zeilen je OHNE_TOKEN_ABSTAND_S, ueber alle Schluessel; was darueber liegt,
+# zaehlt `ueber_grenze` in der ersten Zeile des naechsten Abstands.
+OHNE_TOKEN_GRENZE = int(os.getenv("MCP_OHNE_TOKEN_GRENZE", "100"))
+_ohne_token_fenster = [float("-inf"), 0, 0]     # [Beginn, geschrieben, ueber der Grenze]
 
 
 def _kopf_text(wert: str, laenge: int) -> str:
@@ -926,9 +934,11 @@ def _kopf_text(wert: str, laenge: int) -> str:
 def ohne_token_vermerken(request, methoden: str = "", jetzt: Optional[float] = None) -> bool:
     """Eine Abweisung ohne Token vermerken (WARN `ohne Token abgewiesen: …`). True, wenn eine Zeile geschrieben
     wurde; sonst zaehlt sie fuer die naechste Zeile desselben Schluessels."""
-    server = _extract_mcp_server_from_path(request.url.path) or "-"
+    name = (_extract_mcp_server_from_path(request.url.path) or "").lower()
+    server = name if name in GATEWAY_SERVER else "?"
+    # Cloud-worker2 H1: die LETZTE Adresse aus X-Forwarded-For setzt unser nginx; die erste gibt der Aufrufer selbst an.
     roh = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")
-    von = _kopf_text(roh.split(",")[0].strip(), 64)
+    von = _kopf_text(roh.split(",")[-1].strip(), 64)
     ua = _kopf_text(request.headers.get("user-agent", ""), 80)
     jetzt = _uhr() if jetzt is None else jetzt
     schluessel = (server, von, ua)
@@ -937,12 +947,21 @@ def ohne_token_vermerken(request, methoden: str = "", jetzt: Optional[float] = N
         if e is not None and jetzt - e[0] < OHNE_TOKEN_ABSTAND_S:
             e[1] += 1
             return False
+        f = _ohne_token_fenster
+        if jetzt - f[0] >= OHNE_TOKEN_ABSTAND_S:
+            f[0], f[1] = jetzt, 0
+        if f[1] >= OHNE_TOKEN_GRENZE:
+            f[2] += 1
+            return False
+        f[1] += 1
+        ueber, f[2] = f[2], 0
         weitere = e[1] if e is not None else 0
         if e is None and len(_ohne_token) >= _OHNE_TOKEN_HOECHSTENS:
             _ohne_token.clear()
         _ohne_token[schluessel] = [jetzt, 0]
-    logger.warning("ohne Token abgewiesen: server=%s methode=%s von=%s ua=%s weitere=%d",
-                   server, _kopf_text(methoden, 60), von, ua, weitere)
+    logger.warning("ohne Token abgewiesen: server=%s methode=%s von=%s ua=%s weitere=%d%s",
+                   server, _kopf_text(methoden, 60), von, ua, weitere,
+                   f" ueber_grenze={ueber}" if ueber else "")
     return True
 
 

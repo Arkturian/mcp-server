@@ -36,6 +36,8 @@ def _app():
 def gw(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_REQUIRE_JWT", True)
     monkeypatch.setattr(auth, "_ohne_token", {}, raising=False)       # alter Stand: Gegenprobe am Verhalten
+    monkeypatch.setattr(auth, "GATEWAY_SERVER", {"cloud", "content"}, raising=False)   # was mount_mcp eintraegt
+    monkeypatch.setattr(auth, "_ohne_token_fenster", [float("-inf"), 0, 0], raising=False)
     monkeypatch.setattr(auth, "_pruefen", claims_fest(
         lambda token: {"type": "agent", "agent_name": "A", "permissions": ["mcp:cloud:*"]}))
 
@@ -111,3 +113,58 @@ def test_speicher_bleibt_begrenzt(gw, monkeypatch, caplog):
         for i in range(10):
             assert gw(von=f"10.0.0.{i}").status_code == 403
     assert len(auth._ohne_token) <= 3 and len(_zeilen(caplog)) == 10
+
+
+# ── Zweitpruefung Cloud-worker2 (M1, H1, H2) ────────────────────────────────
+
+def test_unbekannter_pfad_heisst_fragezeichen_ohne_steuerzeichen(gw, caplog, monkeypatch):
+    """M1: Der Pfad ist Eingabe des Aufrufers. Probe von Cloud-worker2: ESC, NUL und 600 Zeichen. Gegenprobe: am Stand
+    6cd2aa9c stehen ESC und NUL in der Zeile."""
+    monkeypatch.setattr(auth, "_uhr", lambda: 1000.0)
+    with caplog.at_level(logging.WARNING, logger="mcp-auth"):
+        assert gw(pfad="/%1B%5B2J" + "a" * 600 + "%00x/").status_code in (403, 404)
+        for i in range(50):
+            gw(pfad=f"/x{i}/")
+    z = _zeilen(caplog)
+    assert len(z) == 1, z                                      # alle unbekannten Pfade teilen sich einen Schluessel
+    msg = z[0].getMessage()
+    assert msg.startswith("ohne Token abgewiesen: server=? ") and "\x1b" not in msg and "\x00" not in msg
+    assert len(msg) < 300
+
+
+def test_absender_ist_die_letzte_weitergeleitete_adresse(gw, caplog):
+    """H1: Die erste Adresse in X-Forwarded-For gibt der Aufrufer selbst an, die letzte setzt unser nginx."""
+    with caplog.at_level(logging.WARNING, logger="mcp-auth"):
+        gw(von="6.6.6.6, 62.225.187.68")
+    assert " von=62.225.187.68 " in _zeilen(caplog)[0].getMessage()
+
+
+def test_gesamtgrenze_je_abstand_mit_sammelzahl(gw, caplog, monkeypatch):
+    """H2: Wechselnde Absender umgehen die Drossel je Schluessel nicht ohne Grenze. Was ueber der Grenze liegt, nennt
+    die erste Zeile des naechsten Abstands."""
+    uhr = {"t": 1000.0}
+    monkeypatch.setattr(auth, "_uhr", lambda: uhr["t"])
+    monkeypatch.setattr(auth, "OHNE_TOKEN_GRENZE", 3)
+    with caplog.at_level(logging.WARNING, logger="mcp-auth"):
+        for i in range(5):
+            assert gw(von=f"10.0.0.{i}").status_code == 403
+        uhr["t"] += auth.OHNE_TOKEN_ABSTAND_S
+        gw(von="10.0.1.1")
+    texte = [r.getMessage() for r in _zeilen(caplog)]
+    assert len(texte) == 4 and texte[-1].endswith("ueber_grenze=2")
+    assert not any("ueber_grenze" in t for t in texte[:3])
+
+
+def test_server_traegt_seine_eingehaengten_server_ein(monkeypatch):
+    """M1 am echten Weg: server.mount_mcp traegt den ersten Pfadabschnitt jedes eingehaengten Servers in
+    auth.GATEWAY_SERVER ein. Ohne das stuende jeder Server als "?" in der Zeile. Gegenprobe am Stand 6cd2aa9c: kein
+    GATEWAY_SERVER. Eingehaengt wird hier nur zum Schein (app.mount ist eine Attrappe); andere Tests laden auth neu,
+    deshalb nicht die Menge vom Import des Servers pruefen."""
+    import server
+    monkeypatch.setattr(server.app, "mount", lambda *a, **k: None)
+    monkeypatch.setattr(server, "ENABLED_MCPS", None)
+    monkeypatch.setattr(auth, "GATEWAY_SERVER", set(), raising=False)
+    monkeypatch.setattr(server, "_ALLE_GEMOUNTETEN", set())
+    assert server.mount_mcp("Probe5871", "/probe5871", object()) is True
+    import auth as aktuell
+    assert aktuell.GATEWAY_SERVER == {"probe5871"}

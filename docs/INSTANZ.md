@@ -114,14 +114,17 @@ Jetzt schreibt das Gateway je Abweisung ohne Token (nur die 403, nicht die 405 a
 WARNING mcp-auth ohne Token abgewiesen: server=cloud methode=tools/list von=62.225.187.68 ua=claude-code/2.1.200 weitere=0
 ```
 
-- `von` ist die erste Adresse aus `X-Forwarded-For` (sonst die des Aufrufers), `ua` der User-Agent, beide gekürzt und ohne Steuerzeichen. Kein Rumpf, keine Abfrage, kein Kopf außer diesen beiden.
+- `server` nennt nur Server, die das Gateway einhängt (`server.mount_mcp` trägt sie in `auth.GATEWAY_SERVER` ein). Jeder andere Pfad heißt `?` und teilt sich einen Schlüssel, damit ein Aufrufer ohne Anmeldung weder Steuerzeichen noch lange Texte ins Journal schreibt (Zweitprüfung Cloud-worker2, M1).
+- `von` ist die **letzte** Adresse aus `X-Forwarded-For` (die setzt unser nginx; die erste gibt der Aufrufer selbst an), sonst die des Aufrufers. `ua` ist der User-Agent. Beide sind gekürzt und ohne Steuerzeichen. Kein Rumpf, keine Abfrage, kein Kopf außer diesen beiden.
 - Je Server, Absender und Programm höchstens eine Zeile alle `MCP_OHNE_TOKEN_LOG_S` Sekunden. Die dazwischen abgewiesenen zählt `weitere` in der nächsten Zeile desselben Schlüssels.
+- Über alle Schlüssel höchstens `MCP_OHNE_TOKEN_GRENZE` Zeilen (Vorgabe 100) je Abstand. Was darüber liegt, nennt die erste Zeile des nächsten Abstands als `ueber_grenze=<n>`.
 
 ### Konfiguration
 
 | Wert | Quelle | Vorgabe |
 |---|---|---|
 | `MCP_OHNE_TOKEN_LOG_S` | Umgebung des Dienstes (dienstlokal) | `60` |
+| `MCP_OHNE_TOKEN_GRENZE` | Umgebung des Dienstes (dienstlokal) | `100` |
 
 ### Prüfen
 

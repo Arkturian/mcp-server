@@ -510,6 +510,20 @@ Prüfen: `tests/test_postfach_tools_4573.py` (Pfade, Körper, kein Kennwortfeld,
 
 Rückweg: Revert und Release. Keine Daten. Danach fehlen die sieben Werkzeuge. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release PR #71, main b21ae33a): vor 15:58:40Z mit Health 200, zurück auf 3c5953a3 um 16:00:08Z mit Health 200 und ohne `postfach_tools.py`, wieder vor um 16:02:04Z mit Health 200 um 16:02:47Z. Live-Probe Comm 16:13Z: `postfach_liste` 200, mit dem Ausweis vor der Vergabe des Rechts 403 `kein_einrichter`.
 
+## Conversation-Abos (#5797)
+
+Werkzeuge am Server `conversation`, alle über `call_conversation_api` mit dem JWT des Aufrufers (#3621). Kein Dienstschlüssel, und das Gateway gibt sich keine Rechte:
+- `abos`: ein Abo nach `sub_id` oder die Liste (`status`, `subscriber`).
+- `abo_anlegen`: Ohne `subscriber` gilt der aufrufende Agent. Mindestens eines von `conversation_ids`, `rfc_message_ids`, `vorgangsnummer` und `projekt_ids` ist nötig.
+- `abo_aendern`: `add_…`/`remove_…` und `deadline`, etwa die RFC-ID einer eigenen ausgehenden Mail.
+- `abo_schliessen`: mit optionalem `reason`.
+
+Rechte prüft conversation-api: Schreiben mit `mcp:conversation:subscribe`, Lesen mit `mcp:conversation:read`. Ein Agent legt nur Abos für sich an und ändert oder schließt nur eigene (403 `subscriber_must_be_self`). Die id geht als ein Pfadsegment (`_seg`). Ohne Änderung bzw. ohne `subscriber` und Aufrufer geht nichts hinaus.
+
+Prüfen: `tests/test_conversation_abos_5797.py`. Live mit dem Werkzeug: die RFC-ID an das eigene Abo hängen (200), ein fremdes Abo ändern (403).
+
+Rückweg: `git revert` und Release. Danach fehlen die vier Werkzeuge; die Abos selbst bleiben in conversation-api.
+
 ## WhatsApp-Gruppen: Bild senden (comm, 02.12.2026)
 
 `whatsapp_send_group_message` nimmt ein Bild als `attachment={"storage_id": <int>, "kind": "image"}` und reicht es an

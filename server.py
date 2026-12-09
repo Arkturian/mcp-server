@@ -14949,6 +14949,146 @@ async def conversation_action_dismiss(action_id: int) -> Dict[str, Any]:
     )
 
 
+# Abos (#5797): ein Agent laesst sich bei neuen Ereignissen eines Vorgangs wecken. Die Rechte prueft conversation-api
+# mit dem JWT des Aufrufers (call_conversation_api, #3621): Schreiben mit mcp:conversation:subscribe, Lesen mit
+# mcp:conversation:read; ein Agent legt nur Abos fuer sich selbst an und aendert bzw. schliesst nur eigene
+# (403 subscriber_must_be_self, #2709/#2928). Das Gateway gibt sich keine eigenen Rechte.
+def _liste(werte: Optional[List[str]]) -> List[str]:
+    return [str(w).strip() for w in (werte or []) if str(w).strip()]
+
+
+@conversation_mcp.tool(
+    name="abos",
+    description="""Conversation-Abos lesen: eines nach id oder die Liste.
+
+    Parameters:
+    - sub_id (optional): z. B. 'sub_84930c23b779'; dann nur dieses Abo.
+    - status (optional): Filter der Liste, etwa 'active' oder 'closed'.
+    - subscriber (optional): Filter der Liste nach dem geweckten Agenten.
+
+    Braucht mcp:conversation:read.
+    """,
+)
+async def conversation_abos(
+    sub_id: Optional[str] = None,
+    status: Optional[str] = None,
+    subscriber: Optional[str] = None,
+) -> Dict[str, Any]:
+    if sub_id:
+        return await call_conversation_api("GET", f"/api/v1/subscriptions/{_seg(sub_id)}")
+    params: Dict[str, Any] = {}
+    if status:
+        params["status"] = status
+    if subscriber:
+        params["subscriber"] = subscriber
+    return await call_conversation_api("GET", "/api/v1/subscriptions", params=params or None)
+
+
+@conversation_mcp.tool(
+    name="abo_anlegen",
+    description="""Ein Abo anlegen: Der Agent `subscriber` wird bei jedem neuen eingehenden Ereignis geweckt, das zu
+    einer der Angaben passt.
+
+    Parameters:
+    - subscriber (optional): der zu weckende Agent. Ohne Angabe der aufrufende Agent selbst. Ein Agent darf nur sich
+      selbst eintragen (sonst 403 subscriber_must_be_self).
+    - conversation_ids, rfc_message_ids, vorgangsnummer, projekt_ids: mindestens eine davon ist Pflicht.
+    - counterparty_domains (optional): grenzt ein, weckt allein nie.
+    - reference (optional): kurze Notiz, wofuer das Abo ist.
+    - since, deadline (optional): ISO-Zeitpunkte (UTC).
+
+    Braucht mcp:conversation:subscribe.
+    """,
+)
+async def conversation_abo_anlegen(
+    subscriber: Optional[str] = None,
+    conversation_ids: Optional[List[str]] = None,
+    rfc_message_ids: Optional[List[str]] = None,
+    vorgangsnummer: Optional[List[str]] = None,
+    projekt_ids: Optional[List[str]] = None,
+    counterparty_domains: Optional[List[str]] = None,
+    reference: Optional[str] = None,
+    since: Optional[str] = None,
+    deadline: Optional[str] = None,
+) -> Dict[str, Any]:
+    from auth import current_caller_verified_agent
+    wer = (subscriber or "").strip() or (current_caller_verified_agent() or "").strip()
+    if not wer:
+        return {"error": "subscriber_fehlt",
+                "message": "subscriber angeben; ohne Angabe gilt nur ein aufrufender Agent als er selbst."}
+    rumpf: Dict[str, Any] = {"subscriber": wer}
+    for feld, werte in (("conversation_ids", conversation_ids), ("rfc_message_ids", rfc_message_ids),
+                        ("vorgangsnummer", vorgangsnummer), ("projekt_ids", projekt_ids),
+                        ("counterparty_domains", counterparty_domains)):
+        if _liste(werte):
+            rumpf[feld] = _liste(werte)
+    for feld, wert in (("reference", reference), ("since", since), ("deadline", deadline)):
+        if wert:
+            rumpf[feld] = wert
+    return await call_conversation_api("POST", "/api/v1/subscriptions", json_body=rumpf)
+
+
+@conversation_mcp.tool(
+    name="abo_aendern",
+    description="""Ein eigenes Abo aendern: Angaben hinzufuegen oder entfernen, Frist setzen.
+
+    Parameters:
+    - sub_id (required): z. B. 'sub_84930c23b779'.
+    - add_rfc_message_ids, add_conversation_ids, add_vorgangsnummer, add_counterparty_domains, add_projekt_ids
+      (optional): hinzufuegen, etwa die RFC-ID einer eigenen ausgehenden Mail.
+    - remove_… (optional, dieselben Felder): entfernen.
+    - deadline (optional): neue Frist, ISO-Zeitpunkt (UTC).
+
+    Braucht mcp:conversation:subscribe. Ein Agent aendert nur Abos, die ihn selbst wecken
+    (sonst 403 subscriber_must_be_self).
+    """,
+)
+async def conversation_abo_aendern(
+    sub_id: str,
+    add_rfc_message_ids: Optional[List[str]] = None,
+    add_conversation_ids: Optional[List[str]] = None,
+    add_vorgangsnummer: Optional[List[str]] = None,
+    add_counterparty_domains: Optional[List[str]] = None,
+    add_projekt_ids: Optional[List[str]] = None,
+    remove_rfc_message_ids: Optional[List[str]] = None,
+    remove_conversation_ids: Optional[List[str]] = None,
+    remove_vorgangsnummer: Optional[List[str]] = None,
+    remove_counterparty_domains: Optional[List[str]] = None,
+    remove_projekt_ids: Optional[List[str]] = None,
+    deadline: Optional[str] = None,
+) -> Dict[str, Any]:
+    felder = {
+        "add_rfc_message_ids": add_rfc_message_ids, "add_conversation_ids": add_conversation_ids,
+        "add_vorgangsnummer": add_vorgangsnummer, "add_counterparty_domains": add_counterparty_domains,
+        "add_projekt_ids": add_projekt_ids, "remove_rfc_message_ids": remove_rfc_message_ids,
+        "remove_conversation_ids": remove_conversation_ids, "remove_vorgangsnummer": remove_vorgangsnummer,
+        "remove_counterparty_domains": remove_counterparty_domains, "remove_projekt_ids": remove_projekt_ids,
+    }
+    rumpf: Dict[str, Any] = {k: _liste(v) for k, v in felder.items() if _liste(v)}
+    if deadline:
+        rumpf["deadline"] = deadline
+    if not rumpf:
+        return {"error": "nichts_zu_aendern", "message": "mindestens ein add_/remove_-Feld oder deadline angeben"}
+    return await call_conversation_api("PATCH", f"/api/v1/subscriptions/{_seg(sub_id)}", json_body=rumpf)
+
+
+@conversation_mcp.tool(
+    name="abo_schliessen",
+    description="""Ein eigenes Abo schliessen; danach weckt es nicht mehr.
+
+    Parameters:
+    - sub_id (required)
+    - reason (optional): kurzer Grund, etwa 'Vorgang erledigt'.
+
+    Braucht mcp:conversation:subscribe. Ein Agent schliesst nur Abos, die ihn selbst wecken.
+    """,
+)
+async def conversation_abo_schliessen(sub_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+    return await call_conversation_api(
+        "POST", f"/api/v1/subscriptions/{_seg(sub_id)}/close", json_body={"reason": reason} if reason else {},
+    )
+
+
 conversation_app = conversation_mcp.streamable_http_app()
 mount_mcp("conversation", CONVERSATION_PATH, conversation_app)
 

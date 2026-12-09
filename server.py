@@ -1298,6 +1298,55 @@ async def call_newsletter_api(
     )
 
 
+_NEWSLETTER_UPLOAD_MAX = 10 * 1024 * 1024
+
+
+async def call_newsletter_upload(
+    endpoint: str, *, storage_id: int, data: Dict[str, str]
+) -> Any:
+    """#5827: post a Storage file the caller may read to newsletter-api (multipart).
+
+    Grant check is the caller's own (signed link from the cloud-api, as in
+    assets_download). The file comes from our own Storage only, via object id and
+    signature, never from the host in the link (#4746), and without any key or JWT.
+    Size is capped while reading. Only newsletter-api gets the caller's JWT; its
+    answer for an agent holds counts only, no addresses.
+    """
+    datei = await storage_assets_download(storage_id)
+    if datei.get("error") or not datei.get("url"):
+        return {"error": datei.get("error") or "not_granted", "storage_id": storage_id}
+    if (datei.get("size") or 0) > _NEWSLETTER_UPLOAD_MAX:
+        return {"error": "file_too_large", "storage_id": storage_id}
+    quelle = _eigener_storage_abruf(datei["url"], storage_id)
+    if quelle is None:
+        return {"error": "unexpected_media_url", "storage_id": storage_id}
+    ziel = f"{NEWSLETTER_API_BASE}{endpoint}"
+    _pfad_sicher(ziel)
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        inhalt = bytearray()
+        async with client.stream("GET", quelle) as geholt:
+            if geholt.status_code != 200:
+                return {"error": f"storage_http_{geholt.status_code}", "storage_id": storage_id}
+            async for stueck in geholt.aiter_bytes():
+                inhalt.extend(stueck)
+                if len(inhalt) > _NEWSLETTER_UPLOAD_MAX:
+                    return {"error": "file_too_large", "storage_id": storage_id}
+        antwort = await client.post(
+            ziel,
+            headers=_caller_auth_headers(),
+            files={"file": (datei.get("filename") or "kontakte.xlsx", bytes(inhalt))},
+            data=data,
+        )
+    try:
+        body = antwort.json()
+    except ValueError:
+        body = None
+    if antwort.status_code >= 400:
+        detail = body.get("detail") if isinstance(body, dict) else None
+        return {"error": f"http_{antwort.status_code}", "detail": detail}
+    return body if body is not None else {"error": "invalid_response"}
+
+
 async def call_business_api(
     method: str,
     endpoint: str,
@@ -15702,7 +15751,7 @@ newsletter_mcp = FastMCP(
 )
 
 from newsletter_tools import register_newsletter_tools
-register_newsletter_tools(newsletter_mcp, call_newsletter_api)
+register_newsletter_tools(newsletter_mcp, call_newsletter_api, call_newsletter_upload)
 
 newsletter_app = newsletter_mcp.streamable_http_app()
 mount_mcp("newsletter", NEWSLETTER_PATH, newsletter_app)

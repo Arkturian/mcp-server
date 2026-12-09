@@ -39,6 +39,7 @@ import logging
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -906,6 +907,45 @@ def _aufrufe_vermerken(agent: "AgentContext", mcp_server: str, body_bytes) -> No
         logger.debug("aufruf-protokoll: vermerken gescheitert", exc_info=True)
 
 
+# #5871 (09.12.2026): Die Antwort "Authorization required" (403 ohne Token) schrieb keine Zeile. Am Hub standen
+# Wellen von 403 der Satelliten; ob ein Recht fehlte oder das Token ganz, liess sich nur an der Laenge der Antwort
+# (34 Byte) erraten. Jetzt eine Zeile je Server, Absender und Programm, hoechstens alle OHNE_TOKEN_ABSTAND_S; die
+# dazwischen abgewiesenen zaehlt `weitere` in der naechsten Zeile. Kein Inhalt des Rumpfs, keine Abfrage.
+OHNE_TOKEN_ABSTAND_S = float(os.getenv("MCP_OHNE_TOKEN_LOG_S", "60"))
+_OHNE_TOKEN_HOECHSTENS = 512                     # Schluessel im Speicher; darueber wird neu begonnen
+_ohne_token: dict = {}
+_ohne_token_lock = threading.Lock()
+_uhr = time.monotonic                            # Naht fuer Tests (nicht das globale time.monotonic patchen)
+
+
+def _kopf_text(wert: str, laenge: int) -> str:
+    """Kopfzeilen-Wert fuer eine Logzeile: nur druckbare Zeichen ohne Leerraum-Steuerung, gekuerzt."""
+    return "".join(c if (c.isprintable() and c not in "\r\n\t") else "?" for c in (wert or ""))[:laenge] or "-"
+
+
+def ohne_token_vermerken(request, methoden: str = "", jetzt: Optional[float] = None) -> bool:
+    """Eine Abweisung ohne Token vermerken (WARN `ohne Token abgewiesen: …`). True, wenn eine Zeile geschrieben
+    wurde; sonst zaehlt sie fuer die naechste Zeile desselben Schluessels."""
+    server = _extract_mcp_server_from_path(request.url.path) or "-"
+    roh = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")
+    von = _kopf_text(roh.split(",")[0].strip(), 64)
+    ua = _kopf_text(request.headers.get("user-agent", ""), 80)
+    jetzt = _uhr() if jetzt is None else jetzt
+    schluessel = (server, von, ua)
+    with _ohne_token_lock:
+        e = _ohne_token.get(schluessel)
+        if e is not None and jetzt - e[0] < OHNE_TOKEN_ABSTAND_S:
+            e[1] += 1
+            return False
+        weitere = e[1] if e is not None else 0
+        if e is None and len(_ohne_token) >= _OHNE_TOKEN_HOECHSTENS:
+            _ohne_token.clear()
+        _ohne_token[schluessel] = [jetzt, 0]
+    logger.warning("ohne Token abgewiesen: server=%s methode=%s von=%s ua=%s weitere=%d",
+                   server, _kopf_text(methoden, 60), von, ua, weitere)
+    return True
+
+
 def _extract_mcp_server_from_path(path: str) -> str:
     """Extract MCP server name from request path.
 
@@ -983,6 +1023,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             if streng:
                 if request.method == "GET":
                     return JSONResponse({"error": "Method Not Allowed"}, status_code=405)
+                ohne_token_vermerken(request, ",".join(m for m in methoden if m))       # #5871
                 return JSONResponse(
                     {"error": "Authorization required"},
                     status_code=403,  # 403 not 401 — avoids OAuth trigger

@@ -25,7 +25,7 @@ class NewsletterToolsTests(unittest.IsolatedAsyncioTestCase):
             "campaign_preview", "campaign_test_send", "mail_usage", "tags_counts",
             "editions_list", "edition_get", "editions_create", "edition_update",
             "edition_delete", "edition_hold", "edition_audience", "edition_preview",
-            "edition_test_send",
+            "edition_test_send", "import_status",
         })
         self.assertFalse(any("send" in n and "test" not in n for n in names))
 
@@ -143,3 +143,43 @@ def test_wildcards_do_not_open_newsletter(perms, values):
 def test_explicit_right_opens_newsletter(perms, values):
     perms(values)
     assert _post() == 200
+
+
+class NewsletterImportToolTests(unittest.IsolatedAsyncioTestCase):
+    """#5827: Steward stagt eine Excel-Liste aus dem Storage, sieht nur Zählwerte."""
+
+    async def asyncSetUp(self):
+        self.uploads = []
+
+        async def transport(method, path, **kwargs):
+            return {"ok": True}
+
+        async def upload(path, **kwargs):
+            self.uploads.append((path, kwargs))
+            return {"id": "b1", "status": "staged"}
+
+        self.mcp = FastMCP("isolated-newsletter-import")
+        register_newsletter_tools(self.mcp, transport, upload)
+
+    async def test_stage_posts_spec_with_consent_mode_and_storage_id(self):
+        import json
+
+        names = {t.name for t in await self.mcp.list_tools()}
+        self.assertIn("import_stage", names)
+        await self.mcp.call_tool("import_stage", {
+            "tenant": "hafner", "list_slug": "newsletter", "storage_id": 42,
+            "email_column": "E-Mail", "subscribed_column": "Einwilligung",
+            "consent_source": "Kundenkartei", "source_reference": "WhatsApp",
+        })
+        path, kwargs = self.uploads[-1]
+        self.assertEqual(path, "/api/v1/admin/tenants/hafner/lists/newsletter/imports/stage")
+        self.assertEqual(kwargs["storage_id"], 42)
+        spec = json.loads(kwargs["data"]["spec"])
+        self.assertEqual(spec["ohne_einwilligung"], "ohne_versand")
+        self.assertIsNone(spec["name_column"])
+        self.assertEqual(spec["consent_date_format"], "%d.%m.%Y")
+        self.assertEqual(kwargs["data"]["source_asset_id"], "42")
+
+    async def test_no_tool_applies_an_import(self):
+        names = {t.name for t in await self.mcp.list_tools()}
+        self.assertFalse(any("apply" in n or "discard" in n for n in names))

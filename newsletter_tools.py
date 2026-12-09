@@ -1,17 +1,21 @@
-"""newsletter-api tools: templates, campaign drafts, preview, test sends.
+"""newsletter-api tools: templates, campaign drafts, preview, test sends, staging.
 
 Owner: Newsletter agent (newsletter-api, Stufe 1 of Post #5883).
 
 The caller's agent JWT is forwarded. newsletter-api admits an agent only for
-the tenants Alex released to it (``agent_tenant_access``) and never lets an
-agent send for real, approve imports, fill the test list or read contacts.
-Those steps stay with a logged-in human on newsletter.arkturian.com.
+the tenants its auth-api right names (``newsletter:mandant:<slug>``) and never
+lets an agent send for real, approve imports, fill the test list or read
+contacts. Those steps stay with a logged-in human in newsletter-admin.
 """
 
+import json
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import quote
 
 Transport = Callable[..., Awaitable[Any]]
+# upload(path, storage_id=…, data=…): fetch a Storage file for the caller and
+# post it as multipart "file" to newsletter-api (server.py).
+Upload = Callable[..., Awaitable[Any]]
 
 API = "/api/v1/admin"
 
@@ -47,7 +51,17 @@ def _drop_none(d: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None}
 
 
-def register_newsletter_tools(mcp, transport: Transport) -> None:
+IMPORT_RULES = (
+    "Die Liste wird nur vorbereitet; übernehmen kann nur ein angemeldeter Mensch "
+    "in der Newsletter-Verwaltung. Du siehst nur Zählwerte, nie Adressen. Zeilen "
+    "ohne Einwilligung bekommen mit `ohne_einwilligung=\"ohne_versand\"` nie eine "
+    "Mail; mit \"abmelden\" (Export eines Vorsystems) bleiben sie abgemeldet."
+)
+
+
+def register_newsletter_tools(
+    mcp, transport: Transport, upload: Optional[Upload] = None
+) -> None:
     """Register the newsletter tools on ``mcp``; ``transport(method, path, **kw)``."""
 
     @mcp.tool(
@@ -382,4 +396,69 @@ def register_newsletter_tools(mcp, transport: Transport) -> None:
             "GET",
             f"{API}/tenants/{_seg(tenant)}/mail-usage",
             params=_drop_none({"since": since, "until": until}) or None,
+        )
+
+    @mcp.tool(
+        name="import_status",
+        description=f"""Stand eines Imports: staged, applied oder discarded, mit Zählwerten.
+
+        {IMPORT_RULES}""",
+    )
+    async def import_status(import_id: str) -> Any:
+        return await transport("GET", f"{API}/imports/{_seg(import_id)}")
+
+    if upload is None:
+        return
+
+    @mcp.tool(
+        name="import_stage",
+        description=f"""Kontaktliste (.xlsx oder CSV) aus dem Storage vorbereiten.
+
+        `storage_id`: die Datei im Storage, die du lesen darfst. Spalten-Zuordnung:
+        `email_column` (Pflicht), `name_column`, `first_name_column`,
+        `subscribed_column` (Einwilligung: ja/x/1/true bzw. nein/leer),
+        `consent_date_column` mit `consent_date_format` (strftime, z. B. "%d.%m.%Y"),
+        `consent_source` (Pflicht: woher die Einwilligung stammt, steht als Nachweis
+        beim Empfänger), `source_reference` (woher die Datei kam).
+        Antwort: Import-Id und Zählwerte (to_activate, without_consent,
+        invalid_email, duplicate_in_file, already_on_list, date_unparsed).
+
+        {IMPORT_RULES}""",
+    )
+    async def import_stage(
+        tenant: str,
+        list_slug: str,
+        storage_id: int,
+        email_column: str,
+        consent_source: str,
+        source_reference: str,
+        subscribed_column: Optional[str] = None,
+        name_column: Optional[str] = None,
+        first_name_column: Optional[str] = None,
+        consent_date_column: Optional[str] = None,
+        consent_date_format: str = "%d.%m.%Y",
+        ohne_einwilligung: str = "ohne_versand",
+    ) -> Any:
+        spec = _drop_none(
+            {
+                "email_column": email_column,
+                "name_column": name_column,
+                "first_name_column": first_name_column,
+                "subscribed_column": subscribed_column,
+                "consent_date_column": consent_date_column,
+                "consent_date_format": consent_date_format,
+                "consent_source": consent_source,
+                "ohne_einwilligung": ohne_einwilligung,
+            }
+        )
+        # name_column defaults to "Name" in the API; send null when not given.
+        spec.setdefault("name_column", None)
+        return await upload(
+            f"{API}/tenants/{_seg(tenant)}/lists/{_seg(list_slug)}/imports/stage",
+            storage_id=storage_id,
+            data={
+                "spec": json.dumps(spec, ensure_ascii=False),
+                "source_reference": source_reference,
+                "source_asset_id": str(storage_id),
+            },
         )

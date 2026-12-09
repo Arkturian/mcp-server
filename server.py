@@ -1298,6 +1298,45 @@ async def call_newsletter_api(
     )
 
 
+_NEWSLETTER_UPLOAD_MAX = 10 * 1024 * 1024
+
+
+async def call_newsletter_upload(
+    endpoint: str, *, storage_id: int, data: Dict[str, str]
+) -> Any:
+    """#5827: post a Storage file the caller may read to newsletter-api (multipart).
+
+    The file is fetched with the caller's own grant (signed link from the
+    cloud-api) and forwarded with the caller's JWT; newsletter-api decides.
+    Its answer for an agent holds counts only, no addresses.
+    """
+    datei = await storage_assets_download(storage_id)
+    if datei.get("error") or not datei.get("url"):
+        return {"error": datei.get("error") or "not_granted", "storage_id": storage_id}
+    if (datei.get("size") or 0) > _NEWSLETTER_UPLOAD_MAX:
+        return {"error": "file_too_large", "storage_id": storage_id}
+    _pfad_sicher(f"{NEWSLETTER_API_BASE}{endpoint}")
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        geholt = await client.get(datei["url"])
+        if geholt.status_code != 200:
+            return {"error": f"storage_http_{geholt.status_code}", "storage_id": storage_id}
+        if len(geholt.content) > _NEWSLETTER_UPLOAD_MAX:
+            return {"error": "file_too_large", "storage_id": storage_id}
+        antwort = await client.post(
+            f"{NEWSLETTER_API_BASE}{endpoint}",
+            headers=_caller_auth_headers(),
+            files={"file": (datei.get("filename") or "kontakte.xlsx", geholt.content)},
+            data=data,
+        )
+    try:
+        inhalt = antwort.json()
+    except ValueError:
+        inhalt = {"detail": antwort.text[:300]}
+    if antwort.status_code >= 400:
+        return {"error": f"http_{antwort.status_code}", "detail": inhalt.get("detail")}
+    return inhalt
+
+
 async def call_business_api(
     method: str,
     endpoint: str,
@@ -15702,7 +15741,7 @@ newsletter_mcp = FastMCP(
 )
 
 from newsletter_tools import register_newsletter_tools
-register_newsletter_tools(newsletter_mcp, call_newsletter_api)
+register_newsletter_tools(newsletter_mcp, call_newsletter_api, call_newsletter_upload)
 
 newsletter_app = newsletter_mcp.streamable_http_app()
 mount_mcp("newsletter", NEWSLETTER_PATH, newsletter_app)

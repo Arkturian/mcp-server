@@ -711,6 +711,38 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 
 **Rückweg:** Revert. Neue Uploads von Agenten sind dann wieder nur an den Agenten gebunden, gesetzte Bindungen bleiben.
 
+## PDF-Themes der Instanz: Recht am Gateway (#5613, zu #5605 und #5611)
+
+**Zweck:** Die PDF-Themes einer Instanz liegen in der Storage-Collection `pdf-themes`. markdown-api übernimmt sie in ihre Theme-Liste. Was dort liegt, ändert das Erscheinungsbild der Dokumente nach außen. Darum schreibt dort nur, wer das Recht `storage:pdf-themes:schreiben` hat (Außenwirkung, AuthAPI Beitrag 7049). Auf einer Kundeninstanz gibt es der Inhaber frei, am Kern Alex. Die storage-api prüft keine Tokens: Sie reserviert die Collection für Schlüssel des Profils `pdf-themes-schreiber` (#5611). Das Gateway prüft das Recht und nimmt nur dann diesen Schlüssel.
+
+**Werkzeuge (storage):**
+- `pdf_themes_hochladen(filename, file_base64 | path, context?)`
+  - `POST /storage/upload` mit festen Feldern: `collection_id=pdf-themes`, `private=true`, `is_public=false`, `reuse_existing=false`, `ai_mode=none`.
+  - Erlaubte Endungen: `.css .json .ttf .otf .woff .woff2 .png .jpg .jpeg .svg`, höchstens 5 MB.
+  - Ein `path` muss unter `MCP_UPLOAD_WURZELN` liegen.
+- `pdf_themes_liste()`: `GET /storage/list?collection_id=pdf-themes`.
+- `pdf_themes_loeschen(id)`: `DELETE /storage/objects/{id}`. Die storage-api löscht damit nur in der Collection. Ersetzen heißt löschen und neu hochladen.
+- Alle drei schicken nur `X-API-KEY` mit dem Schreiber-Schlüssel, ohne `grant_scope` und ohne Identitäts- oder Restrict-Köpfe.
+
+**Prüfung, vor jedem Aufruf an die storage-api:**
+1. `storage:pdf-themes:schreiben` steht wörtlich im Token. Ein Platzhalter (`*`, `storage:*`, `mcp:storage:*`) zählt nicht, Superadmin auch nicht. Sonst `pdf_themes_recht_fehlt`.
+2. Bei Agenten gilt zusätzlich der aktuelle Stand der auth-api (Live-Rechte, #3987). Fehlt das Recht dort, kommt `pdf_themes_recht_fehlt`; ist die auth-api nicht erreichbar, `pdf_themes_recht_nicht_pruefbar`.
+3. Private Konten (6701/I10) laden nur verschlüsselt hoch, ein Theme muss lesbar sein: `pdf_themes_privates_konto`.
+4. Ohne Schlüssel: `pdf_themes_nicht_eingerichtet`.
+- Jeder Upload und jedes Löschen steht als Warnung `pdf_themes: hochgeladen|geloescht von <Agent|mensch> …` im Journal.
+
+**Allgemeine Upload-Werkzeuge:** `assets_upload`, `assets_upload_file`, `assets_register_reference`, `assets_upload_ticket`, `assets_upload_chunked` und `assets_fetch` weisen `collection_id=pdf-themes` vor jedem Aufruf ab (`pdf_themes_eigenes_werkzeug`). Ein Wächter prüft jede schreibende Funktion mit `collection_id`.
+
+**Konfiguration:**
+
+| Wert | Quelle | ohne Wert |
+|---|---|---|
+| `STORAGE_PDF_THEMES_SCHLUESSEL` | Geheimnis in der Env-Datei des Gateways: am Hub `/etc/mcp-server/mcp-server.env`, auf Kunden `/opt/agentos/mcp-server/.env`. Angelegt mit `service_keys.py create --profile pdf-themes-schreiber` im Bootstrap und Kundenlauf (Cloud-release, Namen vereinbart 10.12.2026) | die drei Werkzeuge antworten `pdf_themes_nicht_eingerichtet` |
+
+**Prüfen:** `tests/test_pdf_themes_5613.py`. Live: Ein Agent ohne das Recht bekommt bei `pdf_themes_liste` `pdf_themes_recht_fehlt`, mit dem Recht die Liste.
+
+**Rückweg:** Revert. Die storage-api sperrt die Collection weiter für alle anderen Schlüssel. Ohne diese Werkzeuge schreibt also niemand dorthin, das ist der sichere Zustand.
+
 ## Rechte-Werkzeuge für den Rechte-Agenten der Instanz (#4809, Anlass #4765)
 
 ### Zweck

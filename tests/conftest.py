@@ -26,6 +26,19 @@ def _live_rechte_ohne_netz(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _besitzer_ohne_netz(monkeypatch):
+    """#6052: Storage-Aufrufe eines Agenten fragen die auth-api nach seinem Besitzer. Hier nie:
+    Ohne Attrappe gibt es keinen Besitzer (kein X-Caller-Person, wie vor #6052);
+    test_besitzer_storage_6052 setzt eigene."""
+    import auth
+    monkeypatch.setattr(auth, "_BESITZER", {})
+
+    async def _keiner(name, token):
+        return ""
+    monkeypatch.setattr(auth, "_besitzer_abruf", _keiner)
+
+
+@pytest.fixture(autouse=True)
 def _schranke_ohne_echten_schnappschuss(tmp_path, monkeypatch):
     """#4378: Die Mandanten-Schranke liest nie den echten Schnappschuss der Config-API
     (/var/lib/mcp-server/config-fakten). Ohne eigene Datei gilt in jedem Test, was er in

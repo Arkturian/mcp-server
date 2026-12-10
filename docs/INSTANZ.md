@@ -679,7 +679,7 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 
 **Wie:**
 - `auth.person_aus_claims` nimmt die E-Mail aus dem geprüften JWT, nur bei `type` `user`, `oauth_access` oder `delegated`.
-- `_storage_headers` schickt sie als `X-Caller-Person`, nie für Agenten. Der Kopf gehört zu `_STORAGE_IDENTITAETS_KOEPFE`, Werkzeug-Argumente können ihn nicht setzen.
+- `_storage_headers` schickt sie als `X-Caller-Person`. Für Agenten gilt seit #6052 der Abschnitt „Uploads eines Agenten gehören auch seinem Besitzer“. Der Kopf gehört zu `_STORAGE_IDENTITAETS_KOEPFE`, Werkzeug-Argumente können ihn nicht setzen.
 - Die storage-api bindet damit `cloud-user:<n>` eines bestehenden Principals (storage-api `docs/INSTANZ.md` #4969).
 - `share_with` geht auch für einen Menschen. Erlaubt sind nur aktive Agenten seiner Mandanten (`current_caller_tenants`), geprüft in auth-api mit seinem JWT.
 
@@ -690,6 +690,26 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 **Prüfen:** `tests/test_connector_person_4969.py`. Live: ChatGPT lädt mit `share_with=["CloudV2"]` hoch, die Antwort trägt `grant_scope` mit `cloud-user:<n>` und `cloud-session:CloudV2`.
 
 **Rückweg:** Revert. Neue Uploads von Menschen sind dann wieder ungebunden, gesetzte Grants bleiben.
+
+## Uploads eines Agenten gehören auch seinem Besitzer (#6052, aus #5585)
+
+**Zweck:** Uploads von Agenten gehören dem Gateway-Konto (`system@api`) mit Freigabe an den Agenten. Kein Mensch konnte die Dateien seiner eigenen Agenten löschen. Cloud hat am 10.12.2026 zugestimmt (#5585, Kommentar 25625): Der heutige Besitzer bekommt die Bindung.
+
+**Wie:**
+- Bei einem Agenten schickt `_storage_person` die E-Mail seines Besitzers als `X-Caller-Person`, sonst nichts.
+- Die Adresse kommt **nur aus `owner_id`**. Die auth-api löst sie im Rechte-Abruf `GET /api/v1/auth/rbac/agents/{name}/permissions` auf (Feld `besitzer: {owner_id, email}`, AuthAPI `besitzer-feld-5585`). Das Feld sieht nur der Agent selbst mit seinem eigenen Token.
+- Nie aus dem Claim `owner_email`, das ist freier Text (Befund 7138 G8). Auch kein eigener Claim, weil ein Besitzerwechsel die Agenten-Tokens nicht widerruft.
+- `auth.besitzer_laden` fragt höchstens einmal je Aufruf und speichert je Agent `MCP_BESITZER_TTL_S` (Vorgabe 60 s). Ein Besitzerwechsel wirkt also nach höchstens einer Minute.
+- Jeder Aufruf an die storage-api baut seine Köpfe über `_storage_kopf`, auch Uploads aus content-, ai-, comm- und drive-Werkzeugen. Ein Wächter prüft, dass `_storage_headers` nur dort gerufen wird.
+- Ohne Besitzer, bei inaktivem Konto, wenn das Feld fehlt (ältere auth-api) oder die auth-api gestört ist: kein Kopf. Der Upload bleibt dann wie bisher an den Agenten gebunden, nie an einen falschen Menschen. Eine Störung steht als Warnung `Besitzer von <Agent> nicht abrufbar` im Log und wird ebenfalls 60 s gespeichert, damit nicht jeder Upload wartet.
+
+**Nicht geändert:** Lesen. Die storage-api erweitert mit `X-Caller-Person` nur das Binden beim Upload (`_mit_person`), nie das Lesen. Menschen wie in #4969.
+
+**Reihenfolge:** zuerst die auth-api mit dem Feld `besitzer`, dann dieses Gateway. Ohne Feld setzt das Gateway keinen Kopf. Das Löschen durch den Besitzer und den Nachtrag für alte Dateien baut Storage (#5585).
+
+**Prüfen:** `tests/test_besitzer_storage_6052.py`, Weg vom Werkzeug bis `_fetch_json`, die auth-api als Attrappe am HTTP-Client. Live: Ein Agent lädt hoch, die storage-api meldet für das neue Objekt eine Bindung an `cloud-user:<Besitzer>`.
+
+**Rückweg:** Revert. Neue Uploads von Agenten sind dann wieder nur an den Agenten gebunden, gesetzte Bindungen bleiben.
 
 ## Rechte-Werkzeuge für den Rechte-Agenten der Instanz (#4809, Anlass #4765)
 

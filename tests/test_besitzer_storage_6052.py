@@ -189,12 +189,154 @@ def test_zwischenspeicher_je_agent(monkeypatch, als_agent, authapi):
     assert _kopf(calls) == [BESITZER, BESITZER, "neu@example.org"]
 
 
-def test_middleware_beginnt_jeden_aufruf_ohne_besitzer():
-    """Die Middleware setzt den Besitzer je Aufruf auf „nicht geladen“ und raeumt danach auf."""
-    quelle = Path(auth.__file__).read_text()
-    assert "_besitzer_token = _current_besitzer.set(None)" in quelle
-    assert "_current_besitzer.reset(_besitzer_token)" in quelle
+# ── Echte Middleware (Hinweis H1 der Zweitpruefung) ───────────────────
+
+import httpx as _httpx  # noqa: E402
+
+_ECHTER_CLIENT = _httpx.AsyncClient          # vor der Attrappe in `authapi`
+
+
+def _mw_app():
+    import server
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    async def werkzeug(request):
+        await auth.besitzer_laden()
+        return JSONResponse({"person": server._storage_person(),
+                             "besitzer": auth.current_caller_besitzer()})
+    app = Starlette(routes=[Route("/{srv}/", werkzeug, methods=["POST"])])
+    app.add_middleware(auth.JWTAuthMiddleware)
+    return app
+
+
+def _mw_post(claims_je_token):
+    from pruef_helfer import claims_fest
+    import json as _json
+
+    auth._pruefen = claims_fest(lambda t: dict(claims_je_token[t]))
+    koerper = _json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "assets_upload_ticket", "arguments": {}}})
+
+    async def go():
+        aus = []
+        async with _ECHTER_CLIENT(transport=_httpx.ASGITransport(app=_mw_app()), base_url="http://gw") as c:
+            for t in claims_je_token:
+                r = await c.post("/storage/", content=koerper, headers={
+                    "Content-Type": "application/json", "Authorization": f"Bearer {t}"})
+                aus.append(r.json())
+        return aus
+    return asyncio.run(go())
+
+
+def test_middleware_owner_email_claim_setzt_nie_einen_besitzer(monkeypatch, authapi):
+    """Durch die echte JWTAuthMiddleware: Der Claim owner_email zaehlt nicht, nur die auth-api.
+    Jeder Aufruf beginnt ohne Besitzer; ein Mensch danach bekommt nie den des Agenten."""
+    monkeypatch.setattr(auth, "_pruefen", auth._pruefen)
+    monkeypatch.setattr(auth, "EXPLICIT_ONLY_SERVERS", set())
+    monkeypatch.setattr(auth, "OFFENE_SERVER", set())
+    agent = {"type": "agent", "agent_name": "mp-Buchhaltung", "sub": "agent:mp-Buchhaltung",
+             "role": "developer", "permissions": ["mcp:storage:*"], "owner_email": "frei@example.org"}
+    mensch = {"type": "user", "sub": "u-9", "email": "mensch@example.org",
+              "permissions": ["mcp:storage:*"], "is_superadmin": True}
+    authapi["antwort"] = (200, {"besitzer": {"owner_id": None, "email": None}})
+    a, m = _mw_post({"t-agent": agent, "t-mensch": mensch})
+    assert a == {"person": "", "besitzer": ""}             # Claim zaehlt nicht
+    assert m["besitzer"] == "" and m["person"] == "mensch@example.org"
+    authapi["antwort"] = (200, {"besitzer": {"owner_id": "u-1", "email": BESITZER}})
+    auth._BESITZER.clear()
+    a, m = _mw_post({"t-agent": agent, "t-mensch": mensch})
+    assert a == {"person": BESITZER, "besitzer": BESITZER}
+    assert m == {"person": "mensch@example.org", "besitzer": ""}
     assert auth._current_besitzer.get() is None
+
+
+# ── Zweitpruefung (Cloud-worker2, PR #176): Speicher je Agent, Fehler nach gutem Stand ──
+
+BESITZER_ZWEI = {"Agent-A": "a-besitzer@example.org", "Agent-B": "b-besitzer@example.org"}
+
+
+@pytest.fixture
+def authapi_zwei(monkeypatch):
+    """auth-api-Attrappe: Besitzer je Agent laut URL, mit verschiedener Verzoegerung (verzahnt)."""
+    import httpx
+    import privat_agent
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None):
+            agent = url.rsplit("/agents/", 1)[1].split("/", 1)[0]
+            await asyncio.sleep(0.02 if agent == "Agent-A" else 0.0)
+            assert headers == {"Authorization": f"Bearer jwt-{agent}"}
+            return httpx.Response(200, json={"besitzer": {"owner_id": f"u-{agent}",
+                                                          "email": BESITZER_ZWEI[agent]}})
+
+    async def _nicht_privat():
+        return False
+
+    monkeypatch.setattr(privat_agent, "aufrufer_privat", _nicht_privat)
+    monkeypatch.setattr(auth, "_besitzer_abruf", ECHTER_ABRUF)
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(auth, "MCP_JWT_BASE_URL", "http://auth.test")
+
+
+def test_zp_zwei_agenten_verzahnt(monkeypatch, authapi_zwei):
+    import server
+    calls = []
+
+    async def _f(method, url, **kw):
+        await asyncio.sleep(0)
+        calls.append((kw.get("params", {}).get("filename"), kw["headers"].get("X-Caller-Person")))
+        return {"ok": True}
+    monkeypatch.setattr(server, "_fetch_json", _f)
+
+    async def lauf(agent):
+        # wie die Middleware: je Aufruf die Kontextwerte setzen (eigener Task = eigener Kontext)
+        for i in range(3):
+            auth._current_person.set("")
+            auth._current_agent_name.set(agent)
+            auth._current_is_agent.set(True)
+            auth._current_jwt.set(f"jwt-{agent}")
+            auth._current_besitzer.set(None)
+            auth._current_tenants.set(("kunde",))
+            auth._current_is_superadmin.set(False)
+            await server.storage_assets_upload_ticket(filename=f"{agent}-{i}.zip")
+
+    async def beide():
+        await asyncio.gather(asyncio.create_task(lauf("Agent-A")), asyncio.create_task(lauf("Agent-B")),
+                             asyncio.create_task(lauf("Agent-A")), asyncio.create_task(lauf("Agent-B")))
+    asyncio.run(beide())
+    assert len(calls) == 12
+    for datei, kopf in calls:
+        agent = datei.split("-")[0] + "-" + datei.split("-")[1]
+        assert kopf == BESITZER_ZWEI[agent], (datei, kopf)
+
+
+def test_zp_fehler_nach_gutem_stand_kein_kopf(monkeypatch, als_agent, authapi):
+    """Erst ein guter Stand, dann laeuft der Speicher ab und die auth-api faellt aus: kein Kopf, nicht der alte."""
+    import server
+    calls = []
+
+    async def _f(method, url, **kw):
+        calls.append(kw["headers"].get("X-Caller-Person"))
+        return {"ok": True}
+    monkeypatch.setattr(server, "_fetch_json", _f)
+    asyncio.run(server.storage_assets_upload_ticket(filename="a.zip"))
+    seit, email = auth._BESITZER["mp-Buchhaltung"]
+    auth._BESITZER["mp-Buchhaltung"] = (seit - auth.BESITZER_TTL_S - 1, email)
+    authapi["antwort"] = (503, {"detail": "kaputt"})
+    auth._current_besitzer.set(None)
+    asyncio.run(server.storage_assets_upload_ticket(filename="b.zip"))
+    assert calls == ["marjan@example.org", None]
 
 
 # ── Waechter: storage-Koepfe nur ueber _storage_kopf ──────────────────

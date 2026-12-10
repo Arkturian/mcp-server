@@ -102,6 +102,47 @@ Je Schritt Health beim ersten Versuch, öffentliche Probe 200, `mcp-werkzeuge-za
 - Der Rückweg setzt das Arbeitsverzeichnis zurück und installiert neu. Er stellt keine Umgebungsdatei und kein Drop-in wieder her: Hat jemand zwischen zwei Deploys `mcp-server.env` geändert, bleibt das.
 - Der Lauf bleibt auch nach einem grünen Rückweg rot. Eine eigene Nachricht an Menschen gibt es nicht, es gilt die Meldung des fehlgeschlagenen Laufs.
 
+## Abweisungen ohne Token protokollieren (#5871)
+
+### Zweck
+
+Ohne Token antwortet das Gateway auf alles außer dem Handshake mit 403 `{"error":"Authorization required"}` (34 Byte), auf GET mit 405. Bis #5871 schrieb es dazu keine Zeile. Am 09.12.2026 standen am Hub Wellen solcher 403 von Satelliten (oneal 52, tommy 48 in zehn Minuten); ob ein Recht fehlte (`RBAC denied`, mit Zeile) oder das Token ganz, ließ sich nur an der Länge der Antwort erraten. Ursache war ein Agent, dessen Helper beim Start kein Token bekam (cloud-api #5871).
+
+Jetzt schreibt das Gateway je Abweisung ohne Token (nur die 403, nicht die 405 auf GET):
+
+```text
+WARNING mcp-auth ohne Token abgewiesen: server=cloud methode=tools/list von=62.225.187.68 ua=claude-code/2.1.200 weitere=0
+```
+
+- `server` nennt nur Server, die das Gateway einhängt (`server.mount_mcp` trägt sie in `auth.GATEWAY_SERVER` ein). Jeder andere Pfad heißt `?` und teilt sich einen Schlüssel, damit ein Aufrufer ohne Anmeldung weder Steuerzeichen noch lange Texte ins Journal schreibt (Zweitprüfung Cloud-worker2, M1).
+- `von` ist die **letzte** Adresse aus `X-Forwarded-For` (die setzt unser nginx; die erste gibt der Aufrufer selbst an), sonst die des Aufrufers. `ua` ist der User-Agent. Beide sind gekürzt und ohne Steuerzeichen. Kein Rumpf, keine Abfrage, kein Kopf außer diesen beiden.
+- Je Server, Absender und Programm höchstens eine Zeile alle `MCP_OHNE_TOKEN_LOG_S` Sekunden. Die dazwischen abgewiesenen zählt `weitere` in der nächsten Zeile desselben Schlüssels.
+- Über alle Schlüssel höchstens `MCP_OHNE_TOKEN_GRENZE` Zeilen (Vorgabe 100) je Abstand. Was darüber liegt, nennt die erste Zeile des nächsten Abstands als `ueber_grenze=<n>`.
+
+### Konfiguration
+
+| Wert | Quelle | Vorgabe |
+|---|---|---|
+| `MCP_OHNE_TOKEN_LOG_S` | Umgebung des Dienstes (dienstlokal) | `60` |
+| `MCP_OHNE_TOKEN_GRENZE` | Umgebung des Dienstes (dienstlokal) | `100` |
+
+### Prüfen
+
+```bash
+journalctl -u mcp-server --since "-1h" | grep -c "ohne Token abgewiesen:"
+```
+
+Eine Zeile mit `von=<Adresse eines Satelliten>` heißt: Ein Agent dort verbindet ohne Token. Dann zeigt die cloud-api des Knotens den Agenten als `werkzeuge_fehlen` mit dem Grund „kein Agent-Token beim Start“.
+
+### Rückweg
+
+Code zurück (Rückweg des Deploys, siehe oben). Die Zeile ist rein lesend; ohne sie antwortet das Gateway wie zuvor.
+
+### Bekannte Grenzen
+
+- Der Speicher der Drossel hält höchstens 512 Schlüssel; darüber beginnt er neu. Dann kann je Schlüssel einmal eine Zeile früher kommen.
+- `von` ist keine Identität: Hinter einer Adresse laufen viele Agenten. Welcher Agent es war, steht nur in der cloud-api seines Knotens.
+
 ## Mandanten-Schranke (#4378)
 
 ### Zweck

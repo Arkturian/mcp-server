@@ -617,16 +617,34 @@ def _storage_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return headers
 
 
-def _storage_person() -> str:
-    """#4969: E-Mail des geprueften Menschen, wenn der Aufrufer kein Agent ist.
+async def _storage_kopf(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """_storage_headers, nachdem der Besitzer eines aufrufenden Agenten geladen ist (#6052).
 
-    storage-api bindet dessen Uploads damit an `cloud-user:<n>` eines
-    bestehenden Principals (glaubt den Kopf nur vom Gateway-Schluessel).
-    Das Lesen bleibt eingeschraenkt (_storage_restrict_scope)."""
-    from auth import current_caller_person, current_caller_verified_agent
+    Jeder Aufruf an storage-api baut seine Koepfe hier: Erst danach kennt
+    _storage_person den Besitzer (auth.besitzer_laden, je Aufruf einmal, je Agent
+    60 s zwischengespeichert). Der Waechter in tests/test_besitzer_storage_6052.py
+    prueft, dass _storage_headers nur hier gerufen wird."""
+    from auth import besitzer_laden
+
+    await besitzer_laden()
+    return _storage_headers(extra)
+
+
+def _storage_person() -> str:
+    """#4969: E-Mail des geprueften Menschen hinter dem Aufruf.
+
+    #6052 (#5585): Bei einem Agenten die E-Mail seines Besitzers, nur aus
+    `owner_id` ueber die auth-api (auth.besitzer_laden), nie aus dem Claim
+    `owner_email`. Ohne Besitzer, oder wenn die auth-api ihn nicht nennt, keine.
+
+    storage-api bindet Uploads damit zusaetzlich an `cloud-user:<n>` eines
+    bestehenden Principals (glaubt den Kopf nur vom Gateway-Schluessel). Das
+    Lesen erweitert der Kopf nicht (storage caller_person, #4969 Stufe 1), es
+    bleibt eingeschraenkt (_storage_restrict_scope)."""
+    from auth import current_caller_besitzer, current_caller_person, current_caller_verified_agent
 
     if current_caller_verified_agent():
-        return ""
+        return current_caller_besitzer()
     return current_caller_person()
 
 
@@ -742,7 +760,7 @@ async def call_storage_api(
     return await _fetch_json(
         method,
         f"{STORAGE_API_BASE}{endpoint}",
-        headers=_storage_headers(extra_headers),
+        headers=await _storage_kopf(extra_headers),
         params=params,
         json_body=json_body,
     )
@@ -768,7 +786,7 @@ async def call_storage_upload(
             data = _with_grant_scope(form_fields, share_scopes)
             response = await client.post(
                 f"{STORAGE_API_BASE}/storage/upload",
-                headers=_storage_headers(),
+                headers=await _storage_kopf(),
                 files=files,
                 data=data,
             )
@@ -2537,7 +2555,7 @@ async def storage_assets_register_reference(
     return await _fetch_json(
         "POST",
         f"{STORAGE_API_BASE}/storage/upload",
-        headers=_storage_headers(),
+        headers=await _storage_kopf(),
         form=_with_grant_scope(form, share_scopes),
     )
 
@@ -2674,7 +2692,7 @@ async def storage_assets_upload_chunked(
     return await _fetch_json(
         "POST",
         f"{STORAGE_API_BASE}/storage/upload-chunk",
-        headers=_storage_headers({"Content-Type": "text/plain"}),
+        headers=await _storage_kopf({"Content-Type": "text/plain"}),
         params=_with_grant_scope(params, await _share_with_scopes(share_with)),
         content=chunk_base64,
     )

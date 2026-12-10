@@ -128,6 +128,20 @@ def current_caller_person() -> str:
     return _current_person.get()
 
 
+# #6052 (#5585): Besitzer eines Agenten, fuer X-Caller-Person an storage. Nur aus
+# `owner_id` des Agenten, aufgeloest von der auth-api (Feld `besitzer` im
+# Rechte-Abruf), nie aus dem Claim `owner_email` (freier Text, Befund 7138 G8).
+# None = in diesem Aufruf noch nicht geladen (besitzer_laden).
+_current_besitzer: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "current_caller_besitzer", default=None
+)
+
+
+def current_caller_besitzer() -> str:
+    """E-Mail des Besitzers des aufrufenden Agenten, wenn besitzer_laden sie fand, sonst ""."""
+    return _current_besitzer.get() or ""
+
+
 # #4763: KI-Analyse im Storage kostet Geld. Das Gateway sagt storage-api per
 # X-Caller-Ki-Analyse, ob der gepruefte Aufrufer sie anfordern darf: mit dem
 # Recht storage:ki:analyse (auch ueber einen Platzhalter, der es deckt) oder mit
@@ -737,6 +751,80 @@ async def _live_rechte(agent_name: str, token: str, jetzt: float) -> list[str]:
     return rechte
 
 
+BESITZER_TTL_S = float(os.getenv("MCP_BESITZER_TTL_S", "60"))
+_BESITZER: dict[str, tuple[float, str]] = {}
+
+
+class BesitzerUnbekannt(Exception):
+    """auth-api lieferte keinen verwertbaren Stand zum Besitzer (Ausfall, 5xx, kaputte Antwort)."""
+
+
+def besitzer_aus_antwort(daten) -> str:
+    """Kleingeschriebene E-Mail aus `besitzer` des Rechte-Abrufs, sonst "".
+
+    Nur mit `owner_id`: die auth-api nimmt die Adresse aus `owner_id` -> users, nie aus
+    der Spalte `owner_email`. Fehlt das Feld (aeltere auth-api), gibt es keinen Besitzer."""
+    b = daten.get("besitzer") if isinstance(daten, dict) else None
+    if not isinstance(b, dict) or not isinstance(b.get("owner_id"), str) or not b.get("owner_id"):
+        return ""
+    email = str(b.get("email") or "").strip().lower()
+    return email if _EMAIL_RE.match(email) else ""
+
+
+async def _besitzer_abruf(agent_name: str, token: str) -> str:
+    """Besitzer eines Agenten aus auth-api (mit dessen eigenem Token). 404 (Agent weg) ergibt ""."""
+    import httpx
+    from urllib.parse import quote
+    url = f"{_auth_api_basis()}/api/v1/auth/rbac/agents/{quote(agent_name, safe='')}/permissions"
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+    except Exception as e:
+        raise BesitzerUnbekannt(type(e).__name__) from None
+    if r.status_code == 404:
+        return ""
+    if r.status_code != 200:
+        raise BesitzerUnbekannt(f"HTTP {r.status_code}")
+    try:
+        daten = r.json()
+    except Exception:
+        raise BesitzerUnbekannt("keine JSON-Antwort") from None
+    return besitzer_aus_antwort(daten)
+
+
+async def _besitzer(agent_name: str, token: str, jetzt: float) -> str:
+    """Besitzer mit Zwischenspeicher je Agent (BESITZER_TTL_S). Scheitert der Abruf, gibt es
+    keinen Besitzer, auch fuer die Dauer des Speichers: Der Upload bleibt dann wie bisher
+    ungebunden, nie falsch gebunden, und ein Ausfall der auth-api bremst nicht jeden Upload."""
+    stand = _BESITZER.get(agent_name)
+    if stand and jetzt - stand[0] < BESITZER_TTL_S:
+        return stand[1]
+    try:
+        email = await _besitzer_abruf(agent_name, token)
+    except BesitzerUnbekannt as e:
+        logger.warning("Besitzer von %s nicht abrufbar (%s), Upload ohne X-Caller-Person", agent_name, e)
+        email = ""
+    _BESITZER[agent_name] = (jetzt, email)
+    return email
+
+
+async def besitzer_laden() -> str:
+    """Besitzer des aufrufenden Agenten fuer diesen Aufruf laden (einmal je Aufruf), sonst "".
+
+    Nur fuer ein gepruefte Agenten-Token. Menschen und Dienste bekommen hier nichts; fuer
+    Menschen gilt weiter person_aus_claims (#4969)."""
+    import time as _t
+    agent = current_caller_verified_agent()
+    if not agent:
+        return ""
+    v = _current_besitzer.get()
+    if v is not None:
+        return v
+    email = await _besitzer(agent, current_caller_jwt(), _t.monotonic())
+    _current_besitzer.set(email)
+    return email
+
+
 def _live_verweigert(live: list[str], mcp_server: str, werkzeuge: list) -> str:
     """Das erste Werkzeug, das die aktuellen Rechte NICHT erlauben, sonst ""."""
     perms = _permissions_for_server(live, mcp_server)
@@ -1107,6 +1195,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         _home_tenant_token = _current_home_tenant.set(heimat_mandant_aus_claims(claims))
         _privat_token = _current_privat_claim.set(claims.get("privat") is True)       # 6701/I10
         _person_token = _current_person.set(person_aus_claims(claims))             # #4969
+        _besitzer_token = _current_besitzer.set(None)                               # #6052
         _ki_token = _current_ki_analyse.set(ki_analyse_aus_rechten(agent.permissions))
         _perms_token = _current_permissions.set(tuple(agent.permissions))           # #4809
 
@@ -1244,6 +1333,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 _current_home_tenant.reset(_home_tenant_token)
                 _current_privat_claim.reset(_privat_token)
                 _current_person.reset(_person_token)
+                _current_besitzer.reset(_besitzer_token)
                 _current_ki_analyse.reset(_ki_token)
                 _current_permissions.reset(_perms_token)
             except (LookupError, NameError):

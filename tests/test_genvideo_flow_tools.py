@@ -63,6 +63,40 @@ class GenimageFlowTests(GenvideoFlowTests):
         self.assertNotIn("private", c.kwargs["json_body"])
         self.assertNotIn("upscale", c.kwargs["json_body"])
 
+    def test_bild_nb3_optionen_gehen_mit(self):
+        # #5976: resolution und thinking_level gehen nur mit, wenn gesetzt.
+        c = self._lauf(server.ai_genimage_flow, "Haus", confirm_api_billing=True,
+                       resolution="2k", thinking_level="high", upscale="8k")
+        self.assertEqual(c.kwargs["json_body"], {"prompt": "Haus", "confirm_api_billing": True,
+                                                 "upscale": "8k", "resolution": "2k",
+                                                 "thinking_level": "high"})
+        c = self._lauf(server.ai_genimage_flow, "Haus", confirm_api_billing=True)
+        self.assertNotIn("resolution", c.kwargs["json_body"])
+        self.assertNotIn("thinking_level", c.kwargs["json_body"])
+
+    def test_beschreibung_nennt_nb3_als_vorgabe(self):
+        tools = {t.name: t for t in server.ai_mcp._tool_manager.list_tools()}
+        self.assertIn("nano-banana-3 (Vorgabe", tools["genimage_flow"].description)
+        self.assertNotIn("nano-banana-2 (Vorgabe)", tools["genimage_flow"].description)
+        self.assertIn("subq_text", tools)
+
+
+class SubqTextTests(GenvideoFlowTests):
+    def test_subq_rumpf_nur_gesetzte_felder(self):
+        c = self._lauf(server.ai_subq_text, "Fasse zusammen", system="knapp", effort="max",
+                       confirm_api_billing=True)
+        self.assertEqual(c.args[0], "POST")
+        self.assertTrue(c.args[1].endswith("/ai/subq"))
+        self.assertEqual(c.kwargs["json_body"], {"prompt": "Fasse zusammen", "confirm_api_billing": True,
+                                                 "system": "knapp", "effort": "max"})
+        self.assertEqual(c.kwargs["headers"]["X-Agent-Name"], "Bauleiter")
+
+    def test_subq_ohne_freigabe_geht_false_mit_und_modell_als_query(self):
+        c = self._lauf(server.ai_subq_text, "x", model="subq-savant-1.4")
+        self.assertIs(c.kwargs["json_body"]["confirm_api_billing"], False)
+        self.assertTrue(c.args[1].endswith("/ai/subq?model=subq-savant-1.4"))
+        self.assertNotIn("temperature", c.kwargs["json_body"])
+
 
 if __name__ == "__main__":
     unittest.main()

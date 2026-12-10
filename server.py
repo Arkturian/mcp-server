@@ -8191,11 +8191,16 @@ async def ai_genvideo_flow_account() -> Dict[str, Any]:
     Pflicht. Antwort nach ~10-20 s: image_url (Storage), storage_object_id,
     images[] bei count>1. Auflösung ~1K (z. B. 1376x768 bei 16:9).
 
-    model: nano-banana-2 (Vorgabe), nano-banana-pro, nano-banana-2-lite
+    model: nano-banana-3 (Vorgabe seit 10.12.2026), nano-banana-2, nano-banana-2-lite,
+    nano-banana-pro (Flow nimmt Pro am 22.12.2026 vom Netz; danach rechnet Flow nano-banana-3)
     aspect_ratio: 16:9 | 4:3 | 1:1 | 3:4 | 9:16 | auto (nur mit Referenzen)
-    reference_images: bis 10 Storage-IDs oder https-Adressen (Bild-zu-Bild)
+    reference_images: bis 14 (nano-banana-3) bzw. 10 Storage-IDs oder https-Adressen (Bild-zu-Bild)
     count: 1-4 (Vorgabe 1)
-    upscale: 2k | 4k (je Bild eine weitere Captcha-Lösung; scheitert es, bleibt das 1K-Bild)
+    resolution: nur nano-banana-3: 1k (Vorgabe) | 2k
+    thinking_level: nur nano-banana-3: low | medium (Vorgabe) | high
+    upscale: 2k | 4k | 8k (8k nur aus nano-banana-3 mit resolution 2k; je Bild eine weitere
+    Captcha-Lösung; scheitert es, bleibt das Ausgangsbild)
+    Antwort je Bild: model_name_type = Rohwert von Flow, welches Modell lief.
     private: true = Bilder vertraulich im Storage ablegen (anonym 403), an
     dich gebunden (lesen über assets_download). Vorgabe false = öffentlich.
     Referenzbilder gehen in jedem Fall zu useapi.net und Google.
@@ -8212,13 +8217,16 @@ async def ai_genimage_flow(
     link_id: Optional[str] = None,
     upscale: Optional[str] = None,
     private: bool = False,
+    resolution: Optional[str] = None,
+    thinking_level: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Nano-Banana-Bild über Flow (api-ai 2b55f00, private seit 7832521)."""
+    """Nano-Banana-Bild über Flow (api-ai 2b55f00, private seit 7832521, NB3 seit 3773f60)."""
     body: Dict[str, Any] = {"prompt": prompt, "confirm_api_billing": bool(confirm_api_billing)}
     if private:
         body["private"] = True
     for key, value in (("model", model), ("aspect_ratio", aspect_ratio), ("count", count),
-                       ("seed", seed), ("link_id", link_id), ("upscale", upscale)):
+                       ("seed", seed), ("link_id", link_id), ("upscale", upscale),
+                       ("resolution", resolution), ("thinking_level", thinking_level)):
         if value not in (None, ""):
             body[key] = value
     if reference_images:
@@ -8286,6 +8294,40 @@ async def ai_deepseek_text(
     # /ai/deepseek takes the model as a QUERY param (verified against the
     # live openapi 2026-06-14), default flash server-side.
     endpoint = "/ai/deepseek"
+    if model:
+        from urllib.parse import urlencode
+        endpoint += "?" + urlencode({"model": model})
+    return await call_ai_api("POST", endpoint, json_body=body)
+
+
+@ai_mcp.tool(
+    name="subq_text",
+    description="""Call AI API /ai/subq — SubQ Savant (Subquadratic), long-context text model (pay-as-you-go).
+
+    BILLING: API-billed. Calls are rejected unless confirm_api_billing=true
+    (own monthly cap SUBQ_MONTHLY_BUDGET_EUR, default 10 EUR; state via
+    GET /ai/subq/cost-status). Not part of /ai/kette.
+
+    Params: prompt (required), system?, max_tokens? (default 16000, max 64000;
+    reasoning counts as output), effort? (low | high [SubQ default] | max),
+    model (subq-savant-1.4 [default]), confirm_api_billing (must be true).
+    temperature is fixed at 1 by SubQ; images and tools are not supported.
+    """,
+)
+async def ai_subq_text(
+    prompt: str,
+    system: Optional[str] = None,
+    max_tokens: Optional[int] = None,
+    effort: Optional[str] = None,
+    model: Optional[str] = None,
+    confirm_api_billing: bool = False,
+) -> Dict[str, Any]:
+    """SubQ ueber api-ai (#5982, api-ai 59cd146). Nur gesetzte Felder gehen mit."""
+    body: Dict[str, Any] = {"prompt": prompt, "confirm_api_billing": bool(confirm_api_billing)}
+    for key, value in (("system", system), ("max_tokens", max_tokens), ("effort", effort)):
+        if value not in (None, ""):
+            body[key] = value
+    endpoint = "/ai/subq"
     if model:
         from urllib.parse import urlencode
         endpoint += "?" + urlencode({"model": model})

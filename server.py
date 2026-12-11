@@ -13860,6 +13860,9 @@ async def cloud_token_lage(agent: str = "") -> Dict[str, Any]:
 # Zeit eines Tages in Summen (Post #5880, Cloud 11.11.2026): siehe zeit_tools.
 from zeit_tools import register_zeit_tools  # noqa: E402
 register_zeit_tools(cloud_mcp, call_cloud_api)
+# Wo ist ein PR ausgeliefert? (#6130 Teil 2, Beitrag 7161): siehe release_tools, liest GET /api/release/auslieferung.
+from release_tools import register_release_tools  # noqa: E402
+register_release_tools(cloud_mcp, call_cloud_api)
 
 # Token-Verbrauch und Auslastung fuer Agenten (#3532, Post 6351): siehe token_tools.
 from token_tools import register_token_tools  # noqa: E402

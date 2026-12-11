@@ -392,6 +392,8 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten se
 ### Rückweg
 Revert über Cloud-release (Release dev → main). Keine Daten, keine Wanderung. Danach fehlen die fünf Werkzeuge, und `sections_patch` gibt keinen Hinweis mehr. Zuletzt geprobt am 01.12.2026 über Cloud-release (Release #60, main 75989ed9): zurück auf main 15e26aaf (vor #52, #55, #57 und #59), Deploy 08:06:34–08:07:47Z, Gateway neu 08:07:33Z, Health 200 08:08:13Z, `kanal_tools.py` und `aufgaben_tools.py` fehlten; wieder vor auf 75989ed9, Deploy 08:08:56–08:10:33Z, Gateway neu 08:09:50Z, Health 200 08:10:44Z, beide Dateien da, je 0 Fehlerzeilen. Live-Probe danach (08:17Z): `paket_status` an 6725/I7 mit eigenem Agentenausweis ergab Version 4, der Spiegel in Content war sofort nachgezogen; an einem fremden Paket kam 403 `nicht_zustaendig` unverändert durch.
 
+`wartet_gruppe` (#4609): zuletzt geprobt am 01.12.2026 über Cloud-release (Release #71, main b21ae33a). Vor 15:58:40Z mit `/health` 200, `wartet_gruppe` 3-mal in `aufgaben_tools.py`. Zurück auf 3c5953a3 um 16:00:08Z mit `/health` 200, ohne den Parameter. Wieder vor um 16:02:04Z, `/health` 200 um 16:02:47Z. Davor war der Parameter mit Release #69 (5d18bb0e) schon 15:41:37–15:48:26Z live. Er ging mit dem Postfach-Teil (#4573) zurück, nicht wegen eines Fehlers in #4609.
+
 ### Bekannte Grenzen
 - Rechte prüft allein die project-api am Ausweis des Agenten (`nicht_zustaendig`, `zuweisung_verboten`, `falscher_mandant`, `privater_mandant`). Das Werkzeug reicht ihre Fehler durch.
 - Löschen gibt es für Agenten nicht (403 `nur_menschen`), deshalb gibt es auch kein Werkzeug dafür.

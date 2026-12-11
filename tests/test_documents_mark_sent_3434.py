@@ -84,8 +84,9 @@ def test_beschreibung_sagt_verschickt_nichts():
     assert set(props) == {"doc_id", "channel", "comm_message_id", "sent_at", "recipient_label"}
     assert set(t.inputSchema.get("required") or []) == {"doc_id", "channel"}
     # Business 947f0f1d: Kanalwerte im Schema, Pflicht der Comm-ID in der Beschreibung
-    assert props["channel"].get("enum") == ["whatsapp", "telegram", "persoenlich", "post"]
-    assert "REQUIRED when channel is whatsapp or telegram" in t.description
+    # #6328: email dazu (Kartenversand seit #3983)
+    assert props["channel"].get("enum") == ["whatsapp", "telegram", "email", "persoenlich", "post"]
+    assert "REQUIRED when channel is whatsapp, telegram or email" in t.description
 
 
 def test_unbekannter_kanal_vor_dem_aufruf_abgewiesen(business):

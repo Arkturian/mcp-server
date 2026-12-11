@@ -9673,6 +9673,12 @@ draft  →  sent (via documents_send)  →  paid (via documents_mark_paid)
   ↓                                        ↓
 cancelled                              creates income transaction
 ```
+External recipients from the operator's own mailboxes (#3983): agents may not use
+documents_send there, Comm answers 403 entwurf_noetig. The document goes out as an e-mail draft
+instead: documents_regenerate_pdf, upload the PDF privately, a restricted post with
+draft_reviewer, media_add(role="attachment"), send_draft_for_review, and after the human's
+click send_email_from_draft. Then book it with
+documents_mark_sent(doc_id, channel="email", comm_message_id=<id from send_email_from_draft>).
 Sent another way (WhatsApp/Telegram via Comm, in person, by post)? Record it with
 documents_mark_sent(doc_id, channel, comm_message_id?, …) — it sends nothing, it only books
 the delivery (draft → sent) with the Comm message id as proof.
@@ -9682,6 +9688,7 @@ Use clients_list() to get current list with IDs.
 
 ## Tips
 - documents_send() uses the client's email by default. Override with recipient_email param.
+  Not for external recipients from the operator's mailboxes (see Document Lifecycle).
 - documents_regenerate_pdf() after template changes to update existing PDFs.
 - dashboard_summary() gives a quick financial overview.
 - tenant_get() shows your own company data; tenant_update() changes it (explicit right, bank data only on the owner's instruction).
@@ -10118,12 +10125,13 @@ async def business_documents_mark_paid(
     description=(
         "Record a delivery that ALREADY happened outside business-api. This tool SENDS NOTHING: "
         "it sets a draft document to 'sent' and stores a delivery record as proof. Use it after the "
-        "document went out e.g. via Comm (WhatsApp/Telegram), was handed over in person, or posted. "
-        "To actually send by e-mail use documents_send instead. "
-        "channel (required): exactly one of whatsapp, telegram, persoenlich, post. "
-        "comm_message_id: the id of the Comm message that carried the document -- REQUIRED when "
-        "channel is whatsapp or telegram (otherwise 422 comm_id_required), not needed for "
-        "persoenlich/post. sent_at: ISO timestamp, default now, never in the future. "
+        "document went out via Comm (WhatsApp, Telegram, or e-mail through the 'Entwurf pruefen' "
+        "card and send_email_from_draft, the way for external recipients since #3983), was handed "
+        "over in person, or posted. "
+        "channel (required): exactly one of whatsapp, telegram, email, persoenlich, post. "
+        "comm_message_id: the id of the Comm message that carried the document (for email: the id "
+        "send_email_from_draft returned) -- REQUIRED when channel is whatsapp, telegram or email "
+        "(otherwise 422 comm_id_required), not needed for persoenlich/post. sent_at: ISO timestamp, default now, never in the future. "
         "recipient_label: name or pseudonym of the recipient, NEVER a phone number. "
         "Errors from business-api: 409 not_a_draft; 422 comm_id_required, bad_channel, "
         "sent_at_in_future, no_phone_numbers."
@@ -10131,7 +10139,7 @@ async def business_documents_mark_paid(
 )
 async def business_documents_mark_sent(
     doc_id: int,
-    channel: Literal["whatsapp", "telegram", "persoenlich", "post"],
+    channel: Literal["whatsapp", "telegram", "email", "persoenlich", "post"],
     comm_message_id: Optional[str] = None,
     sent_at: Optional[str] = None,
     recipient_label: Optional[str] = None,

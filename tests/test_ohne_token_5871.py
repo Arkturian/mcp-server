@@ -155,6 +155,24 @@ def test_gesamtgrenze_je_abstand_mit_sammelzahl(gw, caplog, monkeypatch):
     assert not any("ueber_grenze" in t for t in texte[:3])
 
 
+def test_sammelzahl_steht_nur_in_der_ersten_zeile_des_abstands(gw, caplog, monkeypatch):
+    """H-a (Cloud-worker2, Nachpruefung PR #171): Nach der ersten Zeile mit `ueber_grenze` geht der Zaehler auf 0.
+    Eine zweite Zeile im selben Abstand traegt keine Sammelzahl. Mutation „nie zurueckgesetzt“: rot."""
+    uhr = {"t": 1000.0}
+    monkeypatch.setattr(auth, "_uhr", lambda: uhr["t"])
+    monkeypatch.setattr(auth, "OHNE_TOKEN_GRENZE", 3)
+    with caplog.at_level(logging.WARNING, logger="mcp-auth"):
+        for i in range(5):
+            gw(von=f"10.0.0.{i}")
+        uhr["t"] += auth.OHNE_TOKEN_ABSTAND_S
+        gw(von="10.0.1.1")
+        gw(von="10.0.1.2")
+    texte = [r.getMessage() for r in _zeilen(caplog)]
+    assert len(texte) == 5
+    assert texte[3].endswith("ueber_grenze=2")
+    assert "ueber_grenze" not in texte[4]
+
+
 def test_server_traegt_seine_eingehaengten_server_ein(monkeypatch):
     """M1 am echten Weg: server.mount_mcp traegt den ersten Pfadabschnitt jedes eingehaengten Servers in
     auth.GATEWAY_SERVER ein. Ohne das stuende jeder Server als "?" in der Zeile. Gegenprobe am Stand 6cd2aa9c: kein

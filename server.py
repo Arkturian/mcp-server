@@ -16105,6 +16105,7 @@ _tarot_stack = AsyncExitStack()
 _business_stack = AsyncExitStack()
 _comm_stack = AsyncExitStack()
 _knowledge_stack = AsyncExitStack()
+_log_stack = AsyncExitStack()
 _review_stack = AsyncExitStack()
 _story_stack = AsyncExitStack()
 _cloud_stack = AsyncExitStack()
@@ -16137,6 +16138,7 @@ def _all_mcps():
         ("business", _business_stack, business_mcp),
         ("comm", _comm_stack, comm_mcp),
         ("knowledge", _knowledge_stack, knowledge_mcp),
+        ("log", _log_stack, log_mcp),
         ("review", _review_stack, review_mcp),
         ("story", _story_stack, story_mcp),
         ("cloud", _cloud_stack, cloud_mcp),

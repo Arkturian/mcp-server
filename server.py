@@ -14227,10 +14227,14 @@ async def cloud_session_set_assignment(
         "upstream URL change (like an MCP server moving to a new vhost) is "
         "picked up automatically. "
         "Federation-aware: forwards to the owning node. You must pass your "
-        "own session_name (from your CLAUDE.md identity block)."
+        "own session_name (from your CLAUDE.md identity block). "
+        "frisch=true (#6134, Claude agents only): start once with a fresh conversation instead of --continue; "
+        "nothing is deleted (read_history and the time/token reports keep the old transcripts), and later "
+        "normal restarts continue the NEW conversation. Use it after writing a handover note, to shrink a huge "
+        "context. Not together with a wipe."
     ),
 )
-async def cloud_self_restart(session_name: str) -> Dict[str, Any]:
+async def cloud_self_restart(session_name: str, frisch: bool = False) -> Dict[str, Any]:
     """#4712 M2 (Cloud-Security, 6682/I4): Ein Agent startet hiermit nur sich selbst neu, wie session_rename. Fuer
     fremde Agenten gibt es session_restart mit eigenem Recht. Menschen: cloud-api entscheidet am JWT."""
     from auth import current_caller_verified_agent
@@ -14239,7 +14243,7 @@ async def cloud_self_restart(session_name: str) -> Dict[str, Any]:
         return {"status": "error", "error": "nur_eigener_name",
                 "message": f"self_restart startet nur dich selbst neu ('{ich}'), nicht '{session_name}'. "
                            "Fuer andere Agenten gibt es session_restart."}
-    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"))
+    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"), json_body=_neustart_rumpf(frisch))
 
 
 @cloud_mcp.tool(
@@ -14634,11 +14638,19 @@ async def cloud_session_set_mcp_servers(session_name: str, servers: List[str]) -
     description=(
         "Restart another agent's CLI process (federation-aware; --continue keeps "
         "its history). Owner or admin only — cloud-api decides from the JWT. "
-        "For yourself use self_restart."
+        "frisch=true (#6134, Claude only): once with a fresh conversation, nothing deleted, later restarts "
+        "continue the new one. For yourself use self_restart."
     ),
 )
-async def cloud_session_restart(session_name: str) -> Dict[str, Any]:
-    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"))   # #4712 M1
+async def cloud_session_restart(session_name: str, frisch: bool = False) -> Dict[str, Any]:
+    return await _cloud_antwort("POST", _sitzung_pfad(session_name, "restart"),   # #4712 M1
+                                json_body=_neustart_rumpf(frisch))
+
+
+def _neustart_rumpf(frisch: bool) -> Optional[Dict[str, Any]]:
+    """#6134: Rumpf fuer POST /restart. Ohne `frisch` keiner, wie bisher (ein alter Knoten nimmt `frisch` nicht an,
+    RestartBody hat extra=forbid)."""
+    return {"frisch": True} if frisch is True else None
 
 
 @cloud_mcp.tool(

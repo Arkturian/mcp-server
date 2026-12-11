@@ -2207,6 +2207,7 @@ async def storage_assets_upload(
     # Second escape hatch, same reason as TICKET below: a client whose tool
     # catalogue lags behind cannot see assets_upload_chunked either. Prefix form:
     #   file_base64 = "CHUNK:<upload_id>:<index>:<total>:<base64 piece>"
+    _nicht_pdf_themes(collection_id)  # #5613: reservierte Collection
     from privat_agent import ablehnung, aufrufer_privat
     privat = await aufrufer_privat()             # 6701/I10: private Konten laden nur verschluesselt hoch
     encrypted = encrypted or privat
@@ -2436,6 +2437,7 @@ async def storage_assets_upload_file(
     ttl_hours: Optional[int] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    _nicht_pdf_themes(collection_id)  # #5613: reservierte Collection
     from pathlib import Path as _P
     from privat_agent import aufrufer_privat
 
@@ -2528,6 +2530,7 @@ async def storage_assets_register_reference(
     ai_mode: str = "none",
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    _nicht_pdf_themes(collection_id)  # #5613: reservierte Collection
     from pathlib import PurePosixPath as _PP
     from privat_agent import ablehnung, aufrufer_privat
 
@@ -2596,6 +2599,7 @@ async def storage_assets_upload_ticket(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    _nicht_pdf_themes(collection_id)  # #5613: reservierte Collection
     from privat_agent import aufrufer_privat
     encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     if encrypted:
@@ -2671,6 +2675,7 @@ async def storage_assets_upload_chunked(
     ttl_hours: Optional[int] = None,
     share_with: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    _nicht_pdf_themes(collection_id)  # #5613: reservierte Collection
     from privat_agent import ablehnung, aufrufer_privat
     if await aufrufer_privat():                          # 6701/I10: Stuecke liegen unverschluesselt vor
         raise ablehnung("assets_upload_chunked")
@@ -2740,6 +2745,7 @@ async def storage_assets_fetch(
     share_with: Optional[List[str]] = None,
     encrypted: bool = False,
 ) -> Dict[str, Any]:
+    _nicht_pdf_themes(collection_id)  # #5613: reservierte Collection
     from privat_agent import ablehnung, aufrufer_privat
     if await aufrufer_privat():                          # 6701/I10: /storage/fetch legt nicht verschluesselt ab
         raise ablehnung("assets_fetch")
@@ -2762,6 +2768,154 @@ async def storage_assets_fetch(
     return await call_storage_api(
         "POST", "/storage/fetch", json_body=body,
         share_scopes=await _share_with_scopes(share_with))
+
+
+# -- #5613 (#5605, #5611): PDF-Themes der Instanz ---------------------------------
+# Die Collection `pdf-themes` ist in der storage-api reserviert: Nur ein Schluessel
+# des Profils `pdf-themes-schreiber` schreibt dort, jeder andere bekommt 403
+# collection_reserved. Was dort liegt, aendert das Erscheinungsbild der Dokumente
+# nach aussen; das Recht `storage:pdf-themes:schreiben` (Aussenwirkung, AuthAPI 7049)
+# prueft deshalb das Gateway, wo das Token ankommt. Nur diese drei Werkzeuge nehmen
+# den Schreiber-Schluessel, mit nichts als X-API-KEY und festen Feldern; die
+# allgemeinen Upload-Werkzeuge weisen die Collection vorher ab.
+
+PDF_THEMES_SAMMLUNG = "pdf-themes"
+PDF_THEMES_RECHT = "storage:pdf-themes:schreiben"
+PDF_THEMES_SCHLUESSEL = os.getenv("STORAGE_PDF_THEMES_SCHLUESSEL", "").strip()
+PDF_THEMES_MAX_BYTES = 5 * 1024 * 1024
+_PDF_THEMES_ENDUNGEN = (".css", ".json", ".ttf", ".otf", ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".svg")
+_PDF_THEMES_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+def _nicht_pdf_themes(collection_id: Optional[str]) -> None:
+    """Allgemeine Upload-Werkzeuge schreiben nie in die reservierte Collection (#5613)."""
+    if (collection_id or "").strip() == PDF_THEMES_SAMMLUNG:
+        raise ValueError(
+            "pdf_themes_eigenes_werkzeug: In die Collection pdf-themes laedt nur pdf_themes_hochladen "
+            "(mit dem Recht storage:pdf-themes:schreiben); loeschen mit pdf_themes_loeschen.")
+
+
+async def _pdf_themes_freigabe() -> str:
+    """Prueft Recht, Konto und Schluessel; gibt den Aufrufer fuer das Protokoll. Sonst ValueError.
+
+    Das Recht muss woertlich im Token stehen (kein Platzhalter, kein Superadmin). Bei
+    Agenten zaehlt zusaetzlich der aktuelle Stand der auth-api (#3987); ist er nicht
+    abrufbar, wird abgewiesen."""
+    import time as _t
+    from auth import (LiveRechteUnbekannt, _live_rechte, current_caller_jwt,
+                      current_caller_permissions, current_caller_person, current_caller_verified_agent)
+    from privat_agent import aufrufer_privat
+
+    if PDF_THEMES_RECHT not in current_caller_permissions():
+        raise ValueError(f"pdf_themes_recht_fehlt: Dafuer braucht es das Recht {PDF_THEMES_RECHT}. "
+                         "Auf einer Kundeninstanz gibt es der Inhaber der Instanz frei.")
+    agent = current_caller_verified_agent()
+    if agent:
+        try:
+            live = await _live_rechte(agent, current_caller_jwt(), _t.monotonic())
+        except LiveRechteUnbekannt as e:
+            raise ValueError(f"pdf_themes_recht_nicht_pruefbar: auth-api nicht erreichbar ({e})") from None
+        if PDF_THEMES_RECHT not in live:
+            raise ValueError(f"pdf_themes_recht_fehlt: {PDF_THEMES_RECHT} laut auth-api entzogen")
+    if await aufrufer_privat():
+        raise ValueError("pdf_themes_privates_konto: Dein Konto ist privat und laedt nur verschluesselt hoch; "
+                         "ein Theme muss lesbar sein. Bitte ein anderes Konto nehmen.")
+    if not PDF_THEMES_SCHLUESSEL:
+        raise ValueError("pdf_themes_nicht_eingerichtet: Auf dieser Instanz fehlt der Schluessel fuer die "
+                         "Collection pdf-themes (STORAGE_PDF_THEMES_SCHLUESSEL).")
+    return agent or ("mensch" if current_caller_person() else "unbekannt")
+
+
+async def _pdf_themes_aufruf(method: str, pfad: str, **kw) -> Any:
+    """Ein Aufruf an die storage-api mit dem Schreiber-Schluessel und sonst keinem Kopf."""
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        r = await client.request(method, f"{STORAGE_API_BASE}{pfad}",
+                                 headers={"X-API-KEY": PDF_THEMES_SCHLUESSEL}, **kw)
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("detail")
+        except Exception:  # noqa: BLE001 - keine JSON-Antwort, nur der Status zaehlt
+            detail = None
+        code = detail.get("code") or detail.get("error") if isinstance(detail, dict) else detail
+        raise ValueError(f"pdf_themes_storage: HTTP {r.status_code} {str(code or '')[:200]}")
+    return r.json() if r.content else {}
+
+
+@storage_mcp.tool(
+    name="pdf_themes_hochladen",
+    description="""Eine Datei eines PDF-Themes dieser Instanz in die Collection pdf-themes laden (#5605).
+
+    Nur mit dem Recht storage:pdf-themes:schreiben (auf einer Kundeninstanz gibt es der Inhaber
+    frei). Erlaubt sind .css, .json, Schriften (.ttf .otf .woff .woff2) und Bilder (.png .jpg .svg),
+    hoechstens 5 MB. Die Datei ist privat; markdown-api uebernimmt sie in die Theme-Liste.
+    Genau eines von file_base64 oder path (Datei unter /tmp/mcp-upload auf dem Host des Gateways).
+    Ersetzen: erst pdf_themes_loeschen, dann neu hochladen. Format: docs/THEMES.md der markdown-api.
+    """,
+)
+async def storage_pdf_themes_hochladen(
+    filename: str,
+    file_base64: Optional[str] = None,
+    path: Optional[str] = None,
+    context: Optional[str] = None,
+) -> Dict[str, Any]:
+    name = (filename or "").strip()
+    if not _PDF_THEMES_NAME_RE.match(name) or not name.lower().endswith(_PDF_THEMES_ENDUNGEN):
+        raise ValueError("pdf_themes_name: Dateiname [A-Za-z0-9._-], hoechstens 100 Zeichen, Endung "
+                         + " ".join(_PDF_THEMES_ENDUNGEN))
+    if (file_base64 is None) == (path is None):
+        raise ValueError("pdf_themes_quelle: genau eines von file_base64 oder path angeben")
+    wer = await _pdf_themes_freigabe()
+    if path is not None:
+        from pathlib import Path as _P
+        p = _P(path)
+        if not p.is_absolute():
+            raise ValueError("path must be absolute")
+        p = _upload_pfad_erlaubt(p)
+        if p.stat().st_size > PDF_THEMES_MAX_BYTES:
+            raise ValueError("pdf_themes_zu_gross: hoechstens 5 MB")
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as fh:
+            daten = fh.read(PDF_THEMES_MAX_BYTES + 1)
+    else:
+        if len(file_base64) > PDF_THEMES_MAX_BYTES * 4 // 3 + 8:
+            raise ValueError("pdf_themes_zu_gross: hoechstens 5 MB")
+        daten = base64.b64decode(file_base64, validate=True)
+    if len(daten) > PDF_THEMES_MAX_BYTES:
+        raise ValueError("pdf_themes_zu_gross: hoechstens 5 MB")
+    form = {"collection_id": PDF_THEMES_SAMMLUNG, "private": "true", "is_public": "false",
+            "reuse_existing": "false", "ai_mode": "none"}
+    if context:
+        form["context"] = context[:200]
+    res = await _pdf_themes_aufruf("POST", "/storage/upload", files={"file": (name, daten)}, data=form)
+    logger.warning("pdf_themes: hochgeladen von %s name=%s id=%s", wer, name,
+                   res.get("id") if isinstance(res, dict) else "?")
+    return res
+
+
+@storage_mcp.tool(
+    name="pdf_themes_liste",
+    description="""Die Dateien der PDF-Themes dieser Instanz (Collection pdf-themes) mit id, Name und checksum.
+    Nur mit dem Recht storage:pdf-themes:schreiben.""",
+)
+async def storage_pdf_themes_liste() -> Dict[str, Any]:
+    await _pdf_themes_freigabe()
+    return await _pdf_themes_aufruf("GET", "/storage/list",
+                                    params={"collection_id": PDF_THEMES_SAMMLUNG, "limit": 500})
+
+
+@storage_mcp.tool(
+    name="pdf_themes_loeschen",
+    description="""Eine Datei der PDF-Themes dieser Instanz loeschen (id aus pdf_themes_liste).
+    Nur mit dem Recht storage:pdf-themes:schreiben; die storage-api loescht damit nur in der
+    Collection pdf-themes.""",
+)
+async def storage_pdf_themes_loeschen(id: int) -> Dict[str, Any]:  # noqa: A002
+    if isinstance(id, bool) or not isinstance(id, int) or id <= 0:
+        raise ValueError("pdf_themes_id: eine positive Zahl aus pdf_themes_liste")
+    wer = await _pdf_themes_freigabe()
+    res = await _pdf_themes_aufruf("DELETE", f"/storage/objects/{id}")
+    logger.warning("pdf_themes: geloescht von %s id=%s", wer, id)
+    return res
 
 
 # O'Neal MCP ---------------------------------------------------------------

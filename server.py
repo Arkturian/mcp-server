@@ -942,11 +942,14 @@ async def call_log_api(
     json_body: Optional[Dict[str, Any]] = None,
     timeout: Optional[float] = None,
 ) -> Any:
-    """Call Log API (no auth required — write-open, 48h retention)."""
+    """Call Log API with the caller's JWT.
+
+    Writes are open, reads need an agent or superadmin token (#6197).
+    """
     return await _fetch_json(
         method,
         f"{LOG_API_BASE}{endpoint}",
-        headers={},
+        headers=_caller_auth_headers(),
         params=params,
         json_body=json_body,
         timeout=timeout,

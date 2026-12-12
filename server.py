@@ -12054,7 +12054,12 @@ async def comm_gmail_list_accounts() -> Dict[str, Any]:
         "Query examples: 'is:unread', 'from:someone@email.com', 'subject:Rechnung', "
         "'newer_than:1d', 'in:sent', 'label:DIHA'. "
         "nur_kopf=true: nur Datum, Absender, Empfänger, Betreff, Kurztext und "
-        "Anhang-Namen, ohne Mailtext (für Übersichten; den Text dann mit gmail_get_message)."
+        "Anhang-Namen, ohne Mailtext (für Übersichten; den Text dann mit gmail_get_message). "
+        "Ordner (IMAP-Quellen): query='in:\"<Ordner>\"' liest in einem Ordner, auch mit "
+        "Umlauten, & und Komma im Namen; der Name des Unterordners genügt, wenn er eindeutig "
+        "ist. Mehrdeutig: 409 ordner_mehrdeutig mit den vollen Namen in kandidaten. "
+        "Unbekannt: 404 ordner_unbekannt mit der Ordnerliste. Lokale Ordner des "
+        "Mailprogramms (etwa „Auf meinem Mac“) liegen nicht auf dem Server und sind nicht lesbar."
     ),
 )
 async def comm_gmail_list_messages(

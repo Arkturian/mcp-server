@@ -619,9 +619,56 @@ def _rollen_mandanten(claims: dict) -> list:
 # Dienst). Je Gateway per MCP_OFFENE_SERVER (kommagetrennt), Vorgabe leer: eine
 # Kundeninstanz oeffnet so nichts, was sie nicht selbst einstellt. Die
 # Anmeldung (gueltiges JWT) bleibt Pflicht; EXPLICIT_ONLY_SERVERS gewinnt.
+# 7281/I2a: Fuehrende Quelle ist die Config-API (offene_server()); die Variable bleibt der Rueckfall.
 OFFENE_SERVER: set[str] = {
     s.strip().lower() for s in os.getenv("MCP_OFFENE_SERVER", "").split(",") if s.strip()
 }
+
+# 7281/I2a (#6315, Config 2253a476): Die offenen Server sind ein gemeinsamer Parameter der Config-API,
+# mcp.offene_server fuer den Gateway (cloud.mcp_offene_server fuer die cloud-api), eine nach Namen sortierte
+# Liste, Vorgabe []. Wie mandanten_schranke(), mit den Bedingungen von SWFME (1ee42cfd):
+# - `[]` heisst: nichts ist offen. Zurueck auf MCP_OFFENE_SERVER nur, wenn der Schluessel fehlt oder nicht
+#   lesbar ist (kein Schnappschuss, keine Liste, ein Name ungueltig oder doppelt), mit einer Warnung je Zustand.
+# - EXPLICIT_ONLY_SERVERS geht vor, ROLLEN_OHNE_OFFENE_SERVER bleibt (beides in _offen()).
+OFFEN_SCHLUESSEL = "mcp.offene_server"
+_OFFEN_LESER = config_schnappschuss.SchnappschussLeser()
+_offen_stand: dict = {"roh": None, "liste": None}
+_offen_sperre = threading.Lock()
+
+
+def _offen_aus_liste(roh) -> Optional[frozenset[str]]:
+    """Die Liste aus dem Schnappschuss als Menge, oder None, wenn sie nicht lesbar ist. Ein einziger kaputter
+    Eintrag macht die ganze Liste unlesbar: Halb gelesen oeffnete oder schloesse sie Server, die das Soll anders
+    stellt. Die leere Liste ist lesbar und heisst: nichts offen."""
+    if not isinstance(roh, list):
+        return None
+    out: set[str] = set()
+    for name in roh:
+        server = name.strip().lower() if isinstance(name, str) else ""
+        if not _SCHRANKE_SERVER.fullmatch(server) or server in out:
+            return None
+        out.add(server)
+    return frozenset(out)
+
+
+def offene_server() -> "frozenset[str] | set[str]":
+    """Die wirksamen offenen Server: der Schnappschuss der Config-API, sonst MCP_OFFENE_SERVER.
+    Neu gelesen nur, wenn sich die Datei aendert; eine Aenderung wirkt ohne Neustart."""
+    werte = _OFFEN_LESER.werte()
+    roh = werte.get(OFFEN_SCHLUESSEL) if isinstance(werte, dict) else None
+    if roh is not None:
+        with _offen_sperre:
+            if _offen_stand["roh"] is not roh:
+                _offen_stand["roh"], _offen_stand["liste"] = roh, _offen_aus_liste(roh)
+            liste = _offen_stand["liste"]
+        if liste is not None:
+            return liste
+        _OFFEN_LESER.einmal(f"offen-form:{_OFFEN_LESER.stand()}",
+                            "Schnappschuss: %s nicht lesbar, es gilt MCP_OFFENE_SERVER", OFFEN_SCHLUESSEL)
+    elif werte is not None:
+        _OFFEN_LESER.einmal(f"offen-fehlt:{_OFFEN_LESER.stand()}",
+                            "Schnappschuss ohne %s, es gilt MCP_OFFENE_SERVER", OFFEN_SCHLUESSEL)
+    return OFFENE_SERVER
 
 
 # Server mit Rechte-STUFEN statt Rechten je Werkzeug (#2441, person-api): Werkzeug ->
@@ -949,7 +996,7 @@ ROLLEN_OHNE_OFFENE_SERVER: frozenset = frozenset({"projektleitung"})
 def _offen(mcp_server: str, rolle: str = "") -> bool:
     if str(rolle or "").strip().lower() in ROLLEN_OHNE_OFFENE_SERVER:
         return False
-    return mcp_server in OFFENE_SERVER and mcp_server not in EXPLICIT_ONLY_SERVERS
+    return mcp_server in offene_server() and mcp_server not in EXPLICIT_ONLY_SERVERS
 
 
 def _permissions_for_server(permissions: list[str], mcp_server: str) -> list[str]:

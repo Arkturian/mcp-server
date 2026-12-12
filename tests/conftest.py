@@ -47,3 +47,6 @@ def _schranke_ohne_echten_schnappschuss(tmp_path, monkeypatch):
     import config_schnappschuss
     monkeypatch.setattr(auth, "_SCHRANKE_LESER",
                         config_schnappschuss.SchnappschussLeser(lambda: tmp_path / "kein-schnappschuss.json"))
+    # 7281/I2a: ebenso die offenen Server; ohne Pfad gilt still auth.OFFENE_SERVER des Tests (keine zweite
+    # Warnung „Kein Schnappschuss“, die Zaehltests der Schranke bleiben eindeutig)
+    monkeypatch.setattr(auth, "_OFFEN_LESER", config_schnappschuss.SchnappschussLeser(lambda: None))

@@ -210,6 +210,63 @@ Kundeninstanz ohne Lieferung braucht nichts, dort gilt ihre eigene Variable bzw.
 - Weichen Schnappschuss und Variable voneinander ab, warnt der Gateway nicht. Es gilt der Schnappschuss.
 - journald verwirft beim Start des Gateways viele Zeilen (29.11.: 38 773 um 19:30:41Z). Die einmalige Warnung zum Schnappschuss kann darunter fehlen, und `grep -c "Mandanten-Schranke: agent="` über einen Zeitraum ist nur eine Untergrenze.
 
+## Offene Server aus der Config-API (7281/I2a)
+
+### Zweck
+
+Offene Server darf jeder angemeldete Agent der Instanz ohne eigenes Recht `mcp:<server>:*` nutzen (#2679), am Kern
+heute `drive`, `llmtime` und `projekt`. Seit 7281/I2a (#6315) liest der Gateway die Liste aus der Config-API statt nur
+aus `MCP_OFFENE_SERVER` (`auth.offene_server()`, wie `mandanten_schranke()`). So erhalten Kundenagenten `drive` ohne
+Handarbeit an der `.env` des Hubs, und eine Änderung im Soll wirkt ohne Neustart.
+
+### Abhängigkeiten
+
+- Config-API: liefert `mcp.offene_server` im selben Schnappschuss wie die Mandanten-Schranke (Marke 09cc1c0,
+  12.12.2026). Die cloud-api bekommt dieselbe Liste als `cloud.mcp_offene_server` (7281/I3).
+- Sonst keine.
+
+### Konfiguration
+
+| Wert | Quelle | Vorgabe |
+|---|---|---|
+| `mcp.offene_server` | Config-API, Schnappschuss `schnappschuss-mcp-gateway.json`; Eigner Config | ohne Schlüssel der Rückfall |
+| `MCP_OFFENE_SERVER` | Umgebung des Prozesses (`/etc/mcp-server/mcp-server.env`), nur als Rückfall, kommagetrennt | leer: nichts offen |
+
+- **Form im Schnappschuss:** `{"werte": {"mcp.offene_server": ["drive", "llmtime", "projekt"]}}`, eine Liste von
+  Servernamen.
+- **Vorrang (SWFME 1ee42cfd):** Eine gültige Liste gilt allein, auch `[]`, das heißt dann: nichts offen. Die Variable
+  gilt nur, wenn die Datei fehlt oder nicht lesbar ist, der Schlüssel fehlt oder die Liste nicht lesbar ist (keine
+  Liste, ein Name ungültig oder doppelt). Dazu kommt eine Warnung `mcp-auth` je Zustand der Datei.
+- `EXPLICIT_ONLY_SERVERS` geht vor der Liste, und für die Rolle `projektleitung` gelten offene Server nie
+  (`ROLLEN_OHNE_OFFENE_SERVER`).
+- **Neu gelesen** wird nur, wenn sich `stat` der Datei ändert.
+
+### Einrichten
+
+Nichts von Hand. Die Config-API legt die Datei mit dem Kontolauf ab. Kundeninstanzen bekommen ihre Liste mit dem
+nächsten Kundenlauf, bis dahin gilt dort die Variable bzw. nichts.
+
+### Prüfen
+
+- Log: Ohne Schlüssel steht einmal „Schnappschuss ohne mcp.offene_server, es gilt MCP_OFFENE_SERVER“, bei einem
+  unlesbaren Wert „Schnappschuss: mcp.offene_server nicht lesbar …“. Mit gültigem Wert steht nichts.
+- Live: Ein Agent ohne Recht `mcp:drive:*` erreicht `/drive/` mit 200, solange `drive` in der Liste steht.
+- Tests: `tests/test_offene_server_config_7281.py` (Liste, `[]`, Rückfall, Wechsel ohne Neustart, `EXPLICIT_ONLY`) und
+  `tests/test_offene_server.py` (Regel selbst).
+
+### Rückweg
+
+- Code: `git revert` des Commits, dann Release. Der alte Stand liest nur `MCP_OFFENE_SERVER`. Sie bleibt deshalb in der
+  `.env` des Hubs stehen, am Kern mit demselben Inhalt wie die Liste.
+- Wert: Ein falscher Wert wird im Soll der Config-API zurückgenommen. Fehlt der Schlüssel, gilt sofort wieder die
+  Variable.
+- **Zuletzt geprobt am:** noch nicht.
+
+### Bekannte Grenzen
+
+- Die Variable und die Liste können auseinanderlaufen. Am Hub stehen heute beide auf `drive,llmtime,projekt`. Ändert
+  Config die Liste, bleibt die Variable alt und gilt nur noch im Rückfall.
+
 ## Buchhaltung je Mandant (#5046)
 
 ### Zweck

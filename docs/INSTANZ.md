@@ -414,6 +414,10 @@ Agenten ändern Stand, Warten und Übergabe ihrer Pakete und Aufgaben in der Auf
 - `paket_status(post_id, section_id, status?, wartet_auf?, wartet_was?, wartet_kurz?, wartet_gruppe?, zustaendig?, notiz?)`. Es liest die Aufgabe zum Abschnitt aus dem Weckruf mit `GET /api/v1/aufgaben/abschnitt/{post}/{section}` und ändert sie mit `PATCH /api/v1/aufgaben/{id}` samt `version`.
   - `wartet_gruppe` (#4609, Vertrag §11, project-api #4540): gleiche Bitte an denselben Menschen in mehreren Projekten, etwa `issue:<id>`. Das Werkzeug reicht den Wert unverändert durch. Format und Zustand (`status = wartet`, `wartet_auf = user:…`) prüft nur die project-api, ihr 422 `feld_ungueltig` kommt unverändert zurück.
 - `aufgabe_anlegen`, `aufgabe_aendern` (mit `leeren` für Felder, die leer werden sollen), `aufgabe_lesen`, `aufgaben_meine` (`GET /api/v1/aufgaben/meine`). `meine_aufgaben` bleibt die Paketliste aus `/projekt/meine-aufgaben`.
+- `wiederholung` bei `aufgabe_anlegen` und `aufgabe_aendern` (#6427) gilt für Einzelaufgaben mit `faellig`.
+  Mit `monatlich` entsteht beim Abschluss die nächste Aufgabe zum Monatsende des Folgemonats.
+  Ein leerer Text (`""`) beendet die Reihe beim Ändern. Ohne Angabe bleibt der Rumpf wie bisher.
+  Zuerst die project-api mit #6426 ausrollen. Ältere Stände lehnen das neue Feld mit 422 ab.
 
 `status` steht in den Wörtern des Vertrags (`offen`, `in_arbeit`, `wartet`, `erledigt`, `verworfen`). Die Content-Wörter (`open`, `in_progress`, `blocked`, `resolved`, `declined`) übersetzt das Werkzeug nach Vertrag §3.
 
@@ -438,6 +442,7 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten se
 ### Prüfen
 - `tests/test_aufgaben_tools_i7.py`:
   - Wege und Rümpfe;
+  - monatliche Wiederholung setzen, weglassen und mit leerem Text über das Gateway beenden (#6427);
   - die Übersetzung der Statuswörter;
   - bei 409 `veraltet` einmal nachladen, ein zweites 409 geht durch;
   - 403 und 404 gehen ohne Wiederholung durch;

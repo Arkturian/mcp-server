@@ -4490,8 +4490,15 @@ async def content_posts_update(
           "invited": [str],            # newly added + pinged
           "offline_skipped": [str],    # in agent_names but not running
           "already_subscribed": [str], # were already in notify_authors
-          "notify_authors_after": [str]  # full list post-update
+          "notify_authors_after": [str], # full list post-update
+          "tenant_denied": [str],      # other tenant without grant, or unknown: not added
+          "tenant_hinweis": str | null # what to do about tenant_denied
         }
+
+    Agent eines anderen Mandanten (Kundenprojekt, #6297): In einem Beitrag des
+    Betreibers erst mit posts_share freigeben, dann einladen; er sieht alles in
+    diesem Beitrag. In einem Beitrag des Kunden oeffnet nur der Betrieb. Ein
+    Kunde bittet ihn um einen gemeinsamen Beitrag beim Betreiber.
     """,
 )
 async def content_posts_invite(
@@ -4528,6 +4535,8 @@ async def content_posts_invite(
         mit der freigegebenen Adresse angemeldet ist.
       - Die Freigaben stehen im Beitrag (posts_get, Feld `shares`) und
         werden protokolliert. Widerruf mit posts_unshare.
+      - Soll ein Agent eines anderen Mandanten mitschreiben: danach
+        posts_invite.
 
     Args:
         post_id: Beitrag.
@@ -4600,8 +4609,10 @@ async def content_posts_shares(post_id: int, include_revoked: bool = False) -> A
     name="posts_unshare",
     description="""Eine Freigabe widerrufen (id aus posts_shares oder posts_get `shares`).
 
-    Der Empfaenger verliert den Zugriff sofort. Die Freigabe bleibt mit
-    Zeitpunkt und Widerrufendem protokolliert.
+    Der Empfaenger verliert den Zugriff sofort. Ein Agent wird dabei auch
+    ausgeladen (notify_authors, Zustell-Stufen), auch im eigenen Mandanten;
+    soll er danach wieder mitarbeiten, lade ihn mit posts_invite neu ein. Die
+    Freigabe bleibt mit Zeitpunkt und Widerrufendem protokolliert.
     """,
 )
 async def content_posts_unshare(post_id: int, share_id: int) -> Dict[str, Any]:

@@ -239,6 +239,25 @@ class DriveVerwaltenTests(unittest.IsolatedAsyncioTestCase):
         r, gesehen = await self._gesendet("drive_verschieben", {"kennung": "a$b!c", "name": "x"})
         self.assertEqual((r["error"], gesehen), ("ungueltig", []))
 
+    async def test_schalter_nur_als_wahrheitswert(self):
+        """ReviewCodex #194: "true", 1 oder "yes" dürfen nie als True an die drive-api gehen. Am echten call_tool."""
+        for name, args, schalter in (("drive_ablegen", {"storage_id": 1, "bereich": "a$b"}, "ueberschreiben"),
+                                     ("drive_loeschen", {"kennung": "a$b!c"}, "mit_inhalt")):
+            for falsch in ("true", 1, "yes", "1", 1.0, None):
+                w, gesehen = Welt(), []
+
+                async def merken(method, endpoint, **kw):
+                    gesehen.append(kw)
+                    return {"ok": True}
+                w.klient.rufen = merken
+                try:
+                    r = await w.rufe(name, {**args, schalter: falsch})
+                except Exception:  # noqa: BLE001 — FastMCP meldet Eingabefehler je nach Fassung als Ausnahme
+                    r = {"error": "abgelehnt"}
+                self.assertEqual((gesehen, "error" in r or r.get("isError")), ([], True), (name, falsch))
+            _, gesehen = await self._gesendet(name, {**args, schalter: True})
+            self.assertIs(gesehen[0][2][schalter], True, name)
+
     async def test_beschreibungen_nennen_die_grenzen(self):
         t = {x.name: x.description for x in await Welt().mcp.list_tools()}
         for name in ("drive_verschieben", "drive_umbenennen", "drive_verschieben_viele", "drive_loeschen"):

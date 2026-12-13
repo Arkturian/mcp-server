@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import quote, unquote
 
 import httpx
+from pydantic import StrictBool
 
 KENNUNG_MUSTER = re.compile(r"^[A-Za-z0-9._-]{1,128}\$[A-Za-z0-9._-]{1,128}(?:![A-Za-z0-9._-]{1,128})?$")
 STUECK = 1024 * 1024
@@ -35,7 +36,8 @@ MENSCH = (
 )
 EIGEN = (
     "Geht nur im eigenen Bereich des Menschen: im persönlichen und in Projekt-Bereichen, die er verwaltet, sonst "
-    "`nicht_eigener_bereich` (nicht umgehen). Nur, wenn der Mensch es beauftragt hat."
+    "`nicht_eigener_bereich` (nicht umgehen). Nur, wenn der Mensch es beauftragt hat. "
+    "`noch_nicht_freigeschaltet`: auf dieser Instanz noch nicht eingeschaltet, nichts ist geschehen."
 )
 ZEIGEN = "Dem Menschen auf seinem Mac zeigen: geraet_aufruf(\"opencloud_zeigen\", {\"id\": <kennung>})."
 
@@ -217,7 +219,7 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "liefert kennung, pfad, groesse, sha256. " + MENSCH + " " + ZEIGEN))
     async def drive_ablegen(storage_id: int, ziel: Optional[str] = None, bereich: Optional[str] = None,
                             pfad: str = "", name: Optional[str] = None, ordner_anlegen: bool = False,
-                            ueberschreiben: bool = False, fuer: Optional[str] = None) -> Any:
+                            ueberschreiben: StrictBool = False, fuer: Optional[str] = None) -> Any:
         return await call("POST", "/api/v1/ablegen", fuer=fuer, json_body=_ohne_none({
             "storage_id": storage_id, "ziel": ziel, "bereich": bereich, "pfad": pfad, "name": name,
             "ordner_anlegen": ordner_anlegen, "ueberschreiben": ueberschreiben or None}))
@@ -248,7 +250,8 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "Bis zu 100 Ordner und Dateien in einem Aufruf verschieben oder umbenennen, im Namen des Menschen. "
         "`eintraege` = Liste aus {kennung, ziel ODER bereich, pfad?, name?} wie bei drive_verschieben; nur "
         "{kennung, name} benennt um. Zielordner vorher mit drive_ordner_anlegen anlegen. Liefert `erledigt`, "
-        "`fehler` und je Eintrag `ok` bzw. `error`; ein Fehler hält die übrigen nicht auf. Dauert bei 100 Einträgen "
+        "`fehler` und je Eintrag `ok` bzw. `error`; ein Fehler hält die übrigen nicht auf. Wollen mehrere Einträge an "
+        "denselben Ort, bekommt jeder `ziel_doppelt` und keiner wird verschoben. Dauert bei 100 Einträgen "
         "etwa 20 bis 45 Sekunden. Bricht die Verbindung ab, erst mit drive_eintrag nachsehen; ein zweiter Aufruf "
         "schadet nicht, was schon am Ziel liegt, kommt mit `verschoben: false` zurück. " + EIGEN + " " + MENSCH))
     async def drive_verschieben_viele(eintraege: List[Dict[str, Any]], fuer: Optional[str] = None) -> Any:
@@ -259,7 +262,7 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "wiederherstellen kann es der Mensch in Drive, sag ihm das dazu. Ein Ordner mit Inhalt kommt als "
         "`ordner_nicht_leer` mit der Anzahl zurück; `mit_inhalt=true` setzt du nur, wenn der Mensch den Ordner samt "
         "Inhalt löschen will. Ganze Bereiche gehen nie. " + EIGEN + " " + MENSCH))
-    async def drive_loeschen(kennung: str, mit_inhalt: bool = False, fuer: Optional[str] = None) -> Any:
+    async def drive_loeschen(kennung: str, mit_inhalt: StrictBool = False, fuer: Optional[str] = None) -> Any:
         return kennung_ok(kennung) or await call("POST", "/api/v1/loeschen", fuer=fuer,
                                                  json_body={"kennung": kennung, "mit_inhalt": mit_inhalt})
 

@@ -4609,10 +4609,13 @@ async def content_posts_shares(post_id: int, include_revoked: bool = False) -> A
     name="posts_unshare",
     description="""Eine Freigabe widerrufen (id aus posts_shares oder posts_get `shares`).
 
-    Der Empfaenger verliert den Zugriff sofort. Ein Agent wird dabei auch
-    ausgeladen (notify_authors, Zustell-Stufen), auch im eigenen Mandanten;
-    soll er danach wieder mitarbeiten, lade ihn mit posts_invite neu ein. Die
-    Freigabe bleibt mit Zeitpunkt und Widerrufendem protokolliert.
+    Der Empfaenger verliert sofort, was ihm diese Freigabe gab. Ein Agent wird
+    dabei auch ausgeladen (notify_authors, Zustell-Stufen), auch im eigenen
+    Mandanten; soll er danach wieder mitarbeiten, lade ihn mit posts_invite neu
+    ein. Was er ueber seinen Mandanten oder als Ersteller darf, bleibt, und ein
+    schon offener Live-Strom eines Beitrags endet erst beim Neuverbinden. Die
+    Freigabe bleibt mit Zeitpunkt und Widerrufendem protokolliert. Aendert
+    jemand den Beitrag gleichzeitig, kommt 409: dann wiederholen.
     """,
 )
 async def content_posts_unshare(post_id: int, share_id: int) -> Dict[str, Any]:

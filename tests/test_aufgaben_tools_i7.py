@@ -185,6 +185,37 @@ class AufgabenWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
             ("PATCH", "/api/v1/aufgaben/32", {"json_body": {"faellig": None, "zustaendig": None, "version": 6}}),
         ])
 
+    async def test_wiederholung_im_werkzeugvertrag(self):
+        werkzeuge = {t.name: t for t in await self.mcp.list_tools()}
+        for name in ("aufgabe_anlegen", "aufgabe_aendern"):
+            werkzeug = werkzeuge[name]
+            self.assertIn("wiederholung", werkzeug.inputSchema["properties"])
+            self.assertNotIn("wiederholung", werkzeug.inputSchema.get("required", []))
+            for wort in ("monatlich", "leer", "faellig", "Einzelaufgaben", "Monatsende"):
+                self.assertIn(wort, werkzeug.description)
+
+    async def test_wiederholung_nur_bei_angabe(self):
+        """#6427: Eine ältere project-api lehnt selbst ein unbekanntes Feld mit null ab."""
+        for zusatz in ({}, {"wiederholung": None}, {"wiederholung": "monatlich"}):
+            erwartet = {"wiederholung": "monatlich"} if zusatz.get("wiederholung") else {}
+            daten = {"titel": "Skripte proben", "faellig": "2027-01-31"}
+            self.calls.clear()
+            await self.rufe("aufgabe_anlegen", {**daten, **zusatz})
+            await self.rufe("aufgabe_aendern", {"aufgabe_id": 7, "version": 3, **daten, **zusatz})
+            self.assertEqual(self.calls, [
+                ("POST", "/api/v1/aufgaben", {"json_body": {**daten, **erwartet}}),
+                ("PATCH", "/api/v1/aufgaben/7", {"json_body": {**daten, **erwartet, "version": 3}}),
+            ])
+
+    async def test_wiederholung_fehler_der_project_api(self):
+        for status, code in ((422, "feld_ungueltig"), (403, "nicht_zustaendig")):
+            self.calls.clear()
+            self.fehler[("PATCH", "/api/v1/aufgaben/7")] = [_http_fehler(status, code)]
+            args = {"aufgabe_id": 7, "version": 2, "wiederholung": "taeglich" if status == 422 else "monatlich"}
+            self.assertIn(code, await self.fehler_von("aufgabe_aendern", args))
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(self.calls[0][2]["json_body"]["wiederholung"], args["wiederholung"])
+
     async def test_aufgabe_aendern_mit_version_kein_nachladen(self):
         self.fehler[("PATCH", "/api/v1/aufgaben/32")] = [_http_fehler(409, "veraltet")]
         ergebnis = await self.fehler_von("aufgabe_aendern", {"aufgabe_id": 32, "version": 2, "titel": "Neu"})
@@ -279,6 +310,27 @@ def test_wartegruppe_auf_dem_echten_weg_im_gateway(monkeypatch):
     assert anfragen[1][3] == {"status": "wartet", "wartet_auf": "user:mensch@example.test",
                               "wartet_was": "Testrechner mit Heinz klären.", "wartet_kurz": "Testrechner klären",
                               "wartet_gruppe": "issue:4382", "version": 2}
+
+
+def test_wiederholung_im_gateway_beenden(monkeypatch):
+    """Der leere Text muss auch nach dem automatischen Lesen der Version im PATCH stehen."""
+    import server
+
+    anfragen = []
+
+    def handler(request):
+        anfragen.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
+        return httpx.Response(200, json={"id": 7, "version": 3})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(server.httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(server, "_caller_auth_headers", lambda **kw: {"Authorization": "Bearer test-only"})
+    monkeypatch.setattr(server, "PROJEKT_API_BASE", "https://project.example/agenten")
+    asyncio.run(server.projekt_mcp.call_tool("aufgabe_aendern", {"aufgabe_id": 7, "wiederholung": ""}))
+    assert anfragen == [
+        ("GET", "/agenten/api/v1/aufgaben/7", None),
+        ("PATCH", "/agenten/api/v1/aufgaben/7", {"version": 3, "wiederholung": ""}),
+    ]
 
 
 def test_projekt_server_traegt_die_aufgabenwerkzeuge():

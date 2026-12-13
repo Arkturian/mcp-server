@@ -414,6 +414,10 @@ Agenten ändern Stand, Warten und Übergabe ihrer Pakete und Aufgaben in der Auf
 - `paket_status(post_id, section_id, status?, wartet_auf?, wartet_was?, wartet_kurz?, wartet_gruppe?, zustaendig?, notiz?)`. Es liest die Aufgabe zum Abschnitt aus dem Weckruf mit `GET /api/v1/aufgaben/abschnitt/{post}/{section}` und ändert sie mit `PATCH /api/v1/aufgaben/{id}` samt `version`.
   - `wartet_gruppe` (#4609, Vertrag §11, project-api #4540): gleiche Bitte an denselben Menschen in mehreren Projekten, etwa `issue:<id>`. Das Werkzeug reicht den Wert unverändert durch. Format und Zustand (`status = wartet`, `wartet_auf = user:…`) prüft nur die project-api, ihr 422 `feld_ungueltig` kommt unverändert zurück.
 - `aufgabe_anlegen`, `aufgabe_aendern` (mit `leeren` für Felder, die leer werden sollen), `aufgabe_lesen`, `aufgaben_meine` (`GET /api/v1/aufgaben/meine`). `meine_aufgaben` bleibt die Paketliste aus `/projekt/meine-aufgaben`.
+- `wiederholung` bei `aufgabe_anlegen` und `aufgabe_aendern` (#6427) gilt für Einzelaufgaben mit `faellig`.
+  Mit `monatlich` entsteht beim Abschluss die nächste Aufgabe zum Monatsende des Folgemonats.
+  Ein leerer Text (`""`) beendet die Reihe beim Ändern. Ohne Angabe bleibt der Rumpf wie bisher.
+  Zuerst die project-api mit #6426 ausrollen. Ältere Stände lehnen das neue Feld mit 422 ab.
 
 `status` steht in den Wörtern des Vertrags (`offen`, `in_arbeit`, `wartet`, `erledigt`, `verworfen`). Die Content-Wörter (`open`, `in_progress`, `blocked`, `resolved`, `declined`) übersetzt das Werkzeug nach Vertrag §3.
 
@@ -438,6 +442,7 @@ Nichts von Hand. Die Werkzeuge kommen mit dem Release des mcp-server, Agenten se
 ### Prüfen
 - `tests/test_aufgaben_tools_i7.py`:
   - Wege und Rümpfe;
+  - monatliche Wiederholung setzen, weglassen und mit leerem Text über das Gateway beenden (#6427);
   - die Übersetzung der Statuswörter;
   - bei 409 `veraltet` einmal nachladen, ein zweites 409 geht durch;
   - 403 und 404 gehen ohne Wiederholung durch;
@@ -881,6 +886,24 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 ### Bekannte Grenzen
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
 - Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.
+
+## Drive: Dateien im eigenen Bereich verwalten (#5614)
+
+Alex, 13.12.2026: Im eigenen Bereich darf ein Agent im Auftrag des Besitzers alles, was der Besitzer darf. Der Server `drive` (`drive_tools.py`) hat dafür zusätzlich:
+
+- `drive_verschieben(kennung, ziel|bereich, pfad?, name?)`, `drive_umbenennen(kennung, name)`, `drive_verschieben_viele(eintraege)` (bis 100)
+- `drive_loeschen(kennung, mit_inhalt=false)`: in den Papierkorb des Bereichs
+- `drive_ablegen(…, ueberschreiben=false)`: der Schalter geht nur hinaus, wenn er gesetzt ist
+
+**Abhängigkeit:** eine drive-api mit `/api/v1/verschieben`, `/verschieben-viele` und `/loeschen`. Auf jeder Instanz zuerst die drive-api, dann den Gateway. Umgekehrt antworten die neuen Werkzeuge mit `http_404`, kaputt geht nichts.
+
+**Konfiguration:** keine neue. Das Recht bleibt `drive:schreiben`, dazu die Vollmacht „Drive“ des Menschen. Was „eigener Bereich“ heißt und alle weiteren Grenzen prüft die drive-api (`docs/INSTANZ.md` dort).
+
+**Prüfen:** `tests/test_drive_tools.py`; live `drive_loeschen` auf eine eigene Probedatei, danach im Papierkorb nachsehen.
+
+**Rückweg:** vorheriges Release des Gateways. Die drive-api kann auf dem neuen Stand bleiben.
+
+**Grenzen:** Die Zeitgrenze je Aufruf ist 120 s, daher höchstens 100 Einträge. Freigaben, Links und das Leeren des Papierkorbs gibt es nicht.
 
 ## Geräte-Hand: OpenCloud-Datei im Finder zeigen (#4947)
 

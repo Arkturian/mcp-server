@@ -229,8 +229,8 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
     @mcp.tool(name="drive_verschieben", description=(
         "Ordner oder Datei in der OpenCloud verschieben, im Namen des Menschen. `kennung` = was; Ziel: `ziel` = "
         "Kennung eines Ordners ODER `bereich` = Kennung des Bereichs, dazu optional `pfad` (vorhandener Ordner "
-        "darunter, wird nicht angelegt) und `name` (gleich mit umbenennen). Nur im selben Bereich. Überschreibt nie "
-        "(`existiert`). Die Kennung bleibt gleich, Links gelten weiter. Liefert `von`, `pfad`, `verschoben`. Für "
+        "darunter, wird nicht angelegt) und `name` (gleich mit umbenennen). Nur im selben Bereich. Liegt am Ziel "
+        "schon etwas, kommt `existiert` und nichts geschieht. Die Kennung bleibt gleich, Links gelten weiter. Liefert `von`, `pfad`, `verschoben`. Für "
         "mehrere Einträge drive_verschieben_viele. " + EIGEN + " " + MENSCH))
     async def drive_verschieben(kennung: str, ziel: Optional[str] = None, bereich: Optional[str] = None,
                                 pfad: str = "", name: Optional[str] = None, fuer: Optional[str] = None) -> Any:
@@ -241,7 +241,7 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
 
     @mcp.tool(name="drive_umbenennen", description=(
         "Ordner oder Datei in der OpenCloud umbenennen, im Namen des Menschen; der Ort bleibt. `name` = neuer Name "
-        "samt Endung. Überschreibt nie (`existiert`). Die Kennung bleibt gleich. " + EIGEN + " " + MENSCH))
+        "samt Endung. Gibt es den Namen schon, kommt `existiert`. Die Kennung bleibt gleich. " + EIGEN + " " + MENSCH))
     async def drive_umbenennen(kennung: str, name: str, fuer: Optional[str] = None) -> Any:
         return kennung_ok(kennung) or await call("POST", "/api/v1/verschieben", fuer=fuer,
                                                  json_body={"kennung": kennung, "name": name})
@@ -252,8 +252,8 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "{kennung, name} benennt um. Zielordner vorher mit drive_ordner_anlegen anlegen. Liefert `erledigt`, "
         "`fehler` und je Eintrag `ok` bzw. `error`; ein Fehler hält die übrigen nicht auf. Wollen mehrere Einträge an "
         "denselben Ort, bekommt jeder `ziel_doppelt` und keiner wird verschoben. Dauert bei 100 Einträgen "
-        "etwa 20 bis 45 Sekunden. Bricht die Verbindung ab, erst mit drive_eintrag nachsehen; ein zweiter Aufruf "
-        "schadet nicht, was schon am Ziel liegt, kommt mit `verschoben: false` zurück. " + EIGEN + " " + MENSCH))
+        "etwa 20 bis 45 Sekunden. Bricht die Verbindung ab oder kommt `ausgang_unklar`, erst mit drive_eintrag "
+        "nachsehen und nicht blind wiederholen; ein solches Ziel bleibt bis zur Klärung gesperrt (`ziel_unklar`). " + EIGEN + " " + MENSCH))
     async def drive_verschieben_viele(eintraege: List[Dict[str, Any]], fuer: Optional[str] = None) -> Any:
         return await call("POST", "/api/v1/verschieben-viele", fuer=fuer, json_body={"eintraege": eintraege})
 

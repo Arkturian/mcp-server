@@ -85,11 +85,13 @@ class DriveWerkzeugTests(unittest.IsolatedAsyncioTestCase):
     async def test_werkzeuge(self):
         names = {t.name for t in await Welt().mcp.list_tools()}
         self.assertEqual(names, {"drive_bereiche", "drive_suchen", "drive_eintrag", "drive_ordner_anlegen",
-                                 "drive_ablegen", "drive_holen"})
+                                 "drive_ablegen", "drive_holen", "drive_verschieben", "drive_umbenennen",
+                                 "drive_verschieben_viele", "drive_loeschen"})
 
     async def test_schreibende_werkzeuge_nennen_den_menschen(self):
         tools = {t.name: t for t in await Welt().mcp.list_tools()}
-        for name in ("drive_ordner_anlegen", "drive_ablegen"):
+        for name in ("drive_ordner_anlegen", "drive_ablegen", "drive_verschieben", "drive_umbenennen",
+                     "drive_verschieben_viele", "drive_loeschen"):
             self.assertIn("im Namen des Menschen", tools[name].description, name)
             self.assertIn("keine_vollmacht", tools[name].description, name)
 
@@ -195,6 +197,56 @@ class DriveWerkzeugTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(w.anfragen, [])
 
 
+class DriveVerwaltenTests(unittest.IsolatedAsyncioTestCase):
+    """#5614: verschieben, umbenennen, löschen, überschreiben. Geprüft wird, was wirklich hinausgeht."""
+
+    async def _gesendet(self, name, args):
+        w, gesehen = Welt(), []
+
+        async def merken(method, endpoint, **kw):
+            gesehen.append((method, endpoint, kw.get("json_body")))
+            return {"ok": True}
+        w.klient.rufen = merken
+        return await w.rufe(name, args), gesehen
+
+    async def test_was_hinausgeht(self):
+        k = "a$b!c"
+        for name, args, weg, rumpf in (
+            ("drive_verschieben", {"kennung": k, "ziel": "a$b!d"}, "verschieben",
+             {"kennung": k, "ziel": "a$b!d", "pfad": ""}),
+            ("drive_verschieben", {"kennung": k, "bereich": "a$b", "pfad": "x/y", "name": "n.pdf"}, "verschieben",
+             {"kennung": k, "bereich": "a$b", "pfad": "x/y", "name": "n.pdf"}),
+            ("drive_umbenennen", {"kennung": k, "name": "n.pdf"}, "verschieben", {"kennung": k, "name": "n.pdf"}),
+            ("drive_verschieben_viele", {"eintraege": [{"kennung": k, "name": "n"}]}, "verschieben-viele",
+             {"eintraege": [{"kennung": k, "name": "n"}]}),
+            ("drive_loeschen", {"kennung": k}, "loeschen", {"kennung": k, "mit_inhalt": False}),
+            ("drive_loeschen", {"kennung": k, "mit_inhalt": True}, "loeschen", {"kennung": k, "mit_inhalt": True}),
+        ):
+            _, gesehen = await self._gesendet(name, args)
+            self.assertEqual(gesehen, [("POST", f"/api/v1/{weg}", rumpf)], name)
+
+    async def test_ueberschreiben_nur_ausdruecklich(self):
+        _, ohne = await self._gesendet("drive_ablegen", {"storage_id": 1, "bereich": "a$b"})
+        self.assertNotIn("ueberschreiben", ohne[0][2])
+        _, mit = await self._gesendet("drive_ablegen", {"storage_id": 1, "bereich": "a$b", "ueberschreiben": True})
+        self.assertIs(mit[0][2]["ueberschreiben"], True)
+
+    async def test_kennung_und_ziel_werden_vorher_geprueft(self):
+        for name, mehr in (("drive_verschieben", {"bereich": "a$b"}), ("drive_umbenennen", {"name": "x"}),
+                           ("drive_loeschen", {})):
+            r, gesehen = await self._gesendet(name, {"kennung": "a/../b", **mehr})
+            self.assertEqual((r["error"], gesehen), ("ungueltig", []), name)
+        r, gesehen = await self._gesendet("drive_verschieben", {"kennung": "a$b!c", "name": "x"})
+        self.assertEqual((r["error"], gesehen), ("ungueltig", []))
+
+    async def test_beschreibungen_nennen_die_grenzen(self):
+        t = {x.name: x.description for x in await Welt().mcp.list_tools()}
+        for name in ("drive_verschieben", "drive_umbenennen", "drive_verschieben_viele", "drive_loeschen"):
+            self.assertIn("nicht_eigener_bereich", t[name], name)
+        self.assertIn("Papierkorb", t["drive_loeschen"])
+        self.assertIn("Versionen", t["drive_ablegen"])
+
+
 class DriveServerTests(unittest.TestCase):
     def test_server_ohne_vorgabe_adresse(self):
         """M3 am echten Modul: ohne DRIVE_API_BASE ist die Basis leer, nie die Adresse des Betreibers."""
@@ -234,6 +286,10 @@ class DriveFuerTests(unittest.IsolatedAsyncioTestCase):
             "drive_ordner_anlegen": {"pfad": "x", "bereich": "a$b"},
             "drive_ablegen": {"storage_id": 1, "bereich": "a$b"},
             "drive_holen": {"kennung": "a$b!c"},
+            "drive_verschieben": {"kennung": "a$b!c", "bereich": "a$b"},
+            "drive_umbenennen": {"kennung": "a$b!c", "name": "x"},
+            "drive_verschieben_viele": {"eintraege": [{"kennung": "a$b!c", "name": "x"}]},
+            "drive_loeschen": {"kennung": "a$b!c"},
         }
         for name, args in aufrufe.items():
             w = Welt()

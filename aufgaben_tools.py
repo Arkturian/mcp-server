@@ -28,6 +28,11 @@ STATUS_AUS_CONTENT = {
 # Felder, die `aufgabe_aendern` ausdrücklich leeren darf (null im Rumpf).
 LEERBAR = ("beschreibung", "faellig", "erinnern_am", "zustaendig", "parent_id", "vorgabe_id")
 
+WIEDERHOLUNG = (
+    "Nur für Einzelaufgaben ist `wiederholung` möglich. Setze `monatlich` mit einem Termin in `faellig` oder "
+    "lass das Feld leer. Beim Abschluss entsteht die nächste Aufgabe zum Monatsende des Folgemonats."
+)
+
 RECHTE = (
     "Die project-api prüft mit deinem eigenen Ausweis: Du änderst nur Aufgaben, für die du zuständig bist oder die "
     "du angelegt hast (sonst 403 `nicht_zustaendig`). Zuweisen geht nur im selben Mandanten, an Menschen nur an "
@@ -122,6 +127,7 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
         - `zustaendig`: `user:<sub>` (die UUID aus der auth-api, nie die E-Mail) oder `agent:<Name>`; leer heißt
           niemand.
         - `faellig`: Kalendertag `YYYY-MM-DD` (Wien); `erinnern_am`: Zeitpunkt der Erinnerung, ISO 8601 UTC.
+        - {WIEDERHOLUNG}
         - `prioritaet`: `niedrig`, `normal` (Vorgabe), `hoch` oder `dringend`.
         - `parent_id`: macht sie zur Unteraufgabe (höchstens 3 Ebenen, gleicher Mandant); `vorgabe_id`: Projekt.
         - `mandant`: nur, wenn du mehreren Mandanten angehörst.
@@ -134,12 +140,13 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
                               erinnern_am: Optional[str] = None, parent_id: Optional[int] = None,
                               vorgabe_id: Optional[int] = None, mandant: Optional[str] = None,
                               status: Optional[str] = None, wartet_auf: Optional[str] = None,
-                              wartet_was: Optional[str] = None, wartet_kurz: Optional[str] = None) -> Any:
+                              wartet_was: Optional[str] = None, wartet_kurz: Optional[str] = None,
+                              wiederholung: Optional[str] = None) -> Any:
         rumpf = _ohne_none({"titel": titel, "beschreibung": beschreibung, "zustaendig": zustaendig,
                             "faellig": faellig, "prioritaet": prioritaet, "erinnern_am": erinnern_am,
                             "parent_id": parent_id, "vorgabe_id": vorgabe_id, "mandant": mandant,
                             "status": status_vertrag(status), "wartet_auf": wartet_auf, "wartet_was": wartet_was,
-                            "wartet_kurz": wartet_kurz})
+                            "wartet_kurz": wartet_kurz, "wiederholung": wiederholung})
         return await transport("POST", AUFGABEN, json_body=rumpf)
 
     @mcp.tool(
@@ -150,6 +157,7 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
         - `version`: die Version, die du gelesen hast (`aufgabe_lesen`). Hat sich die Aufgabe seitdem geändert,
           kommt 409 `veraltet` mit dem aktuellen Stand. Ohne `version` liest das Werkzeug die aktuelle selbst.
         - `status` wie bei `paket_status`; `notiz` (höchstens 300) nur mit einem Statuswechsel.
+        - {WIEDERHOLUNG} Ein leerer Text (`""`) beendet die Reihe. Ohne Angabe bleibt sie unverändert.
         - `leeren`: Felder, die leer werden sollen, aus {", ".join(LEERBAR)}; etwa `["faellig"]` oder
           `["zustaendig"]` (niemand zuständig).
 
@@ -162,12 +170,12 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
                               parent_id: Optional[int] = None, vorgabe_id: Optional[int] = None,
                               wartet_auf: Optional[str] = None, wartet_was: Optional[str] = None,
                               wartet_kurz: Optional[str] = None, notiz: Optional[str] = None,
-                              leeren: Optional[List[str]] = None) -> Any:
+                              leeren: Optional[List[str]] = None, wiederholung: Optional[str] = None) -> Any:
         rumpf = _ohne_none({"titel": titel, "beschreibung": beschreibung, "status": status_vertrag(status),
                             "prioritaet": prioritaet, "faellig": faellig, "erinnern_am": erinnern_am,
                             "zustaendig": zustaendig, "parent_id": parent_id, "vorgabe_id": vorgabe_id,
                             "wartet_auf": wartet_auf, "wartet_was": wartet_was, "wartet_kurz": wartet_kurz,
-                            "notiz": notiz})
+                            "notiz": notiz, "wiederholung": wiederholung})
         for feld in leeren or []:
             if feld not in LEERBAR:
                 raise ValueError(f"aufgabe_aendern: `{feld}` lässt sich nicht leeren, nur {', '.join(LEERBAR)}")

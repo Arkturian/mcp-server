@@ -882,6 +882,24 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
 - Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.
 
+## Drive: Dateien im eigenen Bereich verwalten (#5614)
+
+Alex, 13.12.2026: Im eigenen Bereich darf ein Agent im Auftrag des Besitzers alles, was der Besitzer darf. Der Server `drive` (`drive_tools.py`) hat dafür zusätzlich:
+
+- `drive_verschieben(kennung, ziel|bereich, pfad?, name?)`, `drive_umbenennen(kennung, name)`, `drive_verschieben_viele(eintraege)` (bis 100)
+- `drive_loeschen(kennung, mit_inhalt=false)`: in den Papierkorb des Bereichs
+- `drive_ablegen(…, ueberschreiben=false)`: der Schalter geht nur hinaus, wenn er gesetzt ist
+
+**Abhängigkeit:** eine drive-api mit `/api/v1/verschieben`, `/verschieben-viele` und `/loeschen`. Auf jeder Instanz zuerst die drive-api, dann den Gateway. Umgekehrt antworten die neuen Werkzeuge mit `http_404`, kaputt geht nichts.
+
+**Konfiguration:** keine neue. Das Recht bleibt `drive:schreiben`, dazu die Vollmacht „Drive“ des Menschen. Was „eigener Bereich“ heißt und alle weiteren Grenzen prüft die drive-api (`docs/INSTANZ.md` dort).
+
+**Prüfen:** `tests/test_drive_tools.py`; live `drive_loeschen` auf eine eigene Probedatei, danach im Papierkorb nachsehen.
+
+**Rückweg:** vorheriges Release des Gateways. Die drive-api kann auf dem neuen Stand bleiben.
+
+**Grenzen:** Die Zeitgrenze je Aufruf ist 120 s, daher höchstens 100 Einträge. Freigaben, Links und das Leeren des Papierkorbs gibt es nicht.
+
 ## Geräte-Hand: OpenCloud-Datei im Finder zeigen (#4947)
 
 ### Zweck

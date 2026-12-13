@@ -15,10 +15,11 @@ gesetzt, antwortet jedes Werkzeug `drive_nicht_eingerichtet`, ohne dass ein Toke
 import hashlib
 import re
 import tempfile
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import quote, unquote
 
 import httpx
+from pydantic import StrictBool
 
 KENNUNG_MUSTER = re.compile(r"^[A-Za-z0-9._-]{1,128}\$[A-Za-z0-9._-]{1,128}(?:![A-Za-z0-9._-]{1,128})?$")
 STUECK = 1024 * 1024
@@ -32,6 +33,11 @@ MENSCH = (
     "Fehler `keine_vollmacht`, `kein_auftrag`, `recht_fehlt`: nicht umgehen, den Menschen bzw. AuthAPI fragen. "
     "Handelst du für einen bestimmten Menschen, etwa auf einen Auftrag aus einer Kette, setz `fuer=<seine E-Mail>`: "
     "Lautet dein Zug nicht auf ihn, kommt `kein_auftrag`, statt dass still für deinen Besitzer gehandelt wird (#5744)."
+)
+EIGEN = (
+    "Geht nur im eigenen Bereich des Menschen: im persönlichen und in Projekt-Bereichen, die er verwaltet, sonst "
+    "`nicht_eigener_bereich` (nicht umgehen). Nur, wenn der Mensch es beauftragt hat. "
+    "`noch_nicht_freigeschaltet`: auf dieser Instanz noch nicht eingeschaltet, nichts ist geschehen."
 )
 ZEIGEN = "Dem Menschen auf seinem Mac zeigen: geraet_aufruf(\"opencloud_zeigen\", {\"id\": <kennung>})."
 
@@ -206,14 +212,59 @@ def register_drive_tools(mcp, klient: DriveKlient) -> None:
         "Eine Datei aus dem Storage (`storage_id`, du musst sie selbst lesen dürfen) in die OpenCloud legen, im "
         "Namen des Menschen (er ist Urheber). Ziel wie bei drive_ordner_anlegen (`ziel` oder `bereich`, dazu "
         "optional `pfad`); `ordner_anlegen=true` legt fehlende Ordner an. `name` = Dateiname, sonst der aus dem "
-        "Storage. Überschreibt nie (Fehler `existiert`). Prüft danach Größe und Prüfsumme und liefert kennung, "
-        "pfad, groesse, sha256. " + MENSCH + " " + ZEIGEN))
+        "Storage. Überschreibt nicht (Fehler `existiert`), außer mit `ueberschreiben=true`: Das setzt du nur, wenn der "
+        "Mensch genau diese Datei ersetzt haben will; es geht nur im eigenen Bereich (persönlich oder von ihm "
+        "verwaltet), die frühere Fassung bleibt in Drive unter „Versionen“. `inzwischen_geaendert`: Jemand hat die "
+        "Datei gerade geändert, nichts ist überschrieben; erst nachsehen. Prüft danach Größe und Prüfsumme und "
+        "liefert kennung, pfad, groesse, sha256. " + MENSCH + " " + ZEIGEN))
     async def drive_ablegen(storage_id: int, ziel: Optional[str] = None, bereich: Optional[str] = None,
                             pfad: str = "", name: Optional[str] = None, ordner_anlegen: bool = False,
-                            fuer: Optional[str] = None) -> Any:
+                            ueberschreiben: StrictBool = False, fuer: Optional[str] = None) -> Any:
         return await call("POST", "/api/v1/ablegen", fuer=fuer, json_body=_ohne_none({
             "storage_id": storage_id, "ziel": ziel, "bereich": bereich, "pfad": pfad, "name": name,
-            "ordner_anlegen": ordner_anlegen}))
+            "ordner_anlegen": ordner_anlegen, "ueberschreiben": ueberschreiben or None}))
+
+    # --- Verwalten im eigenen Bereich (#5614) ---------------------------------------------------
+
+    @mcp.tool(name="drive_verschieben", description=(
+        "Ordner oder Datei in der OpenCloud verschieben, im Namen des Menschen. `kennung` = was; Ziel: `ziel` = "
+        "Kennung eines Ordners ODER `bereich` = Kennung des Bereichs, dazu optional `pfad` (vorhandener Ordner "
+        "darunter, wird nicht angelegt) und `name` (gleich mit umbenennen). Nur im selben Bereich. Liegt am Ziel "
+        "schon etwas, kommt `existiert` und nichts geschieht. Die Kennung bleibt gleich, Links gelten weiter. Liefert `von`, `pfad`, `verschoben`. Für "
+        "mehrere Einträge drive_verschieben_viele. " + EIGEN + " " + MENSCH))
+    async def drive_verschieben(kennung: str, ziel: Optional[str] = None, bereich: Optional[str] = None,
+                                pfad: str = "", name: Optional[str] = None, fuer: Optional[str] = None) -> Any:
+        if not (ziel or bereich):
+            return _fehler("ungueltig", "`ziel` oder `bereich` angeben. Nur umbenennen: drive_umbenennen.", 422)
+        return kennung_ok(kennung) or await call("POST", "/api/v1/verschieben", fuer=fuer, json_body=_ohne_none({
+            "kennung": kennung, "ziel": ziel, "bereich": bereich, "pfad": pfad, "name": name}))
+
+    @mcp.tool(name="drive_umbenennen", description=(
+        "Ordner oder Datei in der OpenCloud umbenennen, im Namen des Menschen; der Ort bleibt. `name` = neuer Name "
+        "samt Endung. Gibt es den Namen schon, kommt `existiert`. Die Kennung bleibt gleich. " + EIGEN + " " + MENSCH))
+    async def drive_umbenennen(kennung: str, name: str, fuer: Optional[str] = None) -> Any:
+        return kennung_ok(kennung) or await call("POST", "/api/v1/verschieben", fuer=fuer,
+                                                 json_body={"kennung": kennung, "name": name})
+
+    @mcp.tool(name="drive_verschieben_viele", description=(
+        "Bis zu 100 Ordner und Dateien in einem Aufruf verschieben oder umbenennen, im Namen des Menschen. "
+        "`eintraege` = Liste aus {kennung, ziel ODER bereich, pfad?, name?} wie bei drive_verschieben; nur "
+        "{kennung, name} benennt um. Zielordner vorher mit drive_ordner_anlegen anlegen. Liefert `erledigt`, "
+        "`fehler` und je Eintrag `ok` bzw. `error`; ein Fehler hält die übrigen nicht auf. Wollen mehrere Einträge an "
+        "denselben Ort, bekommt jeder `ziel_doppelt` und keiner wird verschoben. Dauert bei 100 Einträgen "
+        "etwa 20 bis 45 Sekunden. Bricht die Verbindung ab oder kommt `ausgang_unklar`, erst mit drive_eintrag "
+        "nachsehen und nicht blind wiederholen; ein solches Ziel bleibt bis zur Klärung gesperrt (`ziel_unklar`). " + EIGEN + " " + MENSCH))
+    async def drive_verschieben_viele(eintraege: List[Dict[str, Any]], fuer: Optional[str] = None) -> Any:
+        return await call("POST", "/api/v1/verschieben-viele", fuer=fuer, json_body={"eintraege": eintraege})
+
+    @mcp.tool(name="drive_loeschen", description=(
+        "Ordner oder Datei in der OpenCloud löschen, im Namen des Menschen. Landet im Papierkorb des Bereichs; "
+        "wiederherstellen kann es der Mensch in Drive, sag ihm das dazu. Ein Ordner mit Inhalt kommt als "
+        "`ordner_nicht_leer` mit der Anzahl zurück; `mit_inhalt=true` setzt du nur, wenn der Mensch den Ordner samt "
+        "Inhalt löschen will. Ganze Bereiche gehen nie. " + EIGEN + " " + MENSCH))
+    async def drive_loeschen(kennung: str, mit_inhalt: StrictBool = False, fuer: Optional[str] = None) -> Any:
+        return kennung_ok(kennung) or await call("POST", "/api/v1/loeschen", fuer=fuer,
+                                                 json_body={"kennung": kennung, "mit_inhalt": mit_inhalt})
 
     @mcp.tool(name="drive_holen", description=(
         "Eine Datei aus der OpenCloud als Kopie in den Storage holen (privat, an dich gebunden), etwa um sie zu "

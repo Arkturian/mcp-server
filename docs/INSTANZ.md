@@ -801,9 +801,27 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 |---|---|---|
 | `STORAGE_PDF_THEMES_SCHLUESSEL` | Geheimnis in der Env-Datei des Gateways: am Hub `/etc/mcp-server/mcp-server.env`, auf Kunden `/opt/agentos/mcp-server/.env`. Angelegt mit `service_keys.py create --profile pdf-themes-schreiber` im Bootstrap und Kundenlauf (Cloud-release, Namen vereinbart 10.12.2026) | die drei Werkzeuge antworten `pdf_themes_nicht_eingerichtet` |
 
-**Prüfen:** `tests/test_pdf_themes_5613.py`. Live: Ein Agent ohne das Recht bekommt bei `pdf_themes_liste` `pdf_themes_recht_fehlt`, mit dem Recht die Liste.
+**Prüfen:** `tests/test_pdf_themes_5613.py`. Live: Ein Agent ohne das Recht bekommt bei `pdf_themes_liste` `pdf_themes_recht_fehlt`, mit dem Recht die Liste. Am Kern geprobt am 14.12.2026 um 09:08Z mit hochladen, liste und loeschen einer Probedatei (#5613).
 
-**Rückweg:** Revert. Die storage-api sperrt die Collection weiter für alle anderen Schlüssel. Ohne diese Werkzeuge schreibt also niemand dorthin, das ist der sichere Zustand.
+**Rückweg:** Revert. Die storage-api sperrt die Collection weiter für alle anderen Schlüssel. Ohne diese Werkzeuge schreibt also niemand dorthin, das ist der sichere Zustand. Den Schlüssel zieht man zurück, indem man die gesicherte Env-Datei zurückspielt, mcp-server neu startet und den Schlüssel bei der storage-api widerruft (`service_keys.py revoke --fp …`). Am Kern geprobt am 14.12.2026: Env zurück um 06:08:48Z, wieder vor um 06:08:52Z, jeweils mit Health 200. Den Widerruf haben wir nicht gefahren.
+
+## Download-Link der PDF-Exporte nur mit öffentlicher Adresse (#6616, zu #6280)
+
+**Zweck:** `posts_export_pdf` und `posts_export_themed_pdf` geben neben dem PDF einen `download_url` zum Teilen zurück. Der Link muss von außen erreichbar sein. Auf Kundeninstanzen zeigte er bisher auf Loopback (`http://127.0.0.1:8015`), weil der Wert ohne Eintrag auf `CONTENT_API_BASE` zurückfiel. Das war ein toter Link.
+
+**Verhalten:** Kein Rückfall im Code. Ist `CONTENT_API_PUBLIC_BASE` leer oder fehlt der Eintrag, fehlt `download_url` in der Antwort. Das PDF kommt trotzdem, mit `include_base64=True` auch als Bytes. Abschließende `/` werden entfernt, die Abfrageparameter (`include_media`, `theme`) werden kodiert.
+
+**Konfiguration:**
+
+| Wert | Quelle | ohne Wert |
+|---|---|---|
+| `CONTENT_API_PUBLIC_BASE` | Am Hub `/etc/mcp-server/mcp-server.env`, Wert `https://content-api.arkturian.com`. Auf Kunden aus der Config-API (`soll/adressen.yaml`, mcp-gateway, abgeleitet wie `CONTENT_API_URL` der cloud-api, Config 3eba81e8 zu #6280), geschrieben von Bootstrap und Kundenlauf: `https://<portal>/svc/content`, im Kundennetz `http://<host_lan>/svc/content`. Der Portal-vhost leitet `/svc/content` an die content-api weiter | kein `download_url` |
+
+**Prüfen:** `tests/test_download_link_6616.py`. Live am Kern: `posts_export_pdf` liefert `download_url` mit `https://content-api.arkturian.com/…`. Auf einer Kundeninstanz steht `https://<portal>/svc/content/…` darin. Ist der Wert leer, fehlt das Feld.
+
+**Rückweg:** Revert. Die Zeile am Hub hat denselben Wert wie der alte Rückfall und bleibt deshalb harmlos.
+
+**Bekannte Grenzen:** Kunden, deren Bootstrap den Wert ausdrücklich auf Loopback gesetzt hat, behalten den toten Link, bis der Kundenlauf den Wert aus der Config neu schreibt. Ob `export.pdf` auf Kunden ohne Anmeldung abrufbar ist, prüft Cloud-release auf cerne (#6280).
 
 ## Rechte-Werkzeuge für den Rechte-Agenten der Instanz (#4809, Anlass #4765)
 

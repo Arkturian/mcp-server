@@ -114,7 +114,8 @@ CONTENT_API_BASE = os.getenv("CONTENT_API_BASE", "https://content-api.arkturian.
 # download_url der PDF-Exporte. #6616: kein Rueckfall auf CONTENT_API_BASE
 # (auf Kunden Loopback, also ein toter Link). Leer = die Instanz hat keine
 # oeffentliche content-Adresse, die Exporte liefern dann keinen download_url.
-# Auf Kunden kommt der Wert aus der Config (#6280), am Hub aus der Env-Datei.
+# Auf Kunden kommt der Wert aus der Config (https://<portal>/svc/content,
+# #6280), am Hub aus der Env-Datei.
 CONTENT_API_PUBLIC_BASE = os.getenv("CONTENT_API_PUBLIC_BASE", "").strip().rstrip("/")
 CONTENT_API_KEY = os.getenv("CONTENT_API_KEY", "").strip()
 

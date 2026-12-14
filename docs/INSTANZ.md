@@ -815,9 +815,9 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 
 | Wert | Quelle | ohne Wert |
 |---|---|---|
-| `CONTENT_API_PUBLIC_BASE` | Am Hub `/etc/mcp-server/mcp-server.env`, Wert `https://content-api.arkturian.com`. Auf Kunden aus der Config-API (`soll/adressen.yaml`, mcp-gateway, `{web: content, weg: selbst}`, #6280), geschrieben vom Kundenlauf | kein `download_url` |
+| `CONTENT_API_PUBLIC_BASE` | Am Hub `/etc/mcp-server/mcp-server.env`, Wert `https://content-api.arkturian.com`. Auf Kunden aus der Config-API (`soll/adressen.yaml`, mcp-gateway, abgeleitet wie `CONTENT_API_URL` der cloud-api, Config 3eba81e8 zu #6280), geschrieben von Bootstrap und Kundenlauf: `https://<portal>/svc/content`, im Kundennetz `http://<host_lan>/svc/content`. Der Portal-vhost leitet `/svc/content` an die content-api weiter | kein `download_url` |
 
-**Prüfen:** `tests/test_download_link_6616.py`. Live am Kern: `posts_export_pdf` liefert `download_url` mit `https://content-api.arkturian.com/…`. Auf einer Kundeninstanz mit content-Namen steht `https://<content-Name>/…` darin, ohne Namen fehlt das Feld.
+**Prüfen:** `tests/test_download_link_6616.py`. Live am Kern: `posts_export_pdf` liefert `download_url` mit `https://content-api.arkturian.com/…`. Auf einer Kundeninstanz steht `https://<portal>/svc/content/…` darin. Ist der Wert leer, fehlt das Feld.
 
 **Rückweg:** Revert. Die Zeile am Hub hat denselben Wert wie der alte Rückfall und bleibt deshalb harmlos.
 

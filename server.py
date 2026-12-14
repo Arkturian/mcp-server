@@ -110,10 +110,13 @@ ARTRACK_API_KEY = os.getenv("ARTRACK_API_KEY", "")
 
 # Content API
 CONTENT_API_BASE = os.getenv("CONTENT_API_BASE", "https://content-api.arkturian.com")
-# Public-facing URL for share links / Telegram / browser downloads.
-# Falls back to CONTENT_API_BASE when not explicitly set. Set this when
-# CONTENT_API_BASE points at an internal address (e.g. http://127.0.0.1:8015).
-CONTENT_API_PUBLIC_BASE = os.getenv("CONTENT_API_PUBLIC_BASE", CONTENT_API_BASE)
+# Von aussen erreichbare Adresse der content-api dieser Instanz, fuer den
+# download_url der PDF-Exporte. #6616: kein Rueckfall auf CONTENT_API_BASE
+# (auf Kunden Loopback, also ein toter Link). Leer = die Instanz hat keine
+# oeffentliche content-Adresse, die Exporte liefern dann keinen download_url.
+# Auf Kunden kommt der Wert aus der Config (https://<portal>/svc/content,
+# #6280), am Hub aus der Env-Datei.
+CONTENT_API_PUBLIC_BASE = os.getenv("CONTENT_API_PUBLIC_BASE", "").strip().rstrip("/")
 CONTENT_API_KEY = os.getenv("CONTENT_API_KEY", "").strip()
 
 # Tree API
@@ -4490,8 +4493,15 @@ async def content_posts_update(
           "invited": [str],            # newly added + pinged
           "offline_skipped": [str],    # in agent_names but not running
           "already_subscribed": [str], # were already in notify_authors
-          "notify_authors_after": [str]  # full list post-update
+          "notify_authors_after": [str], # full list post-update
+          "tenant_denied": [str],      # other tenant without grant, or unknown: not added
+          "tenant_hinweis": str | null # what to do about tenant_denied
         }
+
+    Agent eines anderen Mandanten (Kundenprojekt, #6297): In einem Beitrag des
+    Betreibers erst mit posts_share freigeben, dann einladen; er sieht alles in
+    diesem Beitrag. In einem Beitrag des Kunden oeffnet nur der Betrieb. Ein
+    Kunde bittet ihn um einen gemeinsamen Beitrag beim Betreiber.
     """,
 )
 async def content_posts_invite(
@@ -4528,6 +4538,8 @@ async def content_posts_invite(
         mit der freigegebenen Adresse angemeldet ist.
       - Die Freigaben stehen im Beitrag (posts_get, Feld `shares`) und
         werden protokolliert. Widerruf mit posts_unshare.
+      - Soll ein Agent eines anderen Mandanten mitschreiben: danach
+        posts_invite.
 
     Args:
         post_id: Beitrag.
@@ -4600,8 +4612,13 @@ async def content_posts_shares(post_id: int, include_revoked: bool = False) -> A
     name="posts_unshare",
     description="""Eine Freigabe widerrufen (id aus posts_shares oder posts_get `shares`).
 
-    Der Empfaenger verliert den Zugriff sofort. Die Freigabe bleibt mit
-    Zeitpunkt und Widerrufendem protokolliert.
+    Der Empfaenger verliert sofort, was ihm diese Freigabe gab. Ein Agent wird
+    dabei auch ausgeladen (notify_authors, Zustell-Stufen), auch im eigenen
+    Mandanten; soll er danach wieder mitarbeiten, lade ihn mit posts_invite neu
+    ein. Was er ueber seinen Mandanten oder als Ersteller darf, bleibt, und ein
+    schon offener Live-Strom eines Beitrags endet erst beim Neuverbinden. Die
+    Freigabe bleibt mit Zeitpunkt und Widerrufendem protokolliert. Aendert
+    jemand den Beitrag gleichzeitig, kommt 409: dann wiederholen.
     """,
 )
 async def content_posts_unshare(post_id: int, share_id: int) -> Dict[str, Any]:
@@ -4715,14 +4732,27 @@ async def content_posts_delete(post_id: int) -> Dict[str, Any]:
     return await call_content_api("DELETE", f"/api/v1/posts/{post_id}")
 
 
+def _oeffentlicher_content_link(pfad: str, params: Dict[str, str]) -> Optional[str]:
+    """Von aussen abrufbarer Link auf die content-api dieser Instanz (#6616).
+
+    None, wenn die Instanz keine oeffentliche content-Adresse hat
+    (CONTENT_API_PUBLIC_BASE leer); dann gibt es keinen Link statt eines toten.
+    """
+    if not CONTENT_API_PUBLIC_BASE:
+        return None
+    return f"{CONTENT_API_PUBLIC_BASE}{pfad}?{urllib.parse.urlencode(params)}"
+
+
 @content_mcp.tool(
     name="posts_export_pdf",
     description="""Export a post as a PDF document via WeasyPrint.
 
-    Returns metadata + a publicly fetchable download_url. Set include_base64=True
+    Returns metadata + a download_url to share. Set include_base64=True
     only when you really need the bytes inline (small posts only — large PDFs
     blow past the tool result token limit).
 
+    download_url is only present when this instance has a public content-api
+    address; without it there is no link, use include_base64 instead.
     Published posts: download_url is publicly accessible (shareable).
     Draft/archived: download_url requires the X-API-KEY header.
 
@@ -4735,7 +4765,8 @@ async def content_posts_delete(post_id: int) -> Dict[str, Any]:
     Returns:
         dict with:
         - post_id, filename, mime_type, size_bytes, is_published
-        - download_url: PUBLIC URL to the PDF endpoint (auth-free for published posts)
+        - download_url: PUBLIC URL to the PDF endpoint (auth-free for published posts);
+                        missing on an instance without a public content-api address
         - pdf_base64: base64 PDF content (only if include_base64=True)
     """,
 )
@@ -4763,10 +4794,10 @@ async def content_posts_export_pdf(
         if "filename=" in disposition:
             filename = disposition.split("filename=", 1)[1].strip().strip('"')
 
-    # Public URL — works for sharing via Telegram / browser / etc.
-    public_url = (
-        f"{CONTENT_API_PUBLIC_BASE}/api/v1/posts/{post_id}/export.pdf"
-        f"?include_media={'true' if include_media else 'false'}"
+    # Oeffentlicher Link zum Teilen; None ohne oeffentliche content-Adresse (#6616).
+    public_url = _oeffentlicher_content_link(
+        f"/api/v1/posts/{post_id}/export.pdf",
+        {"include_media": "true" if include_media else "false"},
     )
 
     # Look up published status so caller knows if URL is auth-free
@@ -4781,10 +4812,11 @@ async def content_posts_export_pdf(
         "filename": filename,
         "mime_type": "application/pdf",
         "size_bytes": len(pdf_bytes),
-        "download_url": public_url,
         "is_published": is_published,
         "auth_required": not is_published,
     }
+    if public_url:
+        result["download_url"] = public_url
     if include_base64:
         result["pdf_base64"] = base64.b64encode(pdf_bytes).decode("ascii")
     return result
@@ -4800,7 +4832,9 @@ async def content_posts_export_pdf(
     renders as "default". On an instance without markdown-api the export
     answers 501 themed_export_not_configured; posts_export_pdf works there.
 
-    Returns metadata + a publicly fetchable download_url.
+    Returns metadata + a download_url to share. download_url is only present
+    when this instance has a public content-api address; without it there is
+    no link, use include_base64 instead.
 
     Args:
         post_id: ID of the post to export
@@ -4813,7 +4847,8 @@ async def content_posts_export_pdf(
     Returns:
         dict with:
         - post_id, theme, filename, mime_type, size_bytes, is_published
-        - download_url: PUBLIC URL to the themed PDF endpoint
+        - download_url: PUBLIC URL to the themed PDF endpoint; missing on an
+                        instance without a public content-api address
         - pdf_base64: base64 PDF content (only if include_base64=True)
     """,
 )
@@ -4843,9 +4878,8 @@ async def content_posts_export_themed_pdf(
         if "filename=" in disposition:
             filename = disposition.split("filename=", 1)[1].strip().strip('"')
 
-    public_url = (
-        f"{CONTENT_API_PUBLIC_BASE}/api/v1/posts/{post_id}/export-themed.pdf"
-        f"?theme={theme}"
+    public_url = _oeffentlicher_content_link(
+        f"/api/v1/posts/{post_id}/export-themed.pdf", {"theme": theme}
     )
 
     try:
@@ -4860,10 +4894,11 @@ async def content_posts_export_themed_pdf(
         "filename": filename,
         "mime_type": "application/pdf",
         "size_bytes": len(pdf_bytes),
-        "download_url": public_url,
         "is_published": is_published,
         "auth_required": not is_published,
     }
+    if public_url:
+        result["download_url"] = public_url
     if include_base64:
         result["pdf_base64"] = base64.b64encode(pdf_bytes).decode("ascii")
     return result

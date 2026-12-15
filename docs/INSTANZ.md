@@ -845,7 +845,21 @@ Eine KI-Analyse im Storage kostet Geld. Die storage-api lehnt bei eingeschränkt
 
 **Rückweg:** Revert. Die Zeile am Hub hat denselben Wert wie der alte Rückfall und bleibt deshalb harmlos.
 
-**Bekannte Grenzen:** Kunden, deren Bootstrap den Wert ausdrücklich auf Loopback gesetzt hat, behalten den toten Link, bis der Kundenlauf den Wert aus der Config neu schreibt. Ob `export.pdf` auf Kunden ohne Anmeldung abrufbar ist, prüft Cloud-release auf cerne (#6280).
+**Bekannte Grenzen:** Kunden, deren Bootstrap den Wert ausdrücklich auf Loopback gesetzt hat, behalten den toten Link, bis der Kundenlauf den Wert aus der Config neu schreibt.
+
+### Wer den Link öffnen kann: `auth_required` (#6280)
+
+**Zweck:** Die content-api gibt einen Export ohne Anmeldung nur heraus, wenn der Beitrag auf dieser Instanz anonym lesbar ist. Bei geschlossenem anonymen Lesen (Vorgabe am Kern und auf Kunden) ist das meist nur `visibility='public'`. Ein veröffentlichter Beitrag allein reicht nicht: Auf cerne gab Beitrag 53, am Kern Beitrag 7286 anonym 401. Bis #6280 setzte das Gateway `auth_required = not is_published`, und die Beschreibungen nannten veröffentlichte Beiträge „öffentlich abrufbar“. Ein Agent hätte also einen Link verschickt, der beim Empfänger 401 gibt.
+
+**Verhalten:** `auth_required` kommt aus dem Kopf `X-Anonym-Lesbar` der Exportantwort der content-api (`true` heißt: ohne Anmeldung abrufbar). Fehlt der Kopf, etwa bei einer älteren content-api, ist `auth_required` `true`. Die Beschreibungen beider Werkzeuge sagen: Bei `auth_required: true` öffnen den Link nur Menschen, die an der Instanz angemeldet sind und den Beitrag lesen dürfen. Für Empfänger außerhalb kommt das PDF privat in den Storage, verschickt wird ein Link aus `assets_share_link`.
+
+**Abhängigkeit:** content-api ab dem Stand mit dem Kopf (#6280). Die Reihenfolge der Auslieferung ist frei, weil ohne Kopf die vorsichtige Antwort gilt.
+
+**Prüfen:** `tests/test_auth_required_6280.py`. Live am Kern: `posts_export_pdf(5190)` (public) liefert `auth_required: false`, `posts_export_pdf(7286)` (veröffentlicht, ohne visibility) `auth_required: true`. Der `download_url` von 5190 gibt ohne Anmeldung 200, der von 7286 401.
+
+**Rückweg:** Revert. Danach gilt wieder `not is_published`, also die alte, zu optimistische Aussage.
+
+**Bekannte Grenzen:** Ob veröffentlichte Beiträge auf Kunden ohne Anmeldung abrufbar sein sollen, ist eine Entscheidung über die Sichtbarkeit und nicht Teil von #6280.
 
 ## Rechte-Werkzeuge für den Rechte-Agenten der Instanz (#4809, Anlass #4765)
 

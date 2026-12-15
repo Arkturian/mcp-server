@@ -4743,18 +4743,34 @@ def _oeffentlicher_content_link(pfad: str, params: Dict[str, str]) -> Optional[s
     return f"{CONTENT_API_PUBLIC_BASE}{pfad}?{urllib.parse.urlencode(params)}"
 
 
+def _export_braucht_anmeldung(response: Any) -> bool:
+    """Braucht der download_url eine Anmeldung? (#6280)
+
+    Die content-api sagt es im Kopf `X-Anonym-Lesbar` ihrer Exportrouten, aus
+    derselben Entscheidung, die ihr Tor trifft (anonym lesbar auf dieser
+    Instanz). "veroeffentlicht" reicht dafuer nicht: Bei geschlossenem
+    anonymen Lesen gibt auch ein veroeffentlichter Beitrag anonym 401. Fehlt
+    der Kopf (aeltere content-api), gilt die vorsichtige Antwort: ja.
+    """
+    return (response.headers.get("x-anonym-lesbar") or "").strip().lower() != "true"
+
+
 @content_mcp.tool(
     name="posts_export_pdf",
     description="""Export a post as a PDF document via WeasyPrint.
 
-    Returns metadata + a download_url to share. Set include_base64=True
+    Returns metadata + a download_url. Set include_base64=True
     only when you really need the bytes inline (small posts only — large PDFs
     blow past the tool result token limit).
 
     download_url is only present when this instance has a public content-api
     address; without it there is no link, use include_base64 instead.
-    Published posts: download_url is publicly accessible (shareable).
-    Draft/archived: download_url requires the X-API-KEY header.
+    auth_required says whether download_url needs a login at this instance.
+    It is false only for posts anyone may read without login here (usually
+    visibility "public"); a published post alone is not enough. With
+    auth_required true the link works only for people logged in at this
+    instance who may read the post. For recipients outside: upload the PDF
+    to the Storage (keep it private) and send an assets_share_link link.
 
     Args:
         post_id: ID of the post to export
@@ -4765,8 +4781,9 @@ def _oeffentlicher_content_link(pfad: str, params: Dict[str, str]) -> Optional[s
     Returns:
         dict with:
         - post_id, filename, mime_type, size_bytes, is_published
-        - download_url: PUBLIC URL to the PDF endpoint (auth-free for published posts);
-                        missing on an instance without a public content-api address
+        - auth_required: download_url needs a login at this instance
+        - download_url: URL of the PDF endpoint at this instance's public
+                        content-api address; missing on an instance without one
         - pdf_base64: base64 PDF content (only if include_base64=True)
     """,
 )
@@ -4789,6 +4806,7 @@ async def content_posts_export_pdf(
                 f"Upstream {response.status_code} from GET {internal_url}: {response.text[:200]}"
             )
         pdf_bytes = response.content
+        auth_required = _export_braucht_anmeldung(response)
         disposition = response.headers.get("content-disposition", "")
         filename = f"post-{post_id}.pdf"
         if "filename=" in disposition:
@@ -4800,7 +4818,8 @@ async def content_posts_export_pdf(
         {"include_media": "true" if include_media else "false"},
     )
 
-    # Look up published status so caller knows if URL is auth-free
+    # Status fuer is_published; ob der Link ohne Anmeldung geht, sagt
+    # auth_required aus dem Kopf der content-api (#6280).
     try:
         post_meta = await call_content_api("GET", f"/api/v1/posts/{post_id}")
         is_published = post_meta.get("status") == "published"
@@ -4813,7 +4832,7 @@ async def content_posts_export_pdf(
         "mime_type": "application/pdf",
         "size_bytes": len(pdf_bytes),
         "is_published": is_published,
-        "auth_required": not is_published,
+        "auth_required": auth_required,
     }
     if public_url:
         result["download_url"] = public_url
@@ -4832,9 +4851,15 @@ async def content_posts_export_pdf(
     renders as "default". On an instance without markdown-api the export
     answers 501 themed_export_not_configured; posts_export_pdf works there.
 
-    Returns metadata + a download_url to share. download_url is only present
-    when this instance has a public content-api address; without it there is
-    no link, use include_base64 instead.
+    Returns metadata + a download_url. download_url is only present when this
+    instance has a public content-api address; without it there is no link,
+    use include_base64 instead.
+    auth_required says whether download_url needs a login at this instance.
+    It is false only for posts anyone may read without login here (usually
+    visibility "public"); a published post alone is not enough. With
+    auth_required true the link works only for people logged in at this
+    instance who may read the post. For recipients outside: upload the PDF
+    to the Storage (keep it private) and send an assets_share_link link.
 
     Args:
         post_id: ID of the post to export
@@ -4847,8 +4872,10 @@ async def content_posts_export_pdf(
     Returns:
         dict with:
         - post_id, theme, filename, mime_type, size_bytes, is_published
-        - download_url: PUBLIC URL to the themed PDF endpoint; missing on an
-                        instance without a public content-api address
+        - auth_required: download_url needs a login at this instance
+        - download_url: URL of the themed PDF endpoint at this instance's
+                        public content-api address; missing on an instance
+                        without one
         - pdf_base64: base64 PDF content (only if include_base64=True)
     """,
 )
@@ -4873,6 +4900,7 @@ async def content_posts_export_themed_pdf(
                 f"Upstream {response.status_code}: {response.text[:200]}"
             )
         pdf_bytes = response.content
+        auth_required = _export_braucht_anmeldung(response)
         disposition = response.headers.get("content-disposition", "")
         filename = f"post-{post_id}-{theme}.pdf"
         if "filename=" in disposition:
@@ -4895,7 +4923,7 @@ async def content_posts_export_themed_pdf(
         "mime_type": "application/pdf",
         "size_bytes": len(pdf_bytes),
         "is_published": is_published,
-        "auth_required": not is_published,
+        "auth_required": auth_required,
     }
     if public_url:
         result["download_url"] = public_url

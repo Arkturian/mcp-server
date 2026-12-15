@@ -2,8 +2,9 @@
 
 Storage, cloud-api, LLM-TIME und die auth-api sind Attrappen. Der Aufrufer wird wie in der Middleware ueber die
 Kontextvariablen aus auth.py gesetzt. Belegt: encrypted=False wird fuer private Agenten zu encrypted=true (drei
-Werkzeuge), CHUNK:, assets_upload_chunked, assets_fetch und assets_register_reference lehnen ab, der Rueckfall in
-call_storage_upload, llmtime aus, offene Agenten unveraendert, Claim und Live-Abfrage der auth-api.
+Werkzeuge), CHUNK:, assets_upload_chunked und assets_fetch lehnen ab, eine Referenz geht mit dem Scope des Agenten an
+die storage-api, die entscheidet (7281/N5), der Rueckfall in call_storage_upload, llmtime aus, offene Agenten
+unveraendert, Claim und Live-Abfrage der auth-api.
 """
 import asyncio
 import base64
@@ -50,10 +51,13 @@ def welt(monkeypatch, tmp_path):
 
     def _handler(request):
         w["http"].append(request)
+        if w.get("antwort"):
+            return w["antwort"]
         verschl = b'name="encrypted"\r\n\r\ntrue' in request.content
         return httpx.Response(200, json={"id": 55, "encrypted": verschl, "is_public": False})
 
     echt = httpx.AsyncClient
+    w["echtes_fetch_json"] = server._fetch_json
     monkeypatch.setattr(server, "_fetch_json", _fake_json)
     monkeypatch.setattr(server.httpx, "AsyncClient", lambda **kw: echt(transport=httpx.MockTransport(_handler), **kw))
     monkeypatch.setattr(server, "_upload_pfad_erlaubt", lambda p: p)
@@ -121,13 +125,51 @@ def test_ticket_ueber_assets_upload_privat_verschluesselt(welt):
     lambda s: s.storage_assets_upload_chunked(upload_id="u1", index=0, total_chunks=2, filename="a.png",
                                               chunk_base64=base64.b64encode(PNG).decode()),
     lambda s: s.storage_assets_fetch(url="https://example.test/a.png"),
-    lambda s: s.storage_assets_register_reference(path="/srv/ablage/a.png"),
 ])
 def test_wege_ohne_verschluesselung_lehnen_ab(welt, aufruf):
     welt["als"](PRIVAT)
     with pytest.raises(ValueError, match="privat_konto_unverschluesselt"):
         _ausfuehren(aufruf(welt["server"]))
     assert welt["http"] == [] and welt["json"] == []                # nichts ging an den Storage
+
+
+# -- Referenzen: die storage-api entscheidet (7281/N5, Freigabe Alex Runde 2456) --------------------------------
+
+VIDEO = "/srv/opencloud-views/kunde-web/intro.mp4"
+
+
+@pytest.mark.parametrize("claim", [False, True])
+def test_referenz_eines_privaten_agenten_geht_mit_seinem_scope_an_den_storage(welt, claim):
+    """Ohne den Scope erkennt die storage-api den privaten Inhaber nicht und liesse jede Datei durch."""
+    welt["als"](PRIVAT, claim)
+    _ausfuehren(welt["server"].storage_assets_register_reference(path=VIDEO))
+    (methode, url, kw), = welt["json"]
+    assert methode == "POST" and url.endswith("/storage/upload") and welt["http"] == []
+    assert kw["form"] == {"storage_mode": "reference", "reference_path": VIDEO, "original_filename": "intro.mp4",
+                          "is_public": "false", "ai_mode": "none", "reuse_existing": "false", "private": "true",
+                          "grant_scope": f"cloud-session:{PRIVAT}"}
+
+
+def test_referenz_eines_privaten_aufrufers_ohne_scope_bleibt_gesperrt(welt):
+    import auth
+    welt["als"]("", True)
+    t = auth._current_is_agent.set(False)
+    try:
+        with pytest.raises(ValueError, match="privat_konto_unverschluesselt"):
+            _ausfuehren(welt["server"].storage_assets_register_reference(path=VIDEO))
+    finally:
+        auth._current_is_agent.reset(t)
+    assert welt["json"] == [] and welt["http"] == []
+
+
+def test_ablehnung_der_storage_api_kommt_im_wortlaut_an(welt, monkeypatch):
+    """Alles ausser einem Video aus „Webseiten-Medien“ lehnt die storage-api mit 422 ab; der Code steht in der Meldung."""
+    welt["als"](PRIVAT)
+    welt["antwort"] = httpx.Response(422, json={"detail": {"error": "nope", "code": "privat_konto_unverschluesselt"}})
+    monkeypatch.setattr(welt["server"], "_fetch_json", welt["echtes_fetch_json"])
+    with pytest.raises(RuntimeError, match="Upstream 422 .*privat_konto_unverschluesselt"):
+        _ausfuehren(welt["server"].storage_assets_register_reference(path="/srv/opencloud-views/kunde/vertrag.pdf"))
+    assert len(_uploads(welt)) == 1
 
 
 def test_rueckfall_in_call_storage_upload(welt):

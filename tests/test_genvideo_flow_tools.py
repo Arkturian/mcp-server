@@ -29,6 +29,12 @@ class GenvideoFlowTests(unittest.TestCase):
                                                  "aspect_ratio": "portrait", "start_image": "4711"})
         self.assertEqual(c.kwargs["headers"]["X-Agent-Name"], "Bauleiter")
 
+    def test_video_bearbeiten_geht_in_den_rumpf(self):
+        c = self._lauf(server.ai_genvideo_flow, "Studiolicht", confirm_api_billing=True, reference_video=4711,
+                       video_end_s=5, resolution="360p")
+        self.assertEqual(c.kwargs["json_body"], {"prompt": "Studiolicht", "confirm_api_billing": True,
+                                                 "resolution": "360p", "reference_video": "4711", "video_end_s": 5})
+
     def test_ohne_freigabe_geht_false_mit(self):
         c = self._lauf(server.ai_genvideo_flow, "x")
         self.assertIs(c.kwargs["json_body"]["confirm_api_billing"], False)

@@ -8371,15 +8371,27 @@ async def ai_genimage(
     danach genvideo_flow_status(job_id) abfragen (meist 60-180 s). Fertige
     Clips legt api-ai im Storage ab (storage_url), Google-Links verfallen.
 
-    Modelle (Credits je Clip mit Ultra): veo-3.1-fast (10, Vorgabe),
-    veo-3.1-quality (100, nur 8 s), veo-3.1-lite (5), omni-flash,
-    omni-flash-1.2 (3-15 s, 3 Credits/s).
+    Modelle (Credits je Clip mit Ultra): veo-3.1-lite (5), omni-flash-1.2
+    (3-15 s, 720p 3 Credits/s, 360p 1 Credit/s, über 10 s doppelt).
+    veo-3.1-fast (Vorgabe) läuft seit 05.12.2026 als veo-3.1-lite,
+    veo-3.1-quality und omni-flash als omni-flash-1.2.
     duration: Veo 4/6/8 · aspect_ratio: landscape | portrait
     start_image / end_image: Storage-ID oder https-Adresse (Bild-zu-Video).
+    reference_video: vorhandenes Video bearbeiten (Video-zu-Video), MP4 bis
+    100 MB als Storage-ID oder https-Adresse. Private Dateien nur über die
+    url aus assets_download. Im prompt steht, was sich ändern soll. Nur mit
+    omni-flash-1.2 (dann Vorgabe), ohne duration, start_image und end_image.
+    Ausschnitt mit video_start_s / video_end_s in Sekunden, mindestens 3 s,
+    innerhalb der ersten 15 s; über 10 s scheitert es meist. Das Modell zeichnet jedes
+    Bild neu, exakt gleiche Formen gibt es nicht.
+    ACHTUNG: Es geht immer der ganze Film zu useapi.net und Google und bleibt
+    dort liegen. Start und Ende begrenzen nur die Bearbeitung, private nur die
+    Ablage des Ergebnisses. Fremdes oder vertrauliches Material nur mit
+    Zustimmung des Eigentümers; wer weniger weitergeben darf, schneidet vorher.
     max_credits: bricht vorher ab, wenn die Schätzung höher liegt.
     private: true = Clips vertraulich im Storage ablegen (anonym 403), an
     dich gebunden (lesen über assets_download). Vorgabe false = öffentlich.
-    Referenzbilder gehen in jedem Fall zu useapi.net und Google.
+    Vorlagen gehen in jedem Fall zu useapi.net und Google.
     """,
 )
 async def ai_genvideo_flow(
@@ -8395,6 +8407,9 @@ async def ai_genvideo_flow(
     max_credits: Optional[int] = None,
     link_id: Optional[str] = None,
     private: bool = False,
+    reference_video: Optional[str] = None,
+    video_start_s: Optional[float] = None,
+    video_end_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Google-Flow-Video abgeben (api-ai ebfe8ec, private seit 7832521)."""
     body: Dict[str, Any] = {"prompt": prompt, "confirm_api_billing": bool(confirm_api_billing)}
@@ -8402,9 +8417,11 @@ async def ai_genvideo_flow(
         body["private"] = True
     for key, value in (("model", model), ("aspect_ratio", aspect_ratio), ("duration", duration),
                        ("count", count), ("resolution", resolution), ("start_image", start_image),
-                       ("end_image", end_image), ("max_credits", max_credits), ("link_id", link_id)):
+                       ("end_image", end_image), ("max_credits", max_credits), ("link_id", link_id),
+                       ("reference_video", reference_video), ("video_start_s", video_start_s),
+                       ("video_end_s", video_end_s)):
         if value not in (None, ""):
-            body[key] = str(value) if key in ("start_image", "end_image") else value
+            body[key] = str(value) if key in ("start_image", "end_image", "reference_video") else value
     return await call_ai_api("POST", "/ai/genvideo/flow", json_body=body)
 
 

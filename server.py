@@ -14560,6 +14560,9 @@ async def cloud_profilbild_setzen(session_name: str, storage_id: int | None) -> 
         "codex_laufart (str: knoten | tmux | app-server; how a Codex agent runs, default knoten = the value of "
         "its node; effective at the next start, with neu_starten=true a running agent restarts now; 422 "
         "laufart_nicht_moeglich where the App-Server is not possible). "
+        "claude_laufart (str, knoten | tmux | stream-json) sets how a Claude agent runs at its next start. "
+        "knoten restores the node default. For Claude, omit neu_starten and use session_restart separately "
+        "when the agent is idle. Both settings return the previous and new value and laufart_wirkt. "
         "Changing another agent needs its owner, an admin, or sessions:manage within the same tenant. "
         "model/effort only: with sessions:config:model_effort you may change agents of your own "
         "tenant directly; without it the call answers 202 'freigabe_angefragt' and the owner gets "
@@ -14581,8 +14584,9 @@ async def cloud_session_config(
     pinned_resume_session_id: str | None = None,
     codex_laufart: str | None = None,
     neu_starten: bool | None = None,
+    claude_laufart: str | None = None,
 ) -> Dict[str, Any]:
-    if neu_starten and codex_laufart is None:
+    if neu_starten and (codex_laufart is None or claude_laufart is not None):
         # #4421: neu_starten gilt nur fuer den Wechsel der Laufart. Als `restart` an cloud-api wuerde es auch einen
         # Modellwechsel mit Neustart ausloesen.
         return {"error": "neu_starten_nur_mit_codex_laufart", "name": session_name}
@@ -14610,6 +14614,9 @@ async def cloud_session_config(
         # auf einer cloud-api vor #3786, die ihn nicht selbst leert.
         body["pinned_resume_session_id"] = pinned_resume_session_id
         body["pinned_resume_tag"] = ""
+    if claude_laufart is not None:
+        # #5883: Wert, Agent, Rechte und Laufart-Hindernis prüft die cloud-api. Neustart gesondert.
+        body["claude_laufart"] = claude_laufart
     if codex_laufart is not None:
         # #4421 Stufe 2: cloud-api prueft Wert, Agent (nur Codex) und Knoten (422) und nennt `laufart_wirkt`.
         body["codex_laufart"] = codex_laufart

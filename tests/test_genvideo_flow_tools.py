@@ -49,6 +49,18 @@ class GenvideoFlowTests(unittest.TestCase):
         self.assertEqual(self._werkzeug().kwargs["json_body"],
                          {"prompt": "Studiolicht", "confirm_api_billing": True})      # ohne Quelle wie bisher
 
+    def test_ungueltige_quellen_erreichen_die_api_nie(self):
+        """ReviewCodex 32904: Der Text "null" fiel still weg, true und false wurden zu den Dateien 1 und 0."""
+        faelle = [{"reference_video": w} for w in ("null", " null ", None, True, False, 4.5, [4711], {"id": 1})]
+        faelle += [{feld: w} for feld in ("start_image", "end_image") for w in (True, False, 4.5, [4711])]
+        for fall in faelle:
+            for mehr in ({}, {"video_start_s": 0}):
+                with self.subTest(fall=fall, mehr=mehr), patch.object(server, "_fetch_json", new=AsyncMock()) as f:
+                    with self.assertRaises(Exception):
+                        asyncio.run(server.ai_mcp.call_tool(
+                            "genvideo_flow", {"prompt": "x", "confirm_api_billing": True, **fall, **mehr}))
+                    f.assert_not_called()
+
     def test_storage_id_als_zahl_und_als_text(self):
         for wert in (4711, "4711"):
             c = self._werkzeug(reference_video=wert)

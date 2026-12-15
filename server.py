@@ -32,7 +32,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 import aufgaben_uebergang
 from agent_identity_header import set_agent_name
@@ -8402,12 +8402,13 @@ async def ai_genvideo_flow(
     duration: Optional[int] = None,
     count: Optional[int] = None,
     resolution: Optional[str] = None,
-    start_image: Optional[Union[str, int]] = None,
-    end_image: Optional[Union[str, int]] = None,
+    start_image: Optional[Union[StrictStr, StrictInt]] = None,
+    end_image: Optional[Union[StrictStr, StrictInt]] = None,
     max_credits: Optional[int] = None,
     link_id: Optional[str] = None,
     private: bool = False,
-    reference_video: Optional[Union[str, int]] = None,
+    # Bewusst nicht Optional: FastMCP macht aus dem Text "null" ein None. Weglassen geht, ausdruecklich null nicht.
+    reference_video: Union[StrictStr, StrictInt] = None,  # type: ignore[assignment]
     video_start_s: Optional[float] = None,
     video_end_s: Optional[float] = None,
 ) -> Dict[str, Any]:

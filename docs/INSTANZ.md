@@ -1028,3 +1028,12 @@ Filterliste oder mit 403/409 von comm-api.
 **Prüfen:** `tests/test_agentos_jwt_3161.py` prüft das Modul byte-gleich (sha256 `c5efe8a2…`, Version 1.1.1) und am echten Middleware-Pfad: eine beendete Anmeldung gibt 401 `sid_revoked`, eine laufende 200, ohne Widerrufsstand 503, und ein Stand von 1.0.x holt die Abmeldungen davor.
 
 **Rückweg:** Revert und Release, keine Daten. Danach gelten Tokens mit `sid` wieder bis `exp`.
+
+### Zeitplan im Projektstand (#6763)
+
+`projekt_stand` übernimmt in beiden Ansichten die optionalen Werte `soll_beginn`, `soll_ende` und
+`verzug_h` der project-api. Zum Projekt kommen `zeitplan_fassung`, `zeitplan_grund` und
+`vorheriges_ende`, zum Paket `kritisch` und `puffer_h`. Null Stunden und `false` bleiben erhalten.
+Fehlende oder leere Zeitplanfelder entfallen. Die Einstellung liegt in der project-api.
+Der Vertragstest ist `test_projekt_stand_zeitplan` in `tests/test_projekt_tools.py`.
+Für den Rückweg den Adapter-Commit zurücknehmen und mit dem normalen Release ausrollen.

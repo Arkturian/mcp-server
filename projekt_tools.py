@@ -402,7 +402,8 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
     @mcp.tool(
         name="projekt_stand",
         description="""Stand eines Projekts auf einen Blick: Phase, Pakete mit Zuständigen und Phase
-        (wartet, bereit, aktiv, blockiert, tor, fertig), Analyse (Antworten je Gesprächspartner),
+        (wartet, bereit, aktiv, blockiert, tor, fertig), bei aktivem Zeitplan Soll-Beginn und Soll-Ende,
+        Verzug und Puffer in Stunden, kritischer Pfad, Analyse (Antworten je Gesprächspartner),
         Befund, Abstimmung über den Plan, die letzten Fragen der Projektleitung an Alex und die
         letzten Einträge ihres Logbuchs. Unter `projektleitung` stehen auch `art` (zustandslos oder agent),
         `anbieter`, `modell` und `aufwand` (leer: Vorgabe).
@@ -419,10 +420,15 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
             "vorgabe_id": vorgabe_id, "titel": v.get("titel"), "projekt_post_id": post,
             "phase": leitung.get("phase") or v.get("phase"),
             "deliverable": graph.get("deliverable"),
-            "pakete": [{k: a.get(k) for k in ("plan", "titel", "agent", "phase", "status", "tor", "schluessel",
-                                              "angenommen", "wartet_auf", "wartet_was", "wofuer", "lieferung",
-                                              "folgearbeit", "nachweis", "vorrang")}
-                       for a in graph.get("aufgaben", [])],
+            **{k: graph[k] for k in ("soll_beginn", "soll_ende", "verzug_h", "zeitplan_fassung",
+                                     "zeitplan_grund", "vorheriges_ende") if graph.get(k) is not None},
+            "pakete": [{
+                **{k: a.get(k) for k in ("plan", "titel", "agent", "phase", "status", "tor", "schluessel",
+                                         "angenommen", "wartet_auf", "wartet_was", "wofuer", "lieferung",
+                                         "folgearbeit", "nachweis", "vorrang")},
+                **{k: a[k] for k in ("soll_beginn", "soll_ende", "verzug_h", "kritisch", "puffer_h")
+                   if a.get(k) is not None},
+            } for a in graph.get("aufgaben", [])],
             "phasen": leitung.get("phasen") if voll else _phasen_kurz(leitung.get("phasen")),
             "projektleitung": {"modus": leitung.get("modus"), "gehirn": leitung.get("gehirn"),
                                **_leitungsart(v.get("leitung"), leitung.get("gehirn")),

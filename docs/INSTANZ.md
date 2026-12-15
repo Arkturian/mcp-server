@@ -24,8 +24,11 @@ prüft Werkzeug, Antwort und Fehler ohne Konto. Nach dem Deploy muss das Schema 
 Gateway das optionale Feld enthalten. Offene Verbindungen können noch das alte Schema zeigen.
 
 **Rückweg.** Vor einem Revert des Gateway-Commits je Pilot `tmux` setzen, getrennt neu starten und
-Laufart sowie Health prüfen. Die Registry bleibt erhalten. Der Rückweg dieses Schritts wurde am
-Kern noch nicht geprobt.
+Laufart sowie Health prüfen. Die Registry bleibt erhalten. Zuletzt am Gateway geprobt am 15.12.2026.
+[Zurück auf 80b67e5](https://github.com/Arkturian/mcp-server/actions/runs/49507773510) mit grüner Health um 09:28:11Z,
+[wieder vor auf c6a3960](https://github.com/Arkturian/mcp-server/actions/runs/49508016492) mit grüner Health um 09:29:19Z.
+Anschließend lieferte eine neue Verbindung 76 Werkzeuge für `cloud` und das optionale Feld `claude_laufart`.
+Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-api zu belegen.
 
 ## Paketfassungen festgelegt (#5140)
 

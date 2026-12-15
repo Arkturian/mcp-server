@@ -197,6 +197,21 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[-1], ("PUT", "/api/v1/vorgaben/21/leitung", {"json_body": {
             "modus": "an", "modell": "", "aufwand": "", "intelligenz": "normal"}}))
 
+    async def test_projekt_stand_zeitplan(self):
+        self.antworten[("GET", "/api/v1/vorgaben/21")] = {"projekt_post_id": 6509}
+        pfad = "/api/v1/projekt/projekte/6509"
+        self.antworten[("GET", pfad + "/leitung")] = {}
+        termine = {"soll_beginn": "2026-12-15T10:00:00Z", "soll_ende": "2026-12-15T13:00:00Z", "verzug_h": 0}
+        paket = {**termine, "verzug_h": 1.5, "kritisch": False, "puffer_h": 2}
+        projekt = {**termine, "zeitplan_fassung": 2, "zeitplan_grund": "Neue Abhängigkeit",
+                   "vorheriges_ende": "2026-12-15T12:00:00Z"}
+        self.antworten[("GET", pfad)] = {**projekt, "aufgaben": [{"plan": "I1", **paket, "intern": "privat"}]}
+        for voll in (False, True):
+            stand = await self.mcp._tool_manager.call_tool("projekt_stand", {"vorgabe_id": 21, "voll": voll})
+            self.assertEqual({k: stand[k] for k in projekt}, projekt)
+            self.assertEqual({k: stand["pakete"][0][k] for k in paket}, paket)
+            self.assertNotIn("intern", stand["pakete"][0])
+
     async def test_projekt_stand_nennt_art_und_anbieter(self):
         self.antworten[("GET", "/api/v1/vorgaben/21")] = {
             "titel": "T", "projekt_post_id": 6509,

@@ -6,6 +6,27 @@ Muster: `docs/INSTANZ.md` der project-api und der Config-API.
 **Stand:** Bisher beschreibt das Dokument nur die Mandanten-Schranke (#4378). Die übrigen Teile des Gateways (Rechte,
 Durchreichen, Werkzeuge der einzelnen Server) kommen nach und nach dazu.
 
+## Claude-Laufart einstellen (#5883)
+
+Das Werkzeug `session_config` des Cloud-Gateways reicht das optionale Feld `claude_laufart` über
+`PATCH /api/sessions/{name}/config` an die cloud-api weiter. Der Wert je Agent liegt in der Registry.
+`knoten` übernimmt die Vorgabe aus der Config-API, `tmux` und `stream-json` wählen den Weg ausdrücklich.
+Das Gateway braucht keine neue Einstellung. Voraussetzung ist die cloud-api mit dem Feld aus #5883.
+
+Der Aufruf meldet `claude_laufart.alt`, `claude_laufart.neu` und `laufart_wirkt`. Die cloud-api prüft
+Berechtigung und Ziel. Bei 403 oder 422 den zurückgegebenen Grund beachten. Fehlen die Antwortfelder,
+vor einem Neustart die Fassung der cloud-api prüfen. `neu_starten=true` ist weiterhin Codex vorbehalten.
+Bei Claude wirkt das Feld erst beim nächsten Start. Im Pilot nach einer Zugpause gesondert mit
+`session_restart` starten und die tatsächliche Laufart in `/api/sessions/all` sowie Health prüfen.
+
+**Prüfen.** `studio-test -- tests/test_session_config_claude_5883.py tests/test_session_config_laufart_4421.py`
+prüft Werkzeug, Antwort und Fehler ohne Konto. Nach dem Deploy muss das Schema von `session_config` am
+Gateway das optionale Feld enthalten. Offene Verbindungen können noch das alte Schema zeigen.
+
+**Rückweg.** Vor einem Revert des Gateway-Commits je Pilot `tmux` setzen, getrennt neu starten und
+Laufart sowie Health prüfen. Die Registry bleibt erhalten. Der Rückweg dieses Schritts wurde am
+Kern noch nicht geprobt.
+
 ## Paketfassungen festgelegt (#5140)
 
 ### Zweck

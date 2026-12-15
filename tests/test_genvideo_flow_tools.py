@@ -35,6 +35,28 @@ class GenvideoFlowTests(unittest.TestCase):
         self.assertEqual(c.kwargs["json_body"], {"prompt": "Studiolicht", "confirm_api_billing": True,
                                                  "resolution": "360p", "reference_video": "4711", "video_end_s": 5})
 
+    def _werkzeug(self, **argumente):
+        """Ueber das MCP-Schema, wie ein Agent es aufruft."""
+        return self._lauf(server.ai_mcp.call_tool, "genvideo_flow",
+                          {"prompt": "Studiolicht", "confirm_api_billing": True, **argumente})
+
+    def test_leere_videoquelle_bestellt_nie_ein_neues_video(self):
+        for leer in ("", "   "):
+            with self.assertRaisesRegex(Exception, "reference_video ist leer"):
+                self._werkzeug(reference_video=leer)
+            with self.assertRaisesRegex(Exception, "reference_video ist leer"):
+                self._werkzeug(reference_video=leer, video_start_s=0)
+        self.assertEqual(self._werkzeug().kwargs["json_body"],
+                         {"prompt": "Studiolicht", "confirm_api_billing": True})      # ohne Quelle wie bisher
+
+    def test_storage_id_als_zahl_und_als_text(self):
+        for wert in (4711, "4711"):
+            c = self._werkzeug(reference_video=wert)
+            self.assertEqual(c.kwargs["json_body"]["reference_video"], "4711")
+            c = self._werkzeug(start_image=wert, end_image=wert)
+            self.assertEqual((c.kwargs["json_body"]["start_image"], c.kwargs["json_body"]["end_image"]), ("4711", "4711"))
+            self.assertNotIn("reference_video", c.kwargs["json_body"])
+
     def test_ohne_freigabe_geht_false_mit(self):
         c = self._lauf(server.ai_genvideo_flow, "x")
         self.assertIs(c.kwargs["json_body"]["confirm_api_billing"], False)

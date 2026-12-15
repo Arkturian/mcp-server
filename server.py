@@ -27,7 +27,7 @@ import os
 import time
 import base64
 from contextlib import AsyncExitStack
-from typing import Annotated, Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 import httpx
 import uvicorn
@@ -8402,12 +8402,12 @@ async def ai_genvideo_flow(
     duration: Optional[int] = None,
     count: Optional[int] = None,
     resolution: Optional[str] = None,
-    start_image: Optional[str] = None,
-    end_image: Optional[str] = None,
+    start_image: Optional[Union[str, int]] = None,
+    end_image: Optional[Union[str, int]] = None,
     max_credits: Optional[int] = None,
     link_id: Optional[str] = None,
     private: bool = False,
-    reference_video: Optional[str] = None,
+    reference_video: Optional[Union[str, int]] = None,
     video_start_s: Optional[float] = None,
     video_end_s: Optional[float] = None,
 ) -> Dict[str, Any]:
@@ -8415,13 +8415,18 @@ async def ai_genvideo_flow(
     body: Dict[str, Any] = {"prompt": prompt, "confirm_api_billing": bool(confirm_api_billing)}
     if private:
         body["private"] = True
+    if reference_video is not None:
+        # Leer heisst nicht "ohne": Sonst bestellte ein Aufruf ohne Quelle still ein neues, kostenpflichtiges Video.
+        if not str(reference_video).strip():
+            raise ValueError("reference_video ist leer: Storage-ID oder https-Adresse angeben oder weglassen")
+        body["reference_video"] = str(reference_video).strip()
     for key, value in (("model", model), ("aspect_ratio", aspect_ratio), ("duration", duration),
                        ("count", count), ("resolution", resolution), ("start_image", start_image),
                        ("end_image", end_image), ("max_credits", max_credits), ("link_id", link_id),
-                       ("reference_video", reference_video), ("video_start_s", video_start_s),
+                       ("video_start_s", video_start_s),
                        ("video_end_s", video_end_s)):
         if value not in (None, ""):
-            body[key] = str(value) if key in ("start_image", "end_image", "reference_video") else value
+            body[key] = str(value) if key in ("start_image", "end_image") else value
     return await call_ai_api("POST", "/ai/genvideo/flow", json_body=body)
 
 

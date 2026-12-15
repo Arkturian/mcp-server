@@ -2521,6 +2521,11 @@ async def storage_assets_upload_file(
     - ai_mode: none | safety | vision | full (default none: nothing leaves the house)
     - share_with: agent names that may also sign the file (checked in auth-api)
 
+    PRIVATE ACCOUNTS: the storage-api decides. It accepts only a video from the
+    area "Webseiten-Medien" of your own tenant, created with "Veröffentlichen",
+    with ai_mode=none and private=true; everything else answers 422
+    privat_konto_unverschluesselt (upload encrypted with assets_upload_ticket).
+
     Afterwards the object reports reference_state ("ok" | "missing") and
     reference_changed_at. If the file is edited, the next read serves the new
     bytes with a new checksum; if it is moved or deleted, /storage/media
@@ -2540,8 +2545,11 @@ async def storage_assets_register_reference(
     from pathlib import PurePosixPath as _PP
     from privat_agent import ablehnung, aufrufer_privat
 
-    if await aufrufer_privat():                          # 6701/I10: die Datei bliebe unverschluesselt liegen
-        raise ablehnung("assets_register_reference")
+    # 7281/N5: Ob ein privates Konto diese Datei einbinden darf (Video aus „Webseiten-Medien“ bei „Veroeffentlichen“),
+    # entscheidet allein die storage-api. Sie erkennt den Inhaber am Scope; ohne ihn liesse sie die Datei durch,
+    # deshalb bleibt ein privater Aufrufer ohne eigenen Scope hier gesperrt.
+    if not _storage_grant_scope() and await aufrufer_privat():
+        raise ablehnung("assets_register_reference", ersatz="")
     if not path or not _PP(path).is_absolute():
         raise ValueError("path must be absolute, as the storage-api host sees it")
     if ai_mode not in ("none", "safety", "vision", "full"):

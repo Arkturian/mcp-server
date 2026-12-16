@@ -35,6 +35,14 @@ class LlmtimeToolsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(AUSSCHLUSS, tools[name].description, name)
             self.assertNotIn("Tage ohne Arbeit", tools[name].description, name)
 
+    async def test_items_list_passes_aufwand(self):
+        """#7062: the weekly report read null effort per package; only with aufwand the API fills it."""
+        await self.mcp.call_tool("items_list", {"projekt": "cloud-api", "status": "fertig", "aufwand": True})
+        self.assertEqual(self.calls, [("GET", "/api/v1/items",
+                                       {"params": {"projekt": "cloud-api", "status": "fertig", "aufwand": True}})])
+        tools = {t.name: t for t in await self.mcp.list_tools()}
+        self.assertIn("aufwand=true", tools["items_list"].description)
+
     async def test_item_add_drops_only_unset_fields(self):
         await self.mcp.call_tool("item_add", {"projekt": "demo", "meilenstein": "M1"})
         self.assertEqual(self.calls, [("POST", "/api/v1/items",

@@ -154,7 +154,11 @@ def register_llmtime_tools(mcp, transport: Transport) -> None:
 
         Wann: um offene oder fertige Pakete zu sehen, etwa bevor du ein
         Duplikat anlegst. `status`: offen | begonnen | fertig | verworfen.
-        `limit` Vorgabe 500, höchstens 10 000.""",
+        `limit` Vorgabe 500, höchstens 10 000.
+        `aufwand=true`: `aktiv_sekunden` und `tokens` je Paket aus den Zügen
+        der Agenten, so wie `forecast_aufwand` sie zählt (gemeldete gehen vor).
+        Ohne stehen dort nur selbst gemeldete Werte, bei Paketen aus Commits
+        also null. Für Auswertungen je Paket `aufwand=true` nehmen.""",
     )
     async def items_list(
         projekt: Optional[str] = None,
@@ -162,10 +166,11 @@ def register_llmtime_tools(mcp, transport: Transport) -> None:
         status: Optional[str] = None,
         agent: Optional[str] = None,
         limit: Optional[int] = None,
+        aufwand: Optional[bool] = None,
     ) -> Any:
         params = _drop_none({
             "projekt": projekt, "meilenstein": meilenstein, "status": status,
-            "agent": agent, "limit": limit,
+            "agent": agent, "limit": limit, "aufwand": aufwand,
         })
         return await transport("GET", f"{API}/items", params=params)
 

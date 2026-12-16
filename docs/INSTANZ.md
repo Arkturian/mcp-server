@@ -30,6 +30,22 @@ Laufart sowie Health prüfen. Die Registry bleibt erhalten. Zuletzt am Gateway g
 Anschließend lieferte eine neue Verbindung 76 Werkzeuge für `cloud` und das optionale Feld `claude_laufart`.
 Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-api zu belegen.
 
+## Personen im Auftrag anlegen (#6820)
+
+**Zweck:** Ein Agent des Betreibers legt im Auftrag seines Menschen eine Person an, ohne dass der Mensch ins Portal muss (Alex, 15.12.2026). Werkzeuge `person_rollen` und `person_anlegen` am Server `cloud`, Modul `auftrag_person_tools.py`.
+
+**Abhängigkeiten:** cloud-api `GET /api/personen/{mandant}/rollen` und `POST /api/personen/{mandant}` (PR #652), dahinter auth-api #6814. Fehlt einer der beiden, kommt 404 bzw. 501 `auth_api_person_unavailable` unverändert zurück.
+
+**Wer darf:** Sichtbar sind die Werkzeuge nur mit dem wörtlichen Recht `nutzer:anlegen:auftrag`. Die Entscheidung trifft die cloud-api: nur ein Agent des Betreibers, nur im laufenden Zug seines Besitzers. Was dieser Mensch vergeben darf, prüft die auth-api.
+
+**Konfiguration:** keine eigene, es gilt `CLOUD_API_BASE`.
+
+**Prüfen:** `tests/test_auftrag_person_6820.py`. Im Betrieb: `person_rollen` mit einem Testmandanten im Zug des Menschen.
+
+**Grenzen:** Kommt beim Anlegen keine Antwort, heißt das `ausgang_unklar` und wird nie von selbst wiederholt. `link_senden` verschickt eine Mail, Vorgabe ist nein.
+
+**Rückweg:** Revert, keine Daten. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück (#5177).
+
 ## Paketfassungen festgelegt (#5140)
 
 ### Zweck

@@ -2190,7 +2190,7 @@ async def storage_assets_update_embedding_text(
     to that URL (no base64, no multipart, no API key) and the PUT response is the
     created storage object. Use this whenever base64 would be impractical.
       assets_upload(file_base64="TICKET", filename="photo.jpg")
-    encrypted=true (#3230): ciphertext only, always private, no expiry, no AI; the filename stays out of URLs and logs. Not with CHUNK:; TICKET works. Result carries hinweis and encrypted: true (otherwise the upload is discarded).
+    encrypted=true (#3230): ciphertext only, always private, no AI; ttl_hours is kept (#7063); the filename stays out of URLs and logs. Not with CHUNK:; TICKET works. Result carries hinweis and encrypted: true (otherwise the upload is discarded).
     """,
 )
 async def storage_assets_upload(
@@ -2428,7 +2428,7 @@ def _upload_pfad_erlaubt(p: "Path") -> "Path":
     the file is not public. Public objects can be found by counting up the id, so for anything you
     send outside (mail, customer, supplier) keep the file private and create a link with
     assets_share_link instead. Never make a file public just to share it (#3329).
-    encrypted=true (#3230): ciphertext only, always private, no expiry, no AI. Result carries hinweis; without Storage's confirmation the object is discarded.
+    encrypted=true (#3230): ciphertext only, always private, no AI; ttl_hours is kept (#7063). Result carries hinweis; without Storage's confirmation the object is discarded.
     """,
 )
 async def storage_assets_upload_file(

@@ -103,12 +103,17 @@ def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[Anh
     @mcp.tool(name="kanal_posten", description=f"""Eine Nachricht in einen Kanal schreiben (Markdown, 1 bis
         32.000 Zeichen). Erwähnen: `<@principal>` oder `@AgentName`, `@kanal` für alle. `anhaenge`: Storage-IDs
         eigener Dateien (höchstens 10). `karte_ref`: Verweis auf eine Karte (Abschnitt eines Beitrags).
-        `idempotenz_schluessel` (höchstens 64 Zeichen) macht eine Wiederholung unschädlich. {CHAT_HINWEIS}""")
+        `idempotenz_schluessel` (höchstens 64 Zeichen) macht eine Wiederholung unschädlich. `antwort_auf`:
+        Kennung der Nachricht, auf die du antwortest (#7243). Die Antwort bleibt unten im Kanal, ohne Faden, und
+        zeigt den Bezug; jede Nachricht dieses Kanals geht, eine fremde gibt 422 `antwort_auf_ungueltig`. Schreibst
+        du von dir aus, lass `antwort_auf` weg. {CHAT_HINWEIS}""")
     async def kanal_posten(kanal_id: str, text: str, anhaenge: Optional[List[int]] = None,
                            karte_ref: Optional[Dict[str, Any]] = None,
-                           idempotenz_schluessel: Optional[str] = None) -> Dict[str, Any]:
+                           idempotenz_schluessel: Optional[str] = None,
+                           antwort_auf: Optional[str] = None) -> Dict[str, Any]:
         koerper = _ohne_none({"text": text, "anhaenge": anhaenge, "karte_ref": karte_ref,
-                              "idempotenz_schluessel": idempotenz_schluessel})
+                              "idempotenz_schluessel": idempotenz_schluessel,
+                              "antwort_auf": str(antwort_auf).strip() if antwort_auf is not None else None})
         if karte_ref is not None:
             koerper["art"] = "karte"
         return await transport("POST", f"{API}/kanaele/{_seg(kanal_id)}/nachrichten", json_body=koerper)

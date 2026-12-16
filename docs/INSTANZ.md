@@ -398,7 +398,7 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 Agenten lesen und schreiben in den Kanälen, in denen sie Mitglied sind. Die Werkzeuge liegen auf dem Server `content` (`kanal_tools.py`):
 
 - `kanal_liste`, `kanal_lesen`, `faden_lesen`
-- `kanal_posten`, `thread_antworten`
+- `kanal_posten`, `thread_antworten`; `kanal_posten` nimmt `antwort_auf` (#7243): Antwort auf eine Nachricht ohne Faden, braucht content-api ab dem Merge von #7243 (sonst ignoriert sie das Feld)
 - `nachricht_loeschen` (#5368): eine eigene Nachricht löschen, nur der Autor (sonst 403 `nur_autor` bzw. 404 der content-api)
 - `reaktion_setzen`
 - `kanal_suchen`, `erwaehnungen`

@@ -1,5 +1,5 @@
 """#3234: verschluesselte Objekte im storage-MCP (Vertrag storage-api #3230). Storage und cloud-api
-sind Attrappen; belegt werden: encrypted erzwingt privat/ohne Ablauf/ohne KI, der Name bleibt aus
+sind Attrappen; belegt werden: encrypted erzwingt privat/ohne KI (eine Frist geht mit, #7063), der Name bleibt aus
 der URL, ohne Bestaetigung wird verworfen, Anmeldung bei cloud-api, echter Name aus dem signierten
 Abruf, Hinweis im Ergebnis, assets_fetch lehnt ab."""
 import asyncio
@@ -76,7 +76,7 @@ def _felder(req):
     return dict(re.findall(r'name="([^"]+)"\r\n\r\n([^\r]*)', roh))
 
 
-def test_upload_verschluesselt_privat_ohne_ablauf_ohne_ki(welt, als_agent):
+def test_upload_verschluesselt_privat_ohne_ki_mit_frist(welt, als_agent):
     import base64
     s = welt["server"]
     res = asyncio.run(s.storage_assets_upload(file_base64=base64.b64encode(b"%PDF-1").decode(), filename=GEHEIM,
@@ -84,7 +84,8 @@ def test_upload_verschluesselt_privat_ohne_ablauf_ohne_ki(welt, als_agent):
     (req,) = welt["http"]
     f = _felder(req)
     assert f["encrypted"] == "true" and f["private"] == "true" and f["is_public"] == "false"
-    assert f["ai_mode"] == "none" and f["reuse_existing"] == "false" and "ttl_hours" not in f
+    assert f["ai_mode"] == "none" and f["reuse_existing"] == "false"
+    assert f["ttl_hours"] == "24"  # #7063: die Frist geht mit, Storage loescht abgelaufenes Chiffrat
     assert GEHEIM not in str(req.url)
     assert res["encrypted"] is True and res["mitteilungen"] is True and "5 Minuten" in res["hinweis"]
     assert any("/api/agents/self/encrypted-objects" in u for _, u, _ in welt["json"])
@@ -120,13 +121,15 @@ def test_ticket_name_nur_im_kopf(welt, als_agent):
                                                      is_public=True, encrypted=True))
     (m, url, kw) = [c for c in welt["json"] if "/storage/upload-ticket" in c[1]][0]
     assert "filename" not in (kw.get("params") or {}) and kw["params"]["encrypted"] == "true"
-    assert kw["params"]["private"] == "true" and kw["params"]["ai_mode"] == "none" and "ttl_hours" not in kw["params"]
+    assert kw["params"]["private"] == "true" and kw["params"]["ai_mode"] == "none"
+    assert kw["params"]["ttl_hours"] == 5  # #7063
     assert kw["headers"]["X-Filename"] == "Gehaltsliste%20Martina%202026.pdf"
     assert "hinweis" in res
     # Derselbe Weg ueber die TICKET-Hintertuer von assets_upload; CHUNK geht nicht.
     welt["json"].clear()
-    asyncio.run(s.storage_assets_upload(file_base64="TICKET", filename=GEHEIM, encrypted=True))
-    assert any("/storage/upload-ticket" in u for _, u, _ in welt["json"])
+    asyncio.run(s.storage_assets_upload(file_base64="TICKET", filename=GEHEIM, encrypted=True, ttl_hours=216))
+    (_, _, kw2) = [c for c in welt["json"] if "/storage/upload-ticket" in c[1]][0]
+    assert kw2["params"]["ttl_hours"] == 216  # #7063: AuthAPI 141822 verlor genau diese Frist
     with pytest.raises(ValueError, match="stückweise"):
         asyncio.run(s.storage_assets_upload(file_base64="CHUNK:u:0:1:eA==", filename=GEHEIM, encrypted=True))
 

@@ -2248,7 +2248,7 @@ async def storage_assets_upload(
     if file_base64.strip().upper() in ("TICKET", "REQUEST_TICKET"):
         if encrypted:
             return await storage_assets_upload_ticket(filename=filename, context=context, collection_id=collection_id,
-                                                      share_with=share_with, encrypted=True)
+                                                      ttl_hours=ttl_hours, share_with=share_with, encrypted=True)
         params: Dict[str, Any] = {
             "filename": filename,
             "is_public": str(is_public).lower(),
@@ -2298,8 +2298,9 @@ VERSCHL_HINWEIS = ("Verschlüsselt: Links gelten 5 Minuten. Nach $HOME/tmp laden
 
 
 def _verschl_formular(form_fields: Dict[str, str]) -> Dict[str, str]:
-    """encrypted erzwingt privat, kein Ablauf, keine KI, keine Wiederverwendung (#3230)."""
-    f = {k: v for k, v in form_fields.items() if k not in ("ttl_hours", "is_public", "ai_mode", "private")}
+    """encrypted erzwingt privat, keine KI, keine Wiederverwendung (#3230). Eine Frist
+    (ttl_hours) bleibt: die storage-api loescht abgelaufenes Chiffrat wie jede Datei (#7063)."""
+    f = {k: v for k, v in form_fields.items() if k not in ("is_public", "ai_mode", "private")}
     f.update({"encrypted": "true", "private": "true", "is_public": "false", "ai_mode": "none",
               "reuse_existing": "false"})
     return f
@@ -2617,8 +2618,10 @@ async def storage_assets_upload_ticket(
     from privat_agent import aufrufer_privat
     encrypted = encrypted or await aufrufer_privat()     # 6701/I10: private Konten laden nur verschluesselt hoch
     if encrypted:
-        # #3230: Name nur im Kopf X-Filename, privat, kein Ablauf, keine KI.
+        # #3230: Name nur im Kopf X-Filename, privat, keine KI. #7063: eine Frist geht mit.
         vparams: Dict[str, Any] = {"encrypted": "true", "is_public": "false", "private": "true", "ai_mode": "none"}
+        if ttl_hours is not None:
+            vparams["ttl_hours"] = ttl_hours
         if context:
             vparams["context"] = context
         if collection_id:

@@ -14018,6 +14018,11 @@ register_rechte_tools(cloud_mcp, call_auth_api_antwort, call_cloud_api_antwort)
 nur_sichtbar_mit(cloud_mcp, _RECHTE_WERKZEUGE, _RECHTE_SICHTBAR_MIT,
                  lambda: _sicht_auth.current_caller_permissions())
 
+# Eine Person im Auftrag des Menschen im Zug anlegen (#6820): siehe auftrag_person_tools, sichtbar nur mit Recht.
+import auftrag_person_tools as _apt  # noqa: E402
+_apt.register_auftrag_person_tools(cloud_mcp, call_cloud_api_antwort)
+nur_sichtbar_mit(cloud_mcp, _apt.WERKZEUGE, _apt.SICHTBAR_MIT, lambda: _sicht_auth.current_caller_permissions())
+
 
 @cloud_mcp.tool(
     name="bridge_message_status",

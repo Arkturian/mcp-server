@@ -138,3 +138,26 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
         if text is None and html is None:
             return await transport("GET", pfad)
         return await transport("PUT", pfad, json_body={"text": text or "", "html": html or ""})
+
+    @mcp.tool(name="postfach_leser", description="""Leseliste eines Postfachs (#7080): Ein Agent darf ein Postfach
+        lesen, ohne dass sein Besitzer im Gespräch ist, wenn der Besitzer genau ihn per Karte bestätigt hat. Nur
+        Lesen, nie Senden, Verschieben oder Markieren.
+        `aktion="beantragen"`: Antrag für dich selbst (Name, Mandant und Kennung kommen aus deinem Ausweis); comm
+        schickt deinem Besitzer eine Karte, erst sein Ja öffnet. Antwort `stand` `offen` oder `frei`. Dein Besitzer
+        muss Besitzer des Postfachs sein (403 `nicht_besitzer`); trägt dein Ausweis noch keine Kennung, 409
+        `agent_id_fehlt` (einmal neu starten). 502 `karte_nicht_gesendet`: später erneut.
+        `aktion="austragen"`: nimmt den Eintrag von `agent` (Vorgabe: du) sofort zurück; darf der Agent selbst, der
+        Besitzer und der Betreiber.
+        `aktion="liste"`: wer das Postfach so liest (nur Besitzer und Betreiber, sonst 403).""")
+    async def postfach_leser(kennung: str, aktion: str = "beantragen",
+                             agent: Optional[str] = None) -> Dict[str, Any]:
+        pfad = f"{API}/{_seg(kennung)}/leser"
+        if aktion == "beantragen":
+            return await transport("POST", pfad)
+        if aktion == "liste":
+            return await transport("GET", pfad)
+        if aktion == "austragen":
+            if not agent:
+                raise ValueError("agent angeben (dein eigener Name, wenn du dich austragen willst)")
+            return await transport("DELETE", f"{pfad}/{_seg(agent)}")
+        raise ValueError("aktion: beantragen, austragen oder liste")

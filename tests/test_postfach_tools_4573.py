@@ -17,7 +17,7 @@ import server  # noqa: E402
 from postfach_tools import register_postfach_tools  # noqa: E402
 
 NAMEN = {"postfach_liste", "postfach_erkennen", "postfach_anlegen", "postfach_aendern", "postfach_pruefen",
-         "postfach_verbinden", "postfach_verlauf", "postfach_signatur"}
+         "postfach_verbinden", "postfach_verlauf", "postfach_signatur", "postfach_leser"}
 
 
 class PostfachWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
@@ -184,3 +184,33 @@ class PostfachSignaturTests(unittest.IsolatedAsyncioTestCase):
             ("PUT", pfad, {"json_body": {"text": "Nur Text", "html": ""}}),
             ("DELETE", pfad, {}),
         ])
+
+
+class PostfachLeserTests(unittest.IsolatedAsyncioTestCase):
+    """#7080: postfach_leser beantragt, listet und trägt aus über comm-api, ohne Körper beim Antrag."""
+
+    async def asyncSetUp(self):
+        self.calls = []
+
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return {"ok": True}
+
+        self.mcp = FastMCP("isolated-leser")
+        register_postfach_tools(self.mcp, transport)
+
+    async def test_beantragen_liste_austragen(self):
+        await self.mcp.call_tool("postfach_leser", {"kennung": "daniel"})
+        await self.mcp.call_tool("postfach_leser", {"kennung": "daniel", "aktion": "liste"})
+        await self.mcp.call_tool("postfach_leser", {"kennung": "daniel", "aktion": "austragen", "agent": "Büro Mira"})
+        self.assertEqual(self.calls, [
+            ("POST", "/api/v1/postfaecher/daniel/leser", {}),
+            ("GET", "/api/v1/postfaecher/daniel/leser", {}),
+            ("DELETE", "/api/v1/postfaecher/daniel/leser/B%C3%BCro%20Mira", {}),
+        ])
+
+    async def test_unbekannte_aktion_und_austragen_ohne_agent(self):
+        for args in ({"kennung": "daniel", "aktion": "loeschen"}, {"kennung": "daniel", "aktion": "austragen"}):
+            with self.assertRaises(Exception):
+                await self.mcp.call_tool("postfach_leser", args)
+        self.assertEqual(self.calls, [])

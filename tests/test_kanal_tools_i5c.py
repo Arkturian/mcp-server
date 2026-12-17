@@ -22,7 +22,8 @@ K = "01JKANAL000000000000000001"
 N = "01JCHAT0000000000000000001"
 NAMEN = {"kanal_liste", "kanal_lesen", "kanal_posten", "thread_antworten", "faden_lesen", "reaktion_setzen",
          "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen",
-         "nachricht_loeschen", "kanal_anlegen", "kanal_mitglieder", "kanal_text_anlegen", "kanal_texte"}
+         "nachricht_loeschen", "kanal_anlegen", "kanal_mitglieder", "kanal_text_anlegen", "kanal_texte",
+         "kanal_benennen"}
 
 
 def _ergebnis(antwort):
@@ -171,6 +172,17 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
                      "posts_notify_level", "unbestaetigt", "doc_get_structured", "expected_version"):
             self.assertIn(teil, text)
         self.assertIn("antwort_auf", tools["kanal_text_anlegen"].inputSchema["properties"])
+
+    async def test_benennen(self):
+        """#7272: PUT /kanaele/{id}/name mit dem Ausweis des Agenten, ohne Auftragskopf; Kennung bleibt ein Segment."""
+        await self.rufe("kanal_benennen", {"kanal_id": K, "name": "Reiseplanung"})
+        await self.rufe("kanal_benennen", {"kanal_id": "x/../../posts/1", "name": "X"})
+        self.assertEqual(self.calls[0], ("PUT", f"/api/v1/kanaele/{K}/name", {"json_body": {"name": "Reiseplanung"}}))
+        self.assertEqual(self.calls[1][1], "/api/v1/kanaele/x%2F..%2F..%2Fposts%2F1/name")
+        tools = {t.name: t for t in await self.mcp.list_tools()}
+        text = tools["kanal_benennen"].description
+        for teil in ("höchstens drei Wörter", "name_vom_menschen", "nur_agent_des_gespraechs", "kein Satz"):
+            self.assertIn(teil, text)
 
     async def test_posten_mit_karte(self):
         ref = {"post_id": 6689, "section_id": "t-50c90d674373"}

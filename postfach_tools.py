@@ -146,14 +146,15 @@ def register_postfach_tools(mcp, transport: Transport) -> None:
         schickt deinem Besitzer eine Karte, erst sein Ja öffnet. Antwort `stand` `offen` oder `frei`. Dein Besitzer
         muss Besitzer des Postfachs sein (403 `nicht_besitzer`); trägt dein Ausweis noch keine Kennung, 409
         `agent_id_fehlt` (einmal neu starten). 502 `karte_nicht_gesendet`: später erneut.
-        `aktion="austragen"`: nimmt den Eintrag von `agent` (Vorgabe: du) sofort zurück; darf der Agent selbst, der
-        Besitzer und der Betreiber.
+        `aktion="austragen"`: nimmt den Eintrag von `agent` sofort zurück (Pflicht, auch für dich selbst: dein Name);
+        darf der Agent selbst, der Besitzer und der Betreiber.
         `aktion="liste"`: wer das Postfach so liest (nur Besitzer und Betreiber, sonst 403).""")
     async def postfach_leser(kennung: str, aktion: str = "beantragen",
                              agent: Optional[str] = None) -> Dict[str, Any]:
         pfad = f"{API}/{_seg(kennung)}/leser"
         if aktion == "beantragen":
-            return await transport("POST", pfad)
+            # Ohne Rumpf: comm-api lehnt auch {} ab (422 rumpf_nicht_erlaubt, 35561 M1).
+            return await transport("POST", pfad, content="")
         if aktion == "liste":
             return await transport("GET", pfad)
         if aktion == "austragen":

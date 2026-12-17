@@ -646,6 +646,12 @@ Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`
 - `postfach_signatur` (#5770): Signatur eines Postfachs lesen (GET), setzen (PUT `{text, html}`) oder entfernen (DELETE) über
   `/api/v1/postfaecher/<kennung>/signatur`. Rechte prüft comm-api: nur Besitzer bzw. sein Agent in einem vom Besitzer
   begonnenen Zug. Braucht comm-api mit #5770 (PR #148), ältere Stände antworten 404. Rückweg: `git revert` und Release.
+- `postfach_leser` (#7080): Leseliste eines Postfachs über `/api/v1/postfaecher/<kennung>/leser`.
+  `aktion="beantragen"` (POST ohne Rumpf, auch nicht `{}`; comm-api antwortet sonst 422 `rumpf_nicht_erlaubt`)
+  beantragt für den Aufrufer selbst, die Karte geht an den Besitzer, erst sein Ja öffnet. `aktion="liste"` (GET, nur
+  Besitzer und Betreiber), `aktion="austragen"` (DELETE, `agent` ist Pflicht). Nur Lesen, nie Senden. Braucht comm-api
+  ab 2aec70a und einen Agentenausweis mit `agent_id` (auth-api ab 62e142a), sonst 409 `agent_id_fehlt`. Prüfen:
+  `tests/test_postfach_leser_rumpf_7080.py` (echter Weg bis httpx). Rückweg: `git revert` und Release.
 
 Abhängigkeiten: comm-api ab 98a6236 (Grenzen aus der Sicherheitsprüfung, #4573 Kommentar 16361). Ältere Stände vor ce5d56c antworten auf jeden Aufruf eines Agenten mit 403 `kein_einrichter`.
 

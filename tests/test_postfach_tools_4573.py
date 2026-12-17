@@ -204,7 +204,7 @@ class PostfachLeserTests(unittest.IsolatedAsyncioTestCase):
         await self.mcp.call_tool("postfach_leser", {"kennung": "daniel", "aktion": "liste"})
         await self.mcp.call_tool("postfach_leser", {"kennung": "daniel", "aktion": "austragen", "agent": "Büro Mira"})
         self.assertEqual(self.calls, [
-            ("POST", "/api/v1/postfaecher/daniel/leser", {}),
+            ("POST", "/api/v1/postfaecher/daniel/leser", {"content": ""}),
             ("GET", "/api/v1/postfaecher/daniel/leser", {}),
             ("DELETE", "/api/v1/postfaecher/daniel/leser/B%C3%BCro%20Mira", {}),
         ])

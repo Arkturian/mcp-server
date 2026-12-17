@@ -200,6 +200,7 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("nicht im Kanal", tools["besprechung_frage"].description)
         self.assertIn("kein Auftrag", tools["besprechung_frage"].description)
         self.assertIn("einmal", tools["besprechung_antworten"].description)
+        self.assertIn("mit_externen", tools["besprechung_frage"].description)
 
     async def test_posten_mit_karte(self):
         ref = {"post_id": 6689, "section_id": "t-50c90d674373"}

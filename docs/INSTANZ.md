@@ -6,6 +6,22 @@ Muster: `docs/INSTANZ.md` der project-api und der Config-API.
 **Stand:** Bisher beschreibt das Dokument nur die Mandanten-Schranke (#4378). Die übrigen Teile des Gateways (Rechte,
 Durchreichen, Werkzeuge der einzelnen Server) kommen nach und nach dazu.
 
+## Server `codepilot` entfernt (#7303)
+
+Seit dem 17.12.2026 gibt es den Server `codepilot` am Gateway nicht mehr (Entscheidung Cloud, #7303).
+- **Gründe:**
+  - `create_change_request`, `list_projects` und `ask_supervisor` riefen `CODEPILOT_API_BASE=http://localhost:8201`
+    am Hub auf. Dort lauscht seit dem Umzug der codepilot-api an den Kern (09.06.) nichts.
+  - Das Token dazu (`CODEPILOT_API_TOKEN`, ADMIN) war seit 07.01.2026 abgelaufen.
+  - `notify_human` und `ask_human` gibt es gleich am Server `comm`.
+- **Konfiguration:** `CODEPILOT_API_BASE` und `CODEPILOT_API_TOKEN` liest kein Code mehr. Auf Instanzen nicht anlegen,
+  am Hub sind sie aus der `.env` entfernt.
+- **Prüfen:** `tests/test_ohne_codepilot_7303.py`. Am Hub führen `GET /` und `/.well-known/mcp.json` keinen Server
+  `codepilot`, und `/codepilot/` antwortet nicht mehr als MCP-Server.
+- **Rückweg:** Revert des Commits, dazu die beiden Einträge aus der Sicherung der `.env`. Ein reparierter Weg bräuchte
+  ein gültiges Token, deshalb ist der Rückweg nur der Code. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück
+  (#5177).
+
 ## Claude-Laufart einstellen (#5883)
 
 Das Werkzeug `session_config` des Cloud-Gateways reicht das optionale Feld `claude_laufart` über

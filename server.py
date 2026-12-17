@@ -7,7 +7,6 @@ Exposes MCP endpoint groups over HTTP/SSE with per-tenant isolation:
   • /oneal          – O'Neal product catalogue API
   • /oneal-storage  – O'Neal tenant Storage & Knowledge Graph tools (615 products)
   • /artrack        – Artrack GPS tracking & route management API
-  • /codepilot      – Human-in-the-loop tools (Telegram notifications & questions)
   • /ai             – AI text, vision, and image generation tools
   • /content        – Content management API for posts, media, annotations, and blocks
   • /tree           – Collaborative tree editing with node-level CRUD and real-time sync
@@ -122,10 +121,6 @@ CONTENT_API_KEY = os.getenv("CONTENT_API_KEY", "").strip()
 # Tree API
 TREE_API_BASE = os.getenv("TREE_API_BASE", "https://tree-api.arkturian.com")
 
-# CodePilot API (for creating change requests)
-CODEPILOT_API_BASE = os.getenv("CODEPILOT_API_BASE", "http://localhost:8201")
-CODEPILOT_API_TOKEN = os.getenv("CODEPILOT_API_TOKEN", "")
-
 # AI API
 AI_API_BASE = os.getenv("AI_API_BASE", "https://api-ai.arkturian.com")
 AI_API_KEY = os.getenv("AI_API_KEY", "")
@@ -172,7 +167,6 @@ STORAGE_PATH = "/storage"
 ONEAL_PATH = "/oneal"
 ONEAL_STORAGE_PATH = "/oneal-storage"
 ARTRACK_PATH = "/artrack"
-CODEPILOT_PATH = "/codepilot"
 AI_PATH = "/ai"
 CONTENT_PATH = "/content"
 TREE_PATH = "/tree"
@@ -998,27 +992,6 @@ async def call_cloud_api(
         params=params,
         json_body=json_body,
         timeout=timeout,
-    )
-
-
-async def call_codepilot_api(
-    method: str,
-    endpoint: str,
-    *,
-    params: Optional[Dict[str, Any]] = None,
-    json_body: Optional[Dict[str, Any]] = None,
-) -> Any:
-    """Call CodePilot API using Bearer token auth."""
-    if not CODEPILOT_API_TOKEN:
-        raise RuntimeError("CODEPILOT_API_TOKEN not configured")
-
-    headers = {"Authorization": f"Bearer {CODEPILOT_API_TOKEN}"}
-    return await _fetch_json(
-        method,
-        f"{CODEPILOT_API_BASE}{endpoint}",
-        headers=headers,
-        params=params,
-        json_body=json_body,
     )
 
 
@@ -3917,321 +3890,6 @@ async def artrack_osm_nearby_full(
 )
 async def artrack_service_health() -> Dict[str, Any]:
     return await call_artrack_api("GET", "/health")
-
-
-# CodePilot MCP (Human-in-the-loop) ------------------------------------------
-codepilot_mcp = FastMCP(
-    name="codepilot-human",
-    streamable_http_path="/",
-    stateless_http=True,
-    auth=None,
-    log_level="INFO",
-)
-
-
-@codepilot_mcp.tool(
-    name="notify_human",
-    description="""Send a notification to the human via Telegram.
-
-    Use this to inform the human about:
-    - Successful completion of a task
-    - Errors or failures that occurred
-    - Important status updates
-
-    The message is sent immediately and does not wait for a response.
-    """,
-)
-async def codepilot_notify_human(message: str, chat_id: Optional[str] = None) -> Dict[str, Any]:
-    """Send notification to human via Telegram (routed through Comm API)."""
-    if not COMM_API_KEY:
-        return {"error": "COMM_API_KEY not configured", "sent": False}
-
-    try:
-        body: Dict[str, Any] = {"message": message}
-        if chat_id:
-            body["chat_id"] = chat_id
-        result = await call_comm_api(
-            "POST",
-            "/api/v1/telegram/interventions/notification",
-            json_body=body,
-        )
-        return {"sent": result.get("sent", False), "message_id": result.get("message_id")}
-    except Exception as e:
-        logger.error("Failed to send notification: %s", e)
-        return {"error": str(e), "sent": False}
-
-
-@codepilot_mcp.tool(
-    name="ask_human",
-    description="""Ask the human a question via Telegram and wait for their response.
-
-    Two modes:
-    1. With options (buttons): ask_human("Deploy?", options=["Yes", "No"])
-       → Shows inline buttons, returns the clicked option
-
-    2. Without options (text input): ask_human("What color code should I use?")
-       → User types free text response
-
-    IMPORTANT: Only use this tool when explicitly requested in the prompt.
-    Examples of explicit requests:
-    - "frag mich wenn du soweit bist"
-    - "ask me about the color"
-    - "frag mich wenn du nicht weiter weißt"
-
-    Returns the human's response or error if timeout/failure.
-    Default timeout: 5 minutes.
-    """,
-)
-async def codepilot_ask_human(
-    question: str,
-    options: Optional[List[str]] = None,
-    timeout_seconds: int = 300,
-    chat_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Ask human a question and wait for response (routed through Comm API)."""
-    if not COMM_API_KEY:
-        return {"error": "COMM_API_KEY not configured", "response": None}
-
-    try:
-        # Determine endpoint based on options
-        if options and len(options) > 0:
-            # Approval request with buttons
-            body: Dict[str, Any] = {
-                "message": question,
-                "options": options,
-                "timeout_seconds": timeout_seconds,
-            }
-            if chat_id:
-                body["chat_id"] = chat_id
-            create_result = await call_comm_api(
-                "POST",
-                "/api/v1/telegram/interventions/approval",
-                json_body=body,
-            )
-        else:
-            # Text input request
-            body = {
-                "message": question,
-                "timeout_seconds": timeout_seconds,
-            }
-            if chat_id:
-                body["chat_id"] = chat_id
-            create_result = await call_comm_api(
-                "POST",
-                "/api/v1/telegram/interventions/text-input",
-                json_body=body,
-            )
-
-        request_id = create_result.get("id")
-        if not request_id:
-            return {"error": "Failed to create intervention request", "response": None}
-
-        # Wait for response (poll with 60s intervals, API max is 120s)
-        start_time = time.time()
-        max_poll = 60
-
-        while True:
-            elapsed = time.time() - start_time
-            remaining = timeout_seconds - elapsed
-
-            if remaining <= 0:
-                return {
-                    "error": "Timeout waiting for human response",
-                    "response": None,
-                    "request_id": request_id,
-                }
-
-            poll_timeout = max(1, min(max_poll, int(remaining)))
-
-            wait_result = await call_comm_api(
-                "GET",
-                f"/api/v1/telegram/interventions/{_seg(request_id)}/wait",
-                params={"timeout": poll_timeout},
-                timeout=poll_timeout + 10,
-            )
-
-            status = wait_result.get("status")
-            if status == "responded":
-                return {
-                    "response": wait_result.get("response") or wait_result.get("response_text"),
-                    "responded_by": wait_result.get("responded_by"),
-                    "request_id": request_id,
-                }
-            elif status in ("expired", "cancelled"):
-                return {
-                    "error": f"Request {status}",
-                    "response": None,
-                    "request_id": request_id,
-                }
-            # Still pending, continue polling
-
-    except Exception as e:
-        logger.error("Failed to ask human: %s", e)
-        return {"error": str(e), "response": None}
-
-
-@codepilot_mcp.tool(
-    name="create_change_request",
-    description="""Create a change request in CodePilot for the specified project.
-
-    Required: description (str).
-    Choose either:
-      - project_id (int) OR
-      - project_name (string; matches name or github_repo, case-insensitive)
-
-    Optional: priority (low|medium|high), defaults to medium.
-    """,
-)
-async def codepilot_create_change_request(
-    description: str,
-    project_id: Optional[int] = None,
-    project_name: Optional[str] = None,
-    priority: str = "medium",
-) -> Dict[str, Any]:
-    """Create a CR via CodePilot API."""
-    if not CODEPILOT_API_TOKEN:
-        return {"created": False, "error": "CODEPILOT_API_TOKEN not configured"}
-
-    if not project_id and not project_name:
-        return {"created": False, "error": "project_id or project_name is required"}
-
-    resolved_project_id = project_id
-    if not resolved_project_id and project_name:
-        match = await _find_project_by_name(project_name)
-        if not match:
-            return {"created": False, "error": f"project not found for name '{project_name}'"}
-        resolved_project_id = match["id"]
-
-    priority_value = priority.lower().strip() if priority else "medium"
-
-    try:
-        result = await call_codepilot_api(
-            "POST",
-            "/api/v1/change-requests/",
-            json_body={
-                "project_id": resolved_project_id,
-                "description": description,
-                "priority": priority_value,
-            },
-        )
-        return {"created": True, "cr": result}
-    except Exception as e:
-        logger.error("Failed to create change request: %s", e)
-        return {"created": False, "error": str(e)}
-
-
-@codepilot_mcp.tool(
-    name="list_projects",
-    description="List accessible CodePilot projects (id, name, github_repo). Useful to pick a valid project_id.",
-)
-async def codepilot_list_projects() -> Dict[str, Any]:
-    """Return projects visible to the service user."""
-    if not CODEPILOT_API_TOKEN:
-        return {"error": "CODEPILOT_API_TOKEN not configured", "projects": []}
-
-    try:
-        result = await call_codepilot_api("GET", "/api/v1/projects/")
-        return {"projects": result.get("items", [])}
-    except Exception as e:
-        logger.error("Failed to list projects: %s", e)
-        return {"error": str(e), "projects": []}
-
-
-async def _find_project_by_name(name: str) -> Optional[Dict[str, Any]]:
-    """Find project by name or github_repo (case-insensitive, partial match allowed)."""
-    if not CODEPILOT_API_TOKEN:
-        return None
-
-    try:
-        result = await call_codepilot_api("GET", "/api/v1/projects/", params={"limit": 200})
-        projects = result.get("items", [])
-    except Exception as e:
-        logger.error("Failed to fetch projects for name lookup: %s", e)
-        return None
-
-    needle = name.lower().strip()
-
-    # Exact match first
-    for proj in projects:
-        if proj.get("name", "").lower() == needle or proj.get("github_repo", "").lower() == needle:
-            return proj
-
-    # Partial match
-    for proj in projects:
-        if needle in proj.get("name", "").lower() or needle in proj.get("github_repo", "").lower():
-            return proj
-
-    return None
-
-
-@codepilot_mcp.tool(
-    name="ask_supervisor",
-    description="""Ask the supervisor agent a question and wait for their response.
-
-    Use this when you (a worker agent) need guidance or a decision from the
-    supervising agent. The supervisor will receive your question and can
-    provide an answer.
-
-    This enables hierarchical agent communication without human intervention.
-
-    Args:
-        session_id: Unique session ID (provided by supervisor when spawning you)
-        question: Your question for the supervisor
-        context: Optional additional context to help supervisor understand
-
-    Returns:
-        The supervisor's answer
-
-    Example:
-        ask_supervisor(
-            session_id="abc123",
-            question="Which design style should I use for this tech company?",
-            context="Available: Aurora Dark, Crystalline Glass, Organic Flow"
-        )
-    """,
-)
-async def codepilot_ask_supervisor(
-    session_id: str,
-    question: str,
-    context: Optional[str] = None,
-    timeout_seconds: int = 300,
-) -> Dict[str, Any]:
-    """Ask supervisor agent a question and wait for response."""
-    try:
-        async with httpx.AsyncClient(timeout=timeout_seconds + 30) as client:
-            response = await client.post(
-                f"{CODEPILOT_API_BASE}/api/v1/supervisor/ask",
-                headers={"Authorization": f"Bearer {CODEPILOT_API_TOKEN}"} if CODEPILOT_API_TOKEN else {},
-                json={
-                    "session_id": session_id,
-                    "question": question,
-                    "context": context,
-                },
-                params={"timeout": timeout_seconds},
-            )
-            response.raise_for_status()
-            result = response.json()
-
-        return {
-            "answer": result.get("answer"),
-            "session_id": result.get("session_id"),
-            "success": True,
-        }
-
-    except httpx.TimeoutException:
-        logger.warning("Timeout waiting for supervisor answer")
-        return {
-            "error": "Timeout waiting for supervisor answer",
-            "answer": None,
-            "success": False,
-        }
-    except Exception as e:
-        logger.error("Failed to ask supervisor: %s", e)
-        return {
-            "error": str(e),
-            "answer": None,
-            "success": False,
-        }
 
 
 # Content API MCP --------------------------------------------------------------
@@ -7932,7 +7590,6 @@ storage_app = storage_mcp.streamable_http_app()
 oneal_app = oneal_mcp.streamable_http_app()
 oneal_storage_app = oneal_storage_mcp.streamable_http_app()
 artrack_app = artrack_mcp.streamable_http_app()
-codepilot_app = codepilot_mcp.streamable_http_app()
 # Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
 from kanal_tools import register_kanal_tools  # noqa: E402
 register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen)
@@ -7943,7 +7600,6 @@ mount_mcp("storage", STORAGE_PATH, storage_app)
 mount_mcp("oneal", ONEAL_PATH, oneal_app)
 mount_mcp("oneal-storage", ONEAL_STORAGE_PATH, oneal_storage_app)
 mount_mcp("artrack", ARTRACK_PATH, artrack_app)
-mount_mcp("codepilot", CODEPILOT_PATH, codepilot_app)
 mount_mcp("content", CONTENT_PATH, content_app)
 mount_mcp("tree", TREE_PATH, tree_app)
 import auth as _tree_auth  # noqa: E402
@@ -16216,7 +15872,6 @@ _storage_stack = AsyncExitStack()
 _oneal_stack = AsyncExitStack()
 _oneal_storage_stack = AsyncExitStack()
 _artrack_stack = AsyncExitStack()
-_codepilot_stack = AsyncExitStack()
 _content_stack = AsyncExitStack()
 _tree_stack = AsyncExitStack()
 _ai_stack = AsyncExitStack()
@@ -16249,7 +15904,6 @@ def _all_mcps():
         ("oneal", _oneal_stack, oneal_mcp),
         ("oneal-storage", _oneal_storage_stack, oneal_storage_mcp),
         ("artrack", _artrack_stack, artrack_mcp),
-        ("codepilot", _codepilot_stack, codepilot_mcp),
         ("content", _content_stack, content_mcp),
         ("tree", _tree_stack, tree_mcp),
         ("ai", _ai_stack, ai_mcp),
@@ -16383,12 +16037,6 @@ async def root() -> Dict[str, Any]:
                 "path": ARTRACK_PATH,
                 "tools": [tool.name for tool in artrack_mcp._tool_manager.list_tools()],
                 "upstream": ARTRACK_API_BASE,
-            },
-            "codepilot": {
-                "path": CODEPILOT_PATH,
-                "tools": [tool.name for tool in codepilot_mcp._tool_manager.list_tools()],
-                "upstream": COMM_API_BASE,
-                "description": "Human-in-the-loop tools for CodePilot",
             },
             "ai": {
                 "path": AI_PATH,
@@ -16591,12 +16239,6 @@ async def well_known(request: Request) -> JSONResponse:
                     "name": "artrack-api",
                     "version": "1.0.0",
                     "url": f"{base_url}{ARTRACK_PATH}/",
-                },
-                "codepilot": {
-                    "name": "codepilot-human",
-                    "version": "1.0.0",
-                    "description": "Human-in-the-loop tools for CodePilot",
-                    "url": f"{base_url}{CODEPILOT_PATH}/",
                 },
                 "ai": {
                     "name": "ai-api",

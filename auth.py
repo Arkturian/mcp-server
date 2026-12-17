@@ -494,11 +494,11 @@ def _rechte_aus_claims(claims: dict) -> list:
 # Alex 26.10.2026: p3-buchhaltung nur mit ausdruecklichem Recht).
 EXPLICIT_ONLY_SERVERS: set[str] = set()
 # Server, deren Upstream-Helfer einen BETREIBER-Hauptschluessel statt des
-# Aufrufer-JWT schicken (#2890: business, oneal-storage, codepilot, artrack,
-# story). Ein Platzhalterrecht reicht dort nicht -- sonst ruft jeder mit "*"
+# Aufrufer-JWT schicken (#2890: business, oneal-storage, artrack, story;
+# codepilot ist seit #7303 entfernt). Ein Platzhalterrecht reicht dort nicht -- sonst ruft jeder mit "*"
 # die Hauptschluessel-Dienste ueber Mandantengrenzen hinweg auf. Je Gateway
 # per MCP_EXPLIZIT_SERVER aenderbar (leer = keiner).
-_HAUPTSCHLUESSEL_SERVER = os.getenv("MCP_EXPLIZIT_SERVER", "business,oneal-storage,codepilot,artrack,story")
+_HAUPTSCHLUESSEL_SERVER = os.getenv("MCP_EXPLIZIT_SERVER", "business,oneal-storage,artrack,story")
 EXPLICIT_ONLY_SERVERS.update(s.strip().lower() for s in _HAUPTSCHLUESSEL_SERVER.split(",") if s.strip())
 
 

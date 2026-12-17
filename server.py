@@ -1444,10 +1444,14 @@ async def call_comm_api(
     *,
     params: Optional[Dict[str, Any]] = None,
     json_body: Optional[Dict[str, Any]] = None,
+    content: Optional[str] = None,
     timeout: float = 120.0,
     approval_token: Optional[str] = None,
 ) -> Any:
     """Call Comm API for email, telegram, and unified messaging.
+
+    ``content`` sends a raw body instead of JSON; ``content=""`` is a POST without
+    body (comm-api #7080 rejects any body on the reader request).
 
     Forwards the caller's JWT (set by JWTAuthMiddleware via ContextVar)
     so comm-api can enforce per-source authorization based on the agent
@@ -1464,6 +1468,7 @@ async def call_comm_api(
         headers=headers,
         params=params,
         json_body=json_body,
+        content=content,
         timeout=timeout,
     )
 

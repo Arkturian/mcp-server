@@ -67,6 +67,16 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
             ("POST", f"/api/v1/kanaele/{K}/nachrichten", {"json_body": {"text": "Ja, passt.", "thread_root_id": N}}),
         ])
 
+    async def test_posten_mit_bezug_ohne_faden(self):
+        """#7243: antwort_auf geht als eigenes Feld, nie als thread_root_id; ohne es fehlt es im Koerper."""
+        await self.rufe("kanal_posten", {"kanal_id": K, "text": "Fast fertig.", "antwort_auf": f" {N} "})
+        await self.rufe("kanal_posten", {"kanal_id": K, "text": "Von mir aus."})
+        self.assertEqual(self.calls[0][2]["json_body"], {"text": "Fast fertig.", "antwort_auf": N})
+        self.assertNotIn("thread_root_id", self.calls[0][2]["json_body"])
+        self.assertEqual(self.calls[1][2]["json_body"], {"text": "Von mir aus."})
+        tools = {t.name: t for t in await self.mcp.list_tools()}
+        self.assertIn("antwort_auf", tools["kanal_posten"].inputSchema["properties"])
+
     async def test_posten_mit_karte(self):
         ref = {"post_id": 6689, "section_id": "t-50c90d674373"}
         await self.rufe("kanal_posten", {"kanal_id": K, "text": "Paket I4b", "karte_ref": ref})

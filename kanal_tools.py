@@ -21,6 +21,9 @@ Bestaetigt ist der Anfangstext nur mit `applied: true`; jeder Fehler im zweiten 
 ergibt `text_stand: unbestaetigt` mit Grund und dem Hinweis, erst nachzusehen (CW2 35397).
 `kanal_texte` listet die Texte eines Kanals.
 
+#7272: `kanal_benennen` gibt einem Gespraech mit dem Agenten einen Titel (`PUT /kanaele/{id}/name`); wer darf, prueft
+allein die content-api (Agent aus dem Kennzeichen, eigener Mandant, kein Name vom Menschen).
+
 #5428: `kanal_anhang` zeigt einem Mitglied einen Anhang des Kanals. Den signierten Link (900 s, Scope
 `chat:<kanal_id>`) gibt allein die content-api heraus (`/kanaele/{id}/anhaenge/links`, Chat-Vertrag 6737 §8): Sie
 prueft die Mitgliedschaft bei jedem Aufruf, ein Austritt nimmt den Zugang also sofort zurueck. Das Bild holt
@@ -184,6 +187,17 @@ def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[Anh
         if stufe not in STUFEN:
             raise ValueError(f"stufe muss eine von {', '.join(STUFEN)} sein")
         return await transport("PUT", f"{API}/kanaele/{_seg(kanal_id)}/stufe", json_body={"stufe": stufe})
+
+    @mcp.tool(name="kanal_benennen", description="""Einem Gespräch mit dir einen Titel geben (#7272). Gilt nur im
+        Gespräch, das ein Mensch mit dir begonnen hat (Feld `agent` des Kanals bist du), und nur, solange kein Mensch
+        den Namen selbst gesetzt hat (`name_von` ist `automatisch` oder `agent`). Der Titel steht in der Auswahlliste:
+        ein Hauptwort oder höchstens drei Wörter, höchstens 40 Zeichen, in den Wörtern des Menschen, kein Satz und
+        nicht das Ergebnis (etwa „Reiseplanung“, „Rechnung Müller“, „Agenten im Projekt“). Nachbessern darfst du,
+        bis ein Mensch umbenennt. Fehler der content-api kommen unverändert zurück: 404 `kanal_unbekannt` (kein
+        Mitglied), 403 `nur_agent_des_gespraechs` (anderer Agent oder kein Gespräch), 403 `name_nur_eigener_mandant`,
+        409 `name_vom_menschen` (der Name bleibt, frag nicht nach), 409 `kanal_archiviert`, 422 `name_ungueltig`.""")
+    async def kanal_benennen(kanal_id: str, name: str) -> Dict[str, Any]:
+        return await transport("PUT", f"{API}/kanaele/{_seg(kanal_id)}/name", json_body={"name": name})
 
     @mcp.tool(name="kanal_anlegen", description=f"""Einen Team-Kanal anlegen, im Auftrag des Menschen, der deinen
         laufenden Zug begonnen hat (#5809). Geht nur mit dem Recht `content:kanal:verwalten` (vergibt AuthAPI) und

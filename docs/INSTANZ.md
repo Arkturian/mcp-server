@@ -46,6 +46,22 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 **Rückweg:** Revert, keine Daten. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück (#5177).
 
+## Zeitaufträge am Server cloud (#7078)
+
+**Zweck:** Agenten legen Zeitaufträge der eigenen swfme-api an, ändern und schalten sie ab (ein Agent wird zu festen Zeiten mit einem festen Text geweckt). Werkzeuge `zeitauftraege`, `zeitauftrag_anlegen`, `zeitauftrag_aendern`, `zeitauftrag_abschalten` am Server `cloud`, Modul `zeitauftrag_tools.py`. Owner der Engine: SWFME.
+
+**Abhängigkeiten:** swfme-api `/api/zeitauftraege` (ab 6daeb5d, Recht `swfme:zeitauftrag:eigene` ab dem Folgestand), Schalter `swfme.zeitauftraege` der Instanz aus der Config-API.
+
+**Wer darf:** Die Werkzeuge reichen nur den Ausweis des Aufrufers durch. Recht, Mandant, Schalter und Grenzen prüft die Engine: `swfme:zeitauftrag:eigene` nur für sich selbst (mindestens 15 Minuten Abstand), `swfme:zeitauftrag:verwalten` für Agenten des eigenen Mandanten (mindestens 5 Minuten), höchstens 3 aktive Aufträge je Agent.
+
+**Konfiguration:** `SWFME_API_BASE` (Gateway-Umgebung), **ohne Vorgabe**. Fehlt sie, antwortet jedes Werkzeug 503 `swfme_nicht_eingerichtet`, und kein Agenten-JWT verlässt den Gateway. Am Hub `https://swfme-api.arkserver.arkturian.com` (setzt Cloud-Operator), auf Kundeninstanzen `http://127.0.0.1:8091` (setzt der Kundenlauf).
+
+**Prüfen:** `tests/test_zeitauftrag_tools_7078.py`. Im Betrieb: `zeitauftraege` liefert eine Liste (oder 403 ohne Recht), nicht `swfme_nicht_eingerichtet`.
+
+**Grenzen:** Fehler der Engine kommen mit Status und `detail` unverändert zurück. Kommt beim Anlegen oder Ändern keine Antwort, heißt das `ausgang_unklar`, und es wird nicht von selbst wiederholt.
+
+**Rückweg:** Revert oder `SWFME_API_BASE` leeren. Die Zeitaufträge bleiben in der Engine und laufen weiter; abschalten geht dann über deren REST. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück (#5177).
+
 ## Paketfassungen festgelegt (#5140)
 
 ### Zweck

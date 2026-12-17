@@ -134,6 +134,9 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r["text_stand"], "unbestaetigt")
         self.assertIn("collab_doc_too_large", r["text_fehler"])
         self.assertIn("doc_get_structured", r["hinweis"])
+        # CW2 35400: Die Grenze zaehlt die vorhandenen Absaetze, kuerzen hilft nicht.
+        self.assertIn("Absatzgrenze melden", r["hinweis"])
+        self.assertNotIn("kürze", r["hinweis"])
         self.assertEqual(r["post_id"], 813)
 
     async def test_text_anlegen_fehler_beim_anlegen_geht_durch(self):

@@ -179,3 +179,36 @@ class ZeitauftragServerTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ZeitauftragAntwortformTests(unittest.IsolatedAsyncioTestCase):
+    """Cloud-worker2 35841 M1: Erfolg nur mit 2xx in der erwarteten Form."""
+
+    async def test_lesen_ohne_liste_ist_fehler(self):
+        for antwort in (httpx.Response(200, json={"id": 1}), httpx.Response(200, text="kaputt"),
+                        httpx.Response(307, headers={"location": "/anders"}), httpx.Response(204)):
+            welt = Welt(antwort=antwort)
+            r = await welt.rufe("zeitauftraege", {})
+            self.assertEqual(r.get("error"), "swfme_antwort_unerwartet", antwort.status_code)
+            self.assertEqual(len(welt.anfragen), 1)              # keiner Umleitung gefolgt
+
+    async def test_schreiben_ohne_id_ist_ausgang_unklar(self):
+        for name, args in (("zeitauftrag_aendern", {"id": 3, "text": "neu"}), ("zeitauftrag_abschalten", {"id": 3})):
+            for antwort in (httpx.Response(200, json={"id": "3"}), httpx.Response(200, json={"id": True}),
+                            httpx.Response(200, json=[{"id": 3}]), httpx.Response(302, headers={"location": "/x"})):
+                welt = Welt(antwort=antwort)
+                r = await welt.rufe(name, args)
+                self.assertEqual(r.get("error"), "ausgang_unklar", (name, antwort.status_code))
+                self.assertIn("nachsehen", r["detail"])
+                self.assertEqual(len(welt.anfragen), 1)
+
+    async def test_gueltige_antworten_unveraendert(self):
+        liste = await Welt().rufe("zeitauftraege", {})         # FastMCP liefert Listen je Eintrag einzeln
+        self.assertNotIn("error", liste if isinstance(liste, dict) else liste[0])
+        self.assertEqual((liste if isinstance(liste, dict) else liste[0])["id"], 1)
+        self.assertEqual((await Welt().rufe("zeitauftrag_abschalten", {"id": 1}))["id"], 1)
+
+    async def test_liste_nennt_read_statt_verwalten(self):
+        t = {x.name: " ".join(x.description.split()) for x in await Welt().mcp.list_tools()}
+        self.assertIn("`swfme:read` (alle deines Mandanten)", t["zeitauftraege"])
+        self.assertNotIn("verwalten", t["zeitauftraege"])

@@ -22,6 +22,10 @@ RECHT = (
     "Recht: `swfme:zeitauftrag:eigene` (nur Aufträge an dich selbst) oder `swfme:zeitauftrag:verwalten` (Steward: an "
     "Agenten des eigenen Mandanten). Fehlt es, kommt 403; nicht umgehen, das Recht beim Steward bzw. AuthAPI beantragen."
 )
+RECHT_LESEN = (
+    "Recht: `swfme:zeitauftrag:eigene` (nur Aufträge an dich selbst) oder `swfme:read` (alle deines Mandanten). Fehlt "
+    "es, kommt 403; nicht umgehen."
+)
 KOSTEN = (
     "Kosten: Jeder Termin weckt den Agenten, also einen Zug. Die Antwort nennt `weckrufe_je_tag`; alle 15 Minuten "
     "sind 96 Züge am Tag. Reicht ein Ereignis (etwa eine eingehende Mail), ist das sparsamer."
@@ -83,7 +87,19 @@ class ZeitauftragKlient:
         if r.status_code >= 400:
             detail = body.get("detail") if isinstance(body, dict) else body
             return _fehler(_code_aus(detail, r.status_code), detail, r.status_code)
-        return body
+        # Erfolg nur mit 2xx in der erwarteten Form (Cloud-worker2 35841 M1): Liste beim Lesen, Objekt mit
+        # ganzzahliger id beim Schreiben. Umleitungen folgt der Klient nicht (httpx-Vorgabe), sie zaehlen hier mit.
+        if method == "GET":
+            if 200 <= r.status_code < 300 and isinstance(body, list):
+                return body
+            return _fehler("swfme_antwort_unerwartet",
+                           f"Die swfme-api antwortete mit HTTP {r.status_code} ohne die erwartete Liste.", 502)
+        if (200 <= r.status_code < 300 and isinstance(body, dict)
+                and isinstance(body.get("id"), int) and not isinstance(body.get("id"), bool)):
+            return body
+        return _fehler("ausgang_unklar",
+                       f"Die swfme-api antwortete mit HTTP {r.status_code} ohne bestätigten Zeitauftrag. Ob die "
+                       "Änderung ankam, ist offen: erst mit `zeitauftraege` nachsehen, nicht blind wiederholen.", 0)
 
 
 def register_zeitauftrag_tools(mcp, klient: ZeitauftragKlient) -> None:
@@ -91,7 +107,7 @@ def register_zeitauftrag_tools(mcp, klient: ZeitauftragKlient) -> None:
 
     @mcp.tool(name="zeitauftraege", description=f"""Deine Zeitaufträge auflisten: id, an, cron, zone, text, aktiv,
         naechster Termin und `weckrufe_je_tag`. Mit `swfme:zeitauftrag:eigene` siehst du nur die an dich selbst, mit
-        `swfme:read` alle deines Mandanten. {RECHT}""")
+        `swfme:read` alle deines Mandanten. {RECHT_LESEN}""")
     async def zeitauftraege() -> Any:
         return await klient.rufen("GET")
 

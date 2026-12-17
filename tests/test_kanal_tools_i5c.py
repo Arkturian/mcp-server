@@ -102,12 +102,23 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
              {"json_body": {"mode": "append", "text": "Erster Absatz\n\nZweiter"}}),
         ])
         self.assertEqual(aus["post_id"], 812)
-        self.assertIs(aus["text_geschrieben"], True)
+        self.assertEqual(aus["text_stand"], "geschrieben")
 
     async def test_text_anlegen_ohne_text_ein_aufruf(self):
         await self.rufe("kanal_text_anlegen", {"kanal_id": K, "titel": "Liste"})
         self.assertEqual(self.calls, [("POST", "/api/v1/kanal-dokumente",
                                        {"json_body": {"kanal_id": K, "titel": "Liste"}})])
+
+    async def test_text_anlegen_ohne_post_id_schreibt_nicht(self):
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return {"nachricht": {"id": N}}
+
+        mcp = FastMCP("isolated-kanal-text-ohne-id")
+        register_kanal_tools(mcp, transport)
+        r = _ergebnis(await mcp.call_tool("kanal_text_anlegen", {"kanal_id": K, "titel": "X", "text": "Hallo"}))
+        self.assertEqual((r["text_stand"], len(self.calls)), ("nicht_geschrieben", 1))
+        self.assertTrue(r["text_fehler"])
 
     async def test_text_anlegen_meldet_gescheiterten_anfangstext(self):
         """Steht die Karte schon, geht der Fehler des zweiten Schritts an den Agenten, nicht verloren."""
@@ -120,8 +131,9 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         mcp = FastMCP("isolated-kanal-text-fehler")
         register_kanal_tools(mcp, transport)
         r = _ergebnis(await mcp.call_tool("kanal_text_anlegen", {"kanal_id": K, "titel": "X", "text": "Hallo"}))
-        self.assertIs(r["text_geschrieben"], False)
+        self.assertEqual(r["text_stand"], "unbestaetigt")
         self.assertIn("collab_doc_too_large", r["text_fehler"])
+        self.assertIn("doc_get_structured", r["hinweis"])
         self.assertEqual(r["post_id"], 813)
 
     async def test_text_anlegen_fehler_beim_anlegen_geht_durch(self):
@@ -152,7 +164,8 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_beschreibung_nennt_regeln(self):
         tools = {t.name: t for t in await self.mcp.list_tools()}
         text = tools["kanal_text_anlegen"].description
-        for teil in ("kanal_texte", "refine_phrase", 'mode="replace"', "@Name", "antwort_auf"):
+        for teil in ("kanal_texte", "refine_phrase", 'mode="replace"', "@Name", "antwort_auf", "gefragt",
+                     "posts_notify_level", "unbestaetigt", "doc_get_structured", "expected_version"):
             self.assertIn(teil, text)
         self.assertIn("antwort_auf", tools["kanal_text_anlegen"].inputSchema["properties"])
 

@@ -30,11 +30,13 @@ def test_kein_codepilot_zugang_im_modul():
 
 
 def test_kataloge_nennen_codepilot_nicht():
-    with TestClient(server.app) as c:
-        for pfad in ("/", "/.well-known/mcp.json"):
-            r = c.get(pfad)
-            assert r.status_code == 200, pfad
-            assert "codepilot" not in r.text.lower(), pfad
+    # Ohne `with`: kein Lebenszyklus der App. Die Sitzungsverwalter laufen je Instanz nur einmal, ein Start hier
+    # liesse spaetere Tests mit eigenem Start scheitern (test_ohne_get_strom_4646).
+    c = TestClient(server.app)
+    for pfad in ("/", "/.well-known/mcp.json"):
+        r = c.get(pfad)
+        assert r.status_code == 200, pfad
+        assert "codepilot" not in r.text.lower(), pfad
 
 
 def test_comm_behaelt_die_menschen_werkzeuge():

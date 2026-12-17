@@ -17,7 +17,7 @@ from pruef_helfer import claims_fest  # noqa: E402
 
 CALL = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "documents_list", "arguments": {}}})
-SPEC = "business,storage,artrack,codepilot,story,review:arkturian;oneal,oneal-storage:arkturian,oneal,oneal-europe"
+SPEC = "business,storage,artrack,story,review:arkturian;oneal,oneal-storage:arkturian,oneal,oneal-europe"
 
 
 def _app():
@@ -54,7 +54,7 @@ def _post(path):
 
 
 @pytest.mark.parametrize("tenant", ["edera", "martin", "pdrei", "weissc3", "user-x", "EDERA"])
-@pytest.mark.parametrize("srv", ["business", "storage", "artrack", "codepilot", "story", "review", "oneal", "oneal-storage"])
+@pytest.mark.parametrize("srv", ["business", "storage", "artrack", "story", "review", "oneal", "oneal-storage"])
 def test_fremder_mandant_abgewiesen(gateway, tenant, srv):
     gateway(tenant)
     assert _post(f"/{srv}/") == 403

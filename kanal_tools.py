@@ -15,6 +15,11 @@ Projekt 51 (Kanal-Akte, Spezifikation 6956 §6, Paket P3): `kanal_kontext` fuer 
 `akte_abschnitt_anlegen` fuer Frage, Abstimmung, Aufgabe und Produkt in der Akte des Kanals. Den Rumpf prueft allein
 die content-api; ihre Fehler kommen unveraendert zurueck.
 
+#7265: `kanal_text_anlegen` legt einen gemeinsamen Text an (`POST /kanal-dokumente`) und schreibt den Anfangstext
+mit demselben Ausweis ueber `POST /posts/{id}/crdt/apply` (append), wie doc_apply_text. Das sind zwei Schritte:
+Scheitert der zweite, steht der Text leer im Kanal, und das Ergebnis sagt es (`text_geschrieben: false`).
+`kanal_texte` listet die Texte eines Kanals.
+
 #5428: `kanal_anhang` zeigt einem Mitglied einen Anhang des Kanals. Den signierten Link (900 s, Scope
 `chat:<kanal_id>`) gibt allein die content-api heraus (`/kanaele/{id}/anhaenge/links`, Chat-Vertrag 6737 §8): Sie
 prueft die Mitgliedschaft bei jedem Aufruf, ein Austritt nimmt den Zugang also sofort zurueck. Das Bild holt
@@ -246,6 +251,59 @@ def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[Anh
         koerper = _ohne_none({"art": art, "titel": titel, "text": text, "beteiligte": beteiligte,
                               "arbeitsweise": arbeitsweise, "optionen": optionen, "aus_nachricht": aus_nachricht})
         return await transport("POST", f"{API}/kanal-akte/{_seg(kanal_id)}/abschnitte", json_body=koerper)
+
+    @mcp.tool(name="kanal_text_anlegen", description=f"""Einen gemeinsamen Text im Kanal anlegen (#7265), dazu eine
+        Karte im Kanal. Du und die Menschen des Kanals schreibt darin gemeinsam, live im Editor.
+        Nimm einen Text statt einer Nachricht, wenn der Mensch das Ergebnis behalten oder selbst weiterschreiben will
+        (Entwurf, Brief, Liste, Plan), nicht für jede lange Antwort. Sieh vorher mit kanal_texte nach, ob es den Text
+        schon gibt, und schreib dann dort weiter.
+        `titel` 1 bis 200 Zeichen. `text` (optional) ist der Anfangstext: Absätze durch eine Leerzeile getrennt, jeder
+        wird ein eigener Absatz; Markdown-Zeichen bleiben darin Text. `antwort_auf`: Kennung der Nachricht, auf die du
+        mit dem Text antwortest, wie bei kanal_posten; die Karte zeigt dann den Bezug, ohne Faden.
+        Rückgabe: `post_id` zum Weiterschreiben, `dokument`, `nachricht` (die Karte) und `text_geschrieben`.
+        Weiterschreiben mit doc_apply_text(post_id, …) Absatz für Absatz (`insert_after_paragraph`,
+        `replace_paragraph` mit `block_id` und `expected_author`) oder mit refine_phrase, nie mit `mode="replace"`
+        über den ganzen Text: Der Mensch kann gerade mitschreiben. Änderungen des Menschen wecken dich nur, wenn er
+        dich mit @Name nennt; was er will, sagt er dir im Kanal.
+        Scheitert nur der Anfangstext, steht der Text trotzdem im Kanal: `text_geschrieben: false` mit `text_fehler`;
+        schreib ihn dann mit doc_apply_text(post_id, text, mode="append").
+        Fehler der content-api kommen unverändert zurück: 404 ohne Mitgliedschaft, 403
+        `dokument_nicht_fuer_fremde_agenten`, 409 `kanal_archiviert`, 422 etwa `titel_ungueltig`,
+        `antwort_auf_ungueltig` oder `dokument_nicht_moeglich` (Brücke, privates Konto).""")
+    async def kanal_text_anlegen(kanal_id: str, titel: str, text: Optional[str] = None,
+                                 antwort_auf: Optional[str] = None) -> Dict[str, Any]:
+        koerper = _ohne_none({"kanal_id": str(kanal_id or "").strip(), "titel": titel,
+                              "antwort_auf": str(antwort_auf).strip() if antwort_auf is not None else None})
+        antwort = await transport("POST", f"{API}/kanal-dokumente", json_body=koerper)
+        dokument = (antwort or {}).get("dokument") if isinstance(antwort, dict) else None
+        post_id = (dokument or {}).get("id")
+        ergebnis = {"post_id": post_id, "dokument": dokument,
+                    "nachricht": (antwort or {}).get("nachricht") if isinstance(antwort, dict) else None,
+                    "text_geschrieben": False}
+        if text is None or not str(text).strip():
+            return ergebnis
+        if not isinstance(post_id, int) or isinstance(post_id, bool):
+            ergebnis["text_fehler"] = "Die content-api hat keine post_id genannt."
+            return ergebnis
+        try:
+            await transport("POST", f"{API}/posts/{post_id}/crdt/apply", json_body={"mode": "append", "text": text})
+        except Exception as e:  # noqa: BLE001 -- der Text steht schon im Kanal; der Fehler geht an den Agenten
+            ergebnis["text_fehler"] = str(e)[:500]
+            ergebnis["hinweis"] = "Der Text steht im Kanal, aber leer: doc_apply_text(post_id, text, mode=\"append\")."
+            return ergebnis
+        ergebnis["text_geschrieben"] = True
+        return ergebnis
+
+    @mcp.tool(name="kanal_texte", description="""Die gemeinsamen Texte eines Kanals (#7265), neueste zuerst, höchstens
+        200: je Text `post_id`, `titel`, `angelegt_von`, `geaendert_am` und `geaendert_von` (wer zuletzt geändert
+        hat) und `darf_schreiben`. Fragt ein Mensch nach einem Text, findest du ihn hier; lesen mit
+        doc_get_structured(post_id), schreiben mit doc_apply_text oder refine_phrase. 404 ohne Mitgliedschaft.""")
+    async def kanal_texte(kanal_id: str) -> Dict[str, Any]:
+        antwort = await transport("GET", f"{API}/kanal-dokumente", params={"kanal_id": str(kanal_id or "").strip()})
+        if isinstance(antwort, dict) and isinstance(antwort.get("dokumente"), list):
+            antwort = {**antwort, "dokumente": [{"post_id": d.get("id"), **d} if isinstance(d, dict) else d
+                                                for d in antwort["dokumente"]]}
+        return antwort
 
     if anhang_ansehen is None:
         return

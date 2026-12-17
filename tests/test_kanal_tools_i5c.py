@@ -22,7 +22,14 @@ K = "01JKANAL000000000000000001"
 N = "01JCHAT0000000000000000001"
 NAMEN = {"kanal_liste", "kanal_lesen", "kanal_posten", "thread_antworten", "faden_lesen", "reaktion_setzen",
          "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen",
-         "nachricht_loeschen", "kanal_anlegen", "kanal_mitglieder"}
+         "nachricht_loeschen", "kanal_anlegen", "kanal_mitglieder", "kanal_text_anlegen", "kanal_texte"}
+
+
+def _ergebnis(antwort):
+    """FastMCP.call_tool liefert je nach Version (content, structured) oder nur content."""
+    if isinstance(antwort, tuple):
+        antwort = antwort[0]
+    return json.loads(antwort[0].text)
 
 
 class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
@@ -76,6 +83,78 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[1][2]["json_body"], {"text": "Von mir aus."})
         tools = {t.name: t for t in await self.mcp.list_tools()}
         self.assertIn("antwort_auf", tools["kanal_posten"].inputSchema["properties"])
+
+    async def test_text_anlegen_mit_anfangstext_und_bezug(self):
+        """#7265: anlegen, dann der Anfangstext mit demselben Ausweis ueber crdt/apply (append)."""
+        antworten = [{"dokument": {"id": 812, "titel": "Entwurf"}, "nachricht": {"id": N}}, {"applied": True}]
+
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return antworten.pop(0)
+
+        mcp = FastMCP("isolated-kanal-text")
+        register_kanal_tools(mcp, transport)
+        aus = _ergebnis(await mcp.call_tool("kanal_text_anlegen", {
+            "kanal_id": f" {K} ", "titel": "Entwurf", "text": "Erster Absatz\n\nZweiter", "antwort_auf": f" {N} "}))
+        self.assertEqual(self.calls, [
+            ("POST", "/api/v1/kanal-dokumente", {"json_body": {"kanal_id": K, "titel": "Entwurf", "antwort_auf": N}}),
+            ("POST", "/api/v1/posts/812/crdt/apply",
+             {"json_body": {"mode": "append", "text": "Erster Absatz\n\nZweiter"}}),
+        ])
+        self.assertEqual(aus["post_id"], 812)
+        self.assertIs(aus["text_geschrieben"], True)
+
+    async def test_text_anlegen_ohne_text_ein_aufruf(self):
+        await self.rufe("kanal_text_anlegen", {"kanal_id": K, "titel": "Liste"})
+        self.assertEqual(self.calls, [("POST", "/api/v1/kanal-dokumente",
+                                       {"json_body": {"kanal_id": K, "titel": "Liste"}})])
+
+    async def test_text_anlegen_meldet_gescheiterten_anfangstext(self):
+        """Steht die Karte schon, geht der Fehler des zweiten Schritts an den Agenten, nicht verloren."""
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            if path.endswith("/crdt/apply"):
+                raise RuntimeError("Upstream 409 from POST …: collab_doc_too_large")
+            return {"dokument": {"id": 813}, "nachricht": {"id": N}}
+
+        mcp = FastMCP("isolated-kanal-text-fehler")
+        register_kanal_tools(mcp, transport)
+        r = _ergebnis(await mcp.call_tool("kanal_text_anlegen", {"kanal_id": K, "titel": "X", "text": "Hallo"}))
+        self.assertIs(r["text_geschrieben"], False)
+        self.assertIn("collab_doc_too_large", r["text_fehler"])
+        self.assertEqual(r["post_id"], 813)
+
+    async def test_text_anlegen_fehler_beim_anlegen_geht_durch(self):
+        """Scheitert schon das Anlegen (404, 422), kommt der Fehler unveraendert, und es folgt kein Schreiben."""
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            raise RuntimeError("Upstream 404 from POST …: kanal_unbekannt")
+
+        mcp = FastMCP("isolated-kanal-text-404")
+        register_kanal_tools(mcp, transport)
+        with self.assertRaises(Exception) as ctx:
+            await mcp.call_tool("kanal_text_anlegen", {"kanal_id": K, "titel": "X", "text": "Hallo"})
+        self.assertIn("kanal_unbekannt", str(ctx.exception))
+        self.assertEqual([c[1] for c in self.calls], ["/api/v1/kanal-dokumente"])
+
+    async def test_texte_mit_post_id(self):
+        async def transport(method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return {"kanal_id": K, "dokumente": [{"id": 812, "titel": "Entwurf", "geaendert_von": "agent:Content"}]}
+
+        mcp = FastMCP("isolated-kanal-texte")
+        register_kanal_tools(mcp, transport)
+        aus = _ergebnis(await mcp.call_tool("kanal_texte", {"kanal_id": K}))
+        self.assertEqual(self.calls, [("GET", "/api/v1/kanal-dokumente", {"params": {"kanal_id": K}})])
+        d = aus["dokumente"][0]
+        self.assertEqual((d["post_id"], d["titel"], d["geaendert_von"]), (812, "Entwurf", "agent:Content"))
+
+    async def test_text_beschreibung_nennt_regeln(self):
+        tools = {t.name: t for t in await self.mcp.list_tools()}
+        text = tools["kanal_text_anlegen"].description
+        for teil in ("kanal_texte", "refine_phrase", 'mode="replace"', "@Name", "antwort_auf"):
+            self.assertIn(teil, text)
+        self.assertIn("antwort_auf", tools["kanal_text_anlegen"].inputSchema["properties"])
 
     async def test_posten_mit_karte(self):
         ref = {"post_id": 6689, "section_id": "t-50c90d674373"}

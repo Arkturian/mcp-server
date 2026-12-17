@@ -28,7 +28,6 @@ KODIERT = "Ziel%2Fsuspend%3F"
 # Werkzeug -> Parameter, die im Pfad stehen (#4718, Zaehlung in Kommentar 16905). `None`: der Wert kommt aus
 # der Antwort des Dienstes (ask_human: id der angelegten Anfrage).
 WERKZEUGE = {
-    "codepilot_ask_human": None,
     "comm_ask_human": None,
     **{f"content_sections_{w}": ("section_id",) for w in (
         "get", "reply", "pass", "reihum", "private_reply", "private_replies", "patch", "decline", "vote",
@@ -217,7 +216,7 @@ def test_attachment_id_prueft_das_werkzeug_selbst():
     assert pfade == [] and out[0]["error"] == "invalid_attachment_id"
 
 
-@pytest.mark.parametrize("name", ["comm_ask_human", "codepilot_ask_human"])
+@pytest.mark.parametrize("name", ["comm_ask_human"])
 def test_schluessel_kommen_vom_test_nicht_vom_import(name, monkeypatch):
     """#5042: Auch wenn `server` ohne COMM_API_KEY importiert wurde (nacktes `pytest`, Wurzel-Testdateien zuerst),
     erreicht das Werkzeug die Attrappe. Vorher: `COMM_API_KEY not configured`, kein Aufruf."""

@@ -103,7 +103,7 @@ def test_oauth_scope_oeffnet_nur_seinen_server(gateway, monkeypatch):
 # test_fremde_zielgruppen_401 mit echt signierten Tokens.
 
 
-@pytest.mark.parametrize("srv", ["business", "oneal-storage", "codepilot", "artrack", "story"])
+@pytest.mark.parametrize("srv", ["business", "oneal-storage", "artrack", "story"])
 def test_hauptschluessel_server_nur_ausdruecklich(gateway, srv):
     mit, post = gateway
     assert srv in auth.EXPLICIT_ONLY_SERVERS

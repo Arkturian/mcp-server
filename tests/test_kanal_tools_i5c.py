@@ -23,7 +23,7 @@ N = "01JCHAT0000000000000000001"
 NAMEN = {"kanal_liste", "kanal_lesen", "kanal_posten", "thread_antworten", "faden_lesen", "reaktion_setzen",
          "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen",
          "nachricht_loeschen", "kanal_anlegen", "kanal_mitglieder", "kanal_text_anlegen", "kanal_texte",
-         "kanal_benennen"}
+         "kanal_benennen", "besprechung_frage", "besprechung_antworten", "besprechung_nachlesen"}
 
 
 def _ergebnis(antwort):
@@ -183,6 +183,24 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         text = tools["kanal_benennen"].description
         for teil in ("höchstens drei Wörter", "name_vom_menschen", "nur_agent_des_gespraechs", "kein Satz"):
             self.assertIn(teil, text)
+
+    async def test_besprechung_werkzeuge_7283(self):
+        F = "01JFRAGE000000000000000001"
+        await self.rufe("besprechung_frage", {"frage_id": F})
+        await self.rufe("besprechung_antworten", {"frage_id": F, "text": "Offen ist die Auflage."})
+        await self.rufe("besprechung_nachlesen", {"frage_id": F, "suche": "Druck", "von_min": 2})
+        await self.rufe("besprechung_nachlesen", {"frage_id": "x/../../posts/1"})
+        self.assertEqual(self.calls[0][:2], ("GET", f"/api/v1/chat/fragen/{F}"))
+        self.assertEqual(self.calls[1], ("POST", f"/api/v1/chat/fragen/{F}/antwort",
+                                         {"json_body": {"text": "Offen ist die Auflage."}}))
+        self.assertEqual(self.calls[2], ("GET", f"/api/v1/chat/fragen/{F}/nachlesen",
+                                         {"params": {"suche": "Druck", "von_min": 2}}))
+        self.assertEqual(self.calls[3][1], "/api/v1/chat/fragen/x%2F..%2F..%2Fposts%2F1/nachlesen")
+        tools = {t.name: t for t in await self.mcp.list_tools()}
+        self.assertIn("nicht im Kanal", tools["besprechung_frage"].description)
+        self.assertIn("kein Auftrag", tools["besprechung_frage"].description)
+        self.assertIn("einmal", tools["besprechung_antworten"].description)
+        self.assertIn("mit_externen", tools["besprechung_frage"].description)
 
     async def test_posten_mit_karte(self):
         ref = {"post_id": 6689, "section_id": "t-50c90d674373"}

@@ -293,6 +293,10 @@ PROJEKT_PATH = "/projekt"
 # Agenten-JWT verlässt die Instanz. Am Hub setzt ihn Cloud-Operator, auf Kundeninstanzen kommt er aus dem Soll.
 DRIVE_API_BASE = os.getenv("DRIVE_API_BASE", "").strip().rstrip("/")
 DRIVE_PATH = "/drive"
+# swfme-api der eigenen Instanz (#7078, Owner SWFME): Zeitauftraege am Server `cloud`. Ohne Vorgabe wie drive:
+# fehlt der Wert, antworten die Werkzeuge swfme_nicht_eingerichtet, und kein Agenten-JWT verlaesst den Gateway.
+# Am Hub setzt ihn Cloud-Operator, auf Kundeninstanzen der Kundenlauf (Engine lokal, http://127.0.0.1:8091).
+SWFME_API_BASE = os.getenv("SWFME_API_BASE", "").strip().rstrip("/")
 # Shared secret for cross-node IACP role addressing. Must match IACP_TOKEN
 # env on every cloud-api in the federation. Used by send_to_role().
 IACP_TOKEN = os.getenv("IACP_TOKEN", "").strip()
@@ -1170,6 +1174,14 @@ async def call_projekt_api(
         params=params,
         json_body=json_body,
     )
+
+
+def _swfme_headers() -> Dict[str, str]:
+    """Bearer des aufrufenden Agenten, sonst kein Aufruf (#7078): die Engine prueft Recht und Mandant dieses Ausweises."""
+    headers = _caller_auth_headers()
+    if "Authorization" not in headers:
+        raise ValueError("swfme_requires_caller: Zeitauftraege brauchen den Ausweis des aufrufenden Agenten")
+    return headers
 
 
 def _drive_headers() -> Dict[str, str]:
@@ -13685,6 +13697,9 @@ nur_sichtbar_mit(cloud_mcp, _RECHTE_WERKZEUGE, _RECHTE_SICHTBAR_MIT,
 # Eine Person im Auftrag des Menschen im Zug anlegen (#6820): siehe auftrag_person_tools, sichtbar nur mit Recht.
 import auftrag_person_tools as _apt  # noqa: E402
 _apt.register_auftrag_person_tools(cloud_mcp, call_cloud_api_antwort)
+# Zeitauftraege der eigenen swfme-api (#7078): mit dem Ausweis des Aufrufers, siehe zeitauftrag_tools.
+from zeitauftrag_tools import ZeitauftragKlient, register_zeitauftrag_tools  # noqa: E402
+register_zeitauftrag_tools(cloud_mcp, ZeitauftragKlient(SWFME_API_BASE, _swfme_headers))
 nur_sichtbar_mit(cloud_mcp, _apt.WERKZEUGE, _apt.SICHTBAR_MIT, lambda: _sicht_auth.current_caller_permissions())
 
 

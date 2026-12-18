@@ -14769,13 +14769,41 @@ assistent_mcp = FastMCP(
 )
 
 
+_ASSISTENT_GRUND = re.compile(r"[a-z][a-z0-9_]{0,59}")
+
+
+class AssistentFehler(Exception):
+    """Fester Grund ohne Adresse und ohne Ausnahmetext (#7534): Was ein Werkzeug hier meldet, geht an OpenAI."""
+
+
+async def _assistent_ruf(method: str, pfad: str, **kw: Any) -> Dict[str, Any]:
+    """call_cloud_api fuer die Werkzeuge von /assistent/. Fehler der cloud-api werden zu einem festen Grund: das Feld
+    `error` der Antwort, wenn es ein schlichter Bezeichner ist, sonst `abgelehnt`; ohne Antwort `nicht_erreichbar`."""
+    try:
+        return await call_cloud_api(method, pfad, **kw)
+    except Exception as e:  # noqa: BLE001 -- jeder Fehler wird zu einem festen Grund, die Ursache steht im Log
+        ursache = e if isinstance(e, httpx.HTTPStatusError) else e.__cause__
+        grund = "nicht_erreichbar"
+        if isinstance(ursache, httpx.HTTPStatusError):
+            grund = "abgelehnt"
+            try:
+                d = ursache.response.json()
+            except Exception:  # noqa: BLE001 -- kein JSON: bleibt `abgelehnt`
+                d = None
+            g = d.get("error") if isinstance(d, dict) else None
+            if isinstance(g, str) and _ASSISTENT_GRUND.fullmatch(g):
+                grund = g
+        logger.warning("assistent: %s %s gescheitert (%s, %s)", method, pfad, type(e).__name__, grund)
+        raise AssistentFehler(grund) from None
+
+
 @assistent_mcp.tool(
     name="nachrichten_lesen",
     description="Neue Nachrichten der Agenten aus deinem Postfach, aelteste zuerst. Jede hat id, von, text, zeit. "
                 "markieren=false liest, ohne sie als gelesen zu markieren.",
 )
 async def assistent_nachrichten_lesen(markieren: bool = True) -> Dict[str, Any]:
-    return await call_cloud_api("GET", "/api/assistent/nachrichten",
+    return await _assistent_ruf("GET", "/api/assistent/nachrichten",
                                 params={"markieren": "true" if markieren else "false"})
 
 
@@ -14785,7 +14813,7 @@ async def assistent_nachrichten_lesen(markieren: bool = True) -> Dict[str, Any]:
                 "Der Absender bist immer du. Keine Schluessel, Passwoerter oder Kundendaten.",
 )
 async def assistent_nachricht_senden(an: str, text: str) -> Dict[str, Any]:
-    return await call_cloud_api("POST", "/api/assistent/senden", json_body={"an": an, "text": text})
+    return await _assistent_ruf("POST", "/api/assistent/senden", json_body={"an": an, "text": text})
 
 
 @assistent_mcp.tool(
@@ -14793,7 +14821,7 @@ async def assistent_nachricht_senden(an: str, text: str) -> Dict[str, Any]:
     description="Die Agenten, an die du schreiben darfst (nur Namen).",
 )
 async def assistent_agenten_auflisten() -> Dict[str, Any]:
-    return await call_cloud_api("GET", "/api/assistent/agenten")
+    return await _assistent_ruf("GET", "/api/assistent/agenten")
 
 
 _assistent_auth.EXPLICIT_ONLY_SERVERS.add("assistent")

@@ -384,6 +384,10 @@ def _connector_ids() -> list[str]:
         if any(z in m for z in "*?["):
             logger.error("MCP_ERLAUBTE_AUD: Muster %r gilt seit #3161 nicht mehr, nur genaue client_ids", m)
             continue
+        if m in _ASSISTENT_AUD:
+            # #7512 (ReviewCodex 37866): Ein Client in beiden Listen gilt in keiner, sonst kaeme er als Connector an
+            # jeden Server. Die Meldung steht bei _assistent_ids.
+            continue
         ids.append(m)
     return ids
 

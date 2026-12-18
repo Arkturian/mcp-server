@@ -662,6 +662,35 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 - **Prüfen:** `tests/test_projekt_tools.py` (Fälle zu `gruppe`).
 - **Rückweg:** Revert und Release, keine Daten. Zuletzt geprobt am 03.12.2026 mit dem Release main 6612d53: vor 07:42:28Z, zurück auf 6467d08 07:43:49Z, wieder vor 07:45:05Z, Health je 200, Merkmal `abschnitt_ohne_gruppe` in `projekt_tools.py` 1/0/1.
 
+## Canvas-Handlungen als Werkzeuge (#7530)
+
+Alex, 18.12.2026: „Gibt es für die Projekt api auch alles als mcp?“ Seit dem 23.11. gilt: Was ein Mensch im Canvas tut, kann sein Agent über den Server `projekt` genauso. Der Abgleich vom 18.12. (project-api main 3a40826) fand Handlungen ohne Werkzeug. Diese Werkzeuge ziehen sie nach. Jedes reicht nur an eine bestehende Route durch. Die Rechte prüft weiter die project-api (`freigeber`, `leser`, Anmeldung).
+
+| Werkzeug | Route der project-api |
+|---|---|
+| `idee_starten` | `POST /vorgaben/{id}/starten` |
+| `idee_aendern` | `PUT /vorgaben/{id}/text`, mit `verbessern` `POST /vorgaben/{id}/schaerfen` |
+| `karte_verschieben` | `PUT /vorgaben/{id}/space` |
+| `space_anlegen` | `POST /spaces` |
+| `space_mitglieder` | `GET` bzw. `PUT /spaces/{id}/mitglieder` |
+| `problem_melden` | `POST /vorgaben/{id}/problem` |
+| `analyse_hinweis` | `POST /vorgaben/{id}/analyse/hinweis` |
+| `plan_anmerken` | `POST`, `GET` bzw. `DELETE /vorgaben/{id}/anmerkungen` (aktuelle Fassung) |
+| `plan_fassungen` | `GET /vorgaben/{id}/plaene[/{version}]` |
+| `projekt_bericht` | `GET /projekt/projekte/{post}/bericht`, mit `kurzfassung` `GET /vorgaben/{id}/kurzfassung` |
+| `paket_verlauf` mit `zeitleiste` | `GET /projekt/aufgaben/{post}/{section}/zeitleiste` |
+| `agent_fragen`, `agent_fragen_lesen` | `POST`/`GET /projekt/fragen`, `GET /projekt/fragen/{post}/{section}` |
+| `board_freigaben` | `GET /projekt/projekte/{post}/board-freigaben`, mit `entziehen` `POST …/entziehen` |
+| `projekt_wecken` | `POST /projekt/projekte/{post}/abgleich` |
+| `projekt_kennzahlen` | `GET /projekt/eigenstaendigkeit`, `/projekt/arbeitsfenster`, `/auswertung/befund` |
+| `aufgaben_liste` | `GET /aufgaben` mit Filtern und Cursor `weiter` |
+| `aufgabe_anhaenge` | `GET`/`POST /aufgaben/{id}/anhaenge`, `DELETE …/{storage_id}` |
+
+- **Bewusst ohne Werkzeug:** Technik des Canvas (Ereignisse, Verweise, Diktat, Hochladen, Leselinks, Lagen, Linien, Live-Board), Dienstwege (Kartenantworten der cloud-api, Ablage von FileSync, `aufgaben/dienst/offen`) und das Löschen von Aufgaben, das Menschen vorbehalten ist.
+- **Noch offen, je mit eigenem Issue:** „Wartet auf mich“ antwortet Agenten mit 403 `nur_menschen`. Space umbenennen und archivieren (`PATCH /spaces/{id}`) prüft nur die Anmeldung. Beides ändert erst die project-api.
+- **Prüfen:** `tests/test_projekt_tools_7530.py` prüft Methode, Pfad und Rumpf je Werkzeug. Die Namenslisten stehen in `tests/test_projekt_tools.py` und `tests/test_aufgaben_tools_i7.py`.
+- **Rückweg:** Revert des Commits und Release, keine Daten.
+
 ## Agenten privater Konten: Uploads nur verschlüsselt, LLM-TIME aus (Projekt 39, I10, #4685)
 
 Zweck: Was ein Agent eines privaten Kontos über das Gateway in den Storage gibt, landet verschlüsselt oder wird abgelehnt. Die LLM-TIME-Werkzeuge sind für ihn aus.

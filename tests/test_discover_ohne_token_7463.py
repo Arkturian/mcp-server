@@ -35,6 +35,7 @@ def _app():
 def ruf(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_REQUIRE_JWT", True)
     monkeypatch.setattr(auth, "GATEWAY_SERVER", {"cloud", "content"}, raising=False)
+    monkeypatch.setattr(auth, "GATEWAY_PFADE", {"/cloud/", "/content/"}, raising=False)    # was mount_mcp eintraegt
     monkeypatch.setattr(auth, "_ohne_token", {}, raising=False)
     monkeypatch.setattr(auth, "_ohne_token_fenster", [float("-inf"), 0, 0], raising=False)
     WEITER.clear()
@@ -53,6 +54,21 @@ def _disc(i=7):
     return {"jsonrpc": "2.0", "id": i, "method": "server/discover", "params": {}}
 
 
+def test_mount_traegt_den_endpunkt_ein(monkeypatch):
+    """Am echten Weg wie test_server_traegt_seine_eingehaengten_server_ein (#5871): mount_mcp traegt den Endpunkt genau
+    so ein, wie eingehaengt, mit Schraegstrich am Ende und ohne die Schreibweise zu aendern."""
+    import server
+    monkeypatch.setattr(server.app, "mount", lambda *a, **k: None)
+    monkeypatch.setattr(server, "ENABLED_MCPS", None)
+    monkeypatch.setattr(auth, "GATEWAY_SERVER", set(), raising=False)
+    monkeypatch.setattr(auth, "GATEWAY_PFADE", set(), raising=False)
+    monkeypatch.setattr(server, "_ALLE_GEMOUNTETEN", set())
+    assert server.mount_mcp("Probe7464", "/Probe7464", object()) is True
+    assert server.mount_mcp("zwei", "/zwei/", object()) is True
+    import auth as aktuell
+    assert aktuell.GATEWAY_PFADE == {"/Probe7464/", "/zwei/"}
+
+
 @pytest.mark.parametrize("i", [7, "a-1"])
 def test_discover_ohne_token_minus_32601_ohne_weiterleitung(ruf, i):
     r = ruf(_disc(i))
@@ -69,6 +85,9 @@ def test_discover_ohne_token_minus_32601_ohne_weiterleitung(ruf, i):
     ([_disc(1)], "/cloud/", None),                                                              # Stapel: wie bisher
     ([_disc(1), {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}], "/cloud/", None),
     (_disc(), "/unbekannt/", None),                                                              # kein eingehaengter Server
+    (_disc(), "/CLOUD/", None),                                  # ReviewCodex 37503 M1: nur der Endpunkt, wie eingehaengt
+    (_disc(), "/cloud/sonst/", None),
+    (_disc(), "/cloud", None),                                   # ohne Schraegstrich: 307 vom Server, nicht hier
     (_disc(), "/cloud/", {"X-AgentOS-Weg": "oeffentlich"}),                                     # oeffentlicher Weg
 ])
 def test_alles_andere_bleibt_403(ruf, rumpf, pfad, kopf):

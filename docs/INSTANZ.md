@@ -178,7 +178,7 @@ Je Schritt Health beim ersten Versuch, öffentliche Probe 200, `mcp-werkzeuge-za
 
 ### Zweck
 
-Ohne Token antwortet das Gateway auf alles außer dem Handshake mit 403 `{"error":"Authorization required"}` (34 Byte), auf GET mit 405. Bis #5871 schrieb es dazu keine Zeile. Am 09.12.2026 standen am Hub Wellen solcher 403 von Satelliten (oneal 52, tommy 48 in zehn Minuten); ob ein Recht fehlte (`RBAC denied`, mit Zeile) oder das Token ganz, ließ sich nur an der Länge der Antwort erraten. Ursache war ein Agent, dessen Helper beim Start kein Token bekam (cloud-api #5871).
+Ohne Token antwortet das Gateway auf alles außer dem Handshake mit 403 `{"error":"Authorization required"}` (34 Byte), auf GET mit 405. Ausnahme seit #7464: Eine einzelne Anfrage `server/discover` mit `id` (Text oder ganze Zahl) an genau einen eingehängten Endpunkt (`/<pfad>/`, wie `mount_mcp` ihn einträgt) beantwortet das Gateway selbst mit 200 und JSON-RPC `-32601 Method not found`, ohne Weiterleitung und ohne Angabe. Claude Code ab 2.1.352 schickt sie beim Start vor dem headersHelper; vorher löste sie bei großen Neustarts den Alarm `mcp_verbinden_403` aus. Auf dem öffentlichen Weg (`X-AgentOS-Weg`), für Stapel, andere Pfade und jede andere Methode bleibt es bei 403, und diese Abweisungen zählt der Alarm weiter. Bis #5871 schrieb es dazu keine Zeile. Am 09.12.2026 standen am Hub Wellen solcher 403 von Satelliten (oneal 52, tommy 48 in zehn Minuten); ob ein Recht fehlte (`RBAC denied`, mit Zeile) oder das Token ganz, ließ sich nur an der Länge der Antwort erraten. Ursache war ein Agent, dessen Helper beim Start kein Token bekam (cloud-api #5871).
 
 Jetzt schreibt das Gateway je Abweisung ohne Token (nur die 403, nicht die 405 auf GET):
 

@@ -273,8 +273,11 @@ OHNE_ANMELDUNG = {"initialize", "notifications/initialized", "ping"}
 # Server `server/discover`, bevor der headersHelper greift, also ohne Token. Die eingehaengten Server (mcp 1.27) kennen
 # die Methode nicht. Das Gateway antwortet darauf selbst wie ein Server ohne diese Methode (JSON-RPC -32601), ohne
 # Weiterleitung und ohne jede Angabe. Vorher kam 403, bei einem grossen Neustart Hunderte in einer Minute (Alarm 401/403).
-# Nur eine einzelne Anfrage mit id an einen eingehaengten Server, nie auf dem oeffentlichen Weg.
+# Nur eine einzelne Anfrage mit id an genau einen eingehaengten Endpunkt, nie auf dem oeffentlichen Weg.
 UNBEKANNT_OHNE_ANMELDUNG = "server/discover"
+# ReviewCodex 37503 M1: die Endpunkte genau so, wie mount_mcp sie einhaengt (`/<pfad>/`, Gross- und Kleinschreibung wie
+# eingehaengt). GATEWAY_SERVER (erster Pfadteil, klein) bleibt der Name fuer die Protokollzeile, nicht dieser Abgleich.
+GATEWAY_PFADE: set = set()
 
 # #5096 (Befund Cloud-Operator 04.12., CW2 S1): Kopf, den nginx auf dem oeffentlichen Weg /svc/mcp/ einer Instanz
 # fest setzt (`proxy_set_header X-AgentOS-Weg oeffentlich;`, ein Wert des Clients wird ueberschrieben). Mit ihm gelten
@@ -1173,7 +1176,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                                      "error": {"code": -32602, "message": _grund}}, status_code=400)
         if not oeffentlich and request.method == "POST" and einzeln is not None and methoden == [UNBEKANNT_OHNE_ANMELDUNG] \
                 and isinstance(einzeln.get("id"), (str, int)) and not isinstance(einzeln.get("id"), bool) \
-                and _extract_mcp_server_from_path(pfad).lower() in GATEWAY_SERVER:
+                and pfad in GATEWAY_PFADE:
             return JSONResponse({"jsonrpc": "2.0", "id": einzeln["id"],
                                  "error": {"code": -32601, "message": "Method not found"}}, status_code=200)
         if not oeffentlich and request.method == "POST" and methoden and all(m in OHNE_ANMELDUNG for m in methoden):

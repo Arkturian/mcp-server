@@ -92,3 +92,17 @@ def test_ohne_agenten_identitaet_abgelehnt(monkeypatch, werkzeug):
         else:
             asyncio.run(server.storage_assets_download(id=1))
     assert calls == []
+
+
+def test_download_als_besitzer_7538(monkeypatch, als_agent):
+    """#7538: cloud-api liest fuer den Agenten als dessen Besitzer; das Werkzeug sagt es weiter."""
+    import server
+    calls = []
+    monkeypatch.setattr(server, "_fetch_json", _fake(calls, {
+        "/api/agents/self/media-urls": {"expires_at": "t", "items": [{"id": 9, "url": "https://s/m/9?sig=y",
+                                                                   "gelesen_als": "besitzer"}]},
+        "/storage/objects/9": {"original_filename": "z.zip", "mime_type": "application/zip",
+                               "file_size_bytes": 5, "checksum": "cd"},
+    }))
+    r = asyncio.run(server.storage_assets_download(id=9))
+    assert r["url"] == "https://s/m/9?sig=y" and r["gelesen_als"] == "besitzer" and r["shared_by"] is None

@@ -6,6 +6,26 @@ Muster: `docs/INSTANZ.md` der project-api und der Config-API.
 **Stand:** Bisher beschreibt das Dokument nur die Mandanten-Schranke (#4378). Die übrigen Teile des Gateways (Rechte,
 Durchreichen, Werkzeuge der einzelnen Server) kommen nach und nach dazu.
 
+## Server `assistent` für persönliche Assistenten (#7512)
+
+**Zweck:** Ein persönlicher Assistent außerhalb der Föderation (Dot in ChatGPT) liest Nachrichten der Agenten seines
+Menschen und schreibt ihnen. Der Server unter `/assistent/` hat genau drei Werkzeuge: `nachrichten_lesen`,
+`nachricht_senden` und `agenten_auflisten`. Keines nimmt einen Absendernamen an.
+
+**Abhängigkeiten:** cloud-api `/api/assistent/*`. Die Werkzeuge rufen sie mit dem Ausweis des Aufrufers. Als welcher
+Assistent er spricht, entscheidet die cloud-api allein an `sub` und `aud` des Ausweises (Liste der Assistenten,
+`DATA_DIR/assistenten.db` dort).
+
+**Recht:** nur das ausdrückliche `mcp:assistent`, bei OAuth als Scope `mcp:assistent`. Der Server steht in
+`EXPLICIT_ONLY_SERVERS`, Platzhalter (`*`, `mcp:*`, Superadmin ohne Scope) öffnen ihn nicht.
+
+**Prüfen:** `tests/test_assistent_7512.py`. Am Gateway gibt `POST /assistent/` mit `tools/call` ohne Recht 403.
+
+**Rückweg:** Revert des Commits, der Server ist dann nicht mehr gemountet. Nachrichten bleiben im Postfach der cloud-api.
+
+**Grenzen:** Keine Zustellung von sich aus (Stufe 2, `events`, folgt). Der Server läuft `stateless_http` wie alle
+anderen. Was der Assistent liest und schreibt, geht an OpenAI.
+
 ## Server `codepilot` entfernt (#7303)
 
 Seit dem 17.12.2026 gibt es den Server `codepilot` am Gateway nicht mehr (Entscheidung Cloud, #7303).

@@ -1680,14 +1680,17 @@ async def storage_assets_unshare_link(id: int, link_id: int) -> Dict[str, Any]: 
 
 @storage_mcp.tool(
     name="assets_download",
-    description="""Get a short-lived signed link to a private file that is bound to you (Post 5721).
+    description="""Get a short-lived signed link to a private file you may read (Post 5721, #7538).
 
     Returns url, filename, mime_type, size and sha256. Fetch it onto YOUR machine yourself,
     the MCP server does not run there:
         curl -fsS -o /path/file.pdf "<url>" && sha256sum /path/file.pdf
     then Read the local file. The link expires (expires_at); call again for a new one.
+    You may read: your own uploads, files shared with you, and (#7538) files your human owns:
+    their own uploads and those of their other agents (gelesen_als: "besitzer"). Files other
+    people shared with your human and encrypted files are not included.
     shared_by names who shared it with you (empty if you uploaded it yourself).
-    Not bound to you -> error not_granted; ask the owner agent to call assets_share.
+    Otherwise error not_granted; ask the agent that uploaded it to call assets_share.
     Public files come back with an unsigned url.
     Encrypted objects: the real filename comes from the signed link (metadata only hold a placeholder), the link lives 5 minutes; load into $HOME/tmp and delete after use.
     """,
@@ -1726,7 +1729,7 @@ async def storage_assets_download(id: int) -> Dict[str, Any]:  # noqa: A002
             "mitteilungen": await _verschl_anmelden(id) if not item.get("shared_by") else None,
             "hinweis": VERSCHL_HINWEIS,
         }
-    return {
+    out = {
         "id": id,
         "url": item["url"],
         "expires_at": res.get("expires_at"),
@@ -1736,6 +1739,9 @@ async def storage_assets_download(id: int) -> Dict[str, Any]:  # noqa: A002
         "sha256": meta.get("checksum"),
         "shared_by": item.get("shared_by"),
     }
+    if item.get("gelesen_als"):
+        out["gelesen_als"] = item["gelesen_als"]  # #7538: gehoert dem Menschen des Agenten
+    return out
 
 
 _MEDIA_VIEW_MAX_BYTES = 8 * 1024 * 1024
@@ -1787,8 +1793,8 @@ def _eigener_storage_abruf(url: str, object_id: Optional[int] = None) -> Optiona
     description="""Look at an image, a video frame or a PDF page directly: returns the picture
     itself (JPEG, long edge at most max_px), no link, no curl, no Read.
 
-    Same permission as assets_download: the file must be public, bound to you or shared with
-    you, otherwise error not_granted (ask the owner agent for assets_share).
+    Same permission as assets_download: public, bound to you, shared with you or owned by your
+    human (#7538), otherwise error not_granted (ask the uploading agent for assets_share).
     - id: storage object id (the number in /storage/media/<id>)
     - max_px: longest edge in pixels, 64..2000 (default 1568). Smaller images stay as they are.
     Videos come back as one frame, PDFs as their first page (error pdf_preview_unavailable

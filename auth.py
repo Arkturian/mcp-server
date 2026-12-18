@@ -550,6 +550,10 @@ EXPLICIT_ONLY_SERVERS: set[str] = set()
 # per MCP_EXPLIZIT_SERVER aenderbar (leer = keiner).
 _HAUPTSCHLUESSEL_SERVER = os.getenv("MCP_EXPLIZIT_SERVER", "business,oneal-storage,artrack,story")
 EXPLICIT_ONLY_SERVERS.update(s.strip().lower() for s in _HAUPTSCHLUESSEL_SERVER.split(",") if s.strip())
+# #7512: Der Server persoenlicher Assistenten nimmt nie Platzhalter, unabhaengig von MCP_EXPLIZIT_SERVER und davon,
+# ob server.py nach einem Neuladen dieses Moduls noch einmal importiert wird (Takt-Suite, test_offene_server).
+ASSISTENT_SERVER = "assistent"
+EXPLICIT_ONLY_SERVERS.add(ASSISTENT_SERVER)
 
 
 # Mandanten-Schranke (Cloud-Security AP 2.2, 15.11.2026): An Servern, deren Upstream

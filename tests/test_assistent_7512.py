@@ -120,3 +120,18 @@ def test_agenten_und_login_nie_am_assistenten():
     assert auth.assistent_trennung("assistent", {"type": "agent", "agent_name": "X"}) == "nur_assistent_client"
     assert auth.assistent_trennung("assistent", {"type": "user", "sub": "u"}) == "nur_assistent_client"
     assert auth.assistent_trennung("cloud", {"type": "user", "sub": "u"}) is None
+
+
+def test_platzhalter_auch_nach_neuladen(monkeypatch):
+    """Takt-Suite 50346377581: Nach importlib.reload(auth) (test_offene_server) fehlte `assistent` in
+    EXPLICIT_ONLY_SERVERS, ein Token mit `mcp:*` kam an /assistent/ durch. Der Eintrag steht jetzt in auth.py selbst,
+    auch bei leerem MCP_EXPLIZIT_SERVER."""
+    import importlib
+    monkeypatch.setenv("MCP_EXPLIZIT_SERVER", "")
+    try:
+        neu = importlib.reload(auth)
+        assert "assistent" in neu.EXPLICIT_ONLY_SERVERS
+        assert neu._permissions_for_server(["mcp:*", "*"], "assistent") == []
+    finally:
+        monkeypatch.delenv("MCP_EXPLIZIT_SERVER")
+        importlib.reload(auth)

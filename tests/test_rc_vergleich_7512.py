@@ -9,6 +9,7 @@ def test_vergleich(dot,monkeypatch):
     async def ruf(*a,**k):
         return {"id":"sub_test"}
     monkeypatch.setattr(server,"_cloud_antwort",ruf)
+    monkeypatch.setattr(server.assistent_mcp.session_manager,"_has_started",False)  # angepasst: gemeinsame Suite
     app=Starlette()
     app.mount(server.ASSISTENT_PATH,server.assistent_app)
     app.add_middleware(auth.JWTAuthMiddleware)

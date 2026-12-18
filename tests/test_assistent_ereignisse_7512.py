@@ -96,7 +96,11 @@ def test_andere_methoden_unveraendert_durch():
     assert r.json()["result"] == {"tools": []} and innen.gesehen[0]["method"] == "tools/list" and gerufen == []
 
 
-def test_initialize_am_echten_server_meldet_events():
+def test_initialize_am_echten_server_meldet_events(monkeypatch):
+    # Der Session-Manager laesst run() nur einmal je Instanz zu; der Zustand geht nach dem Test zurueck, damit
+    # test_rc_vergleich_7512 in derselben Suite laufen kann (Dev-CI 50351705123).
+    monkeypatch.setattr(server.assistent_mcp.session_manager, "_has_started", False)
+
     async def go():
         async with server.assistent_mcp.session_manager.run():
             r = await _post(server.assistent_app, _rpc("initialize", {

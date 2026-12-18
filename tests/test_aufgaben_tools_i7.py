@@ -65,7 +65,7 @@ class AufgabenWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
     async def test_werkzeuge(self):
         namen = {t.name for t in await self.mcp.list_tools()}
         self.assertEqual(namen, {"paket_status", "aufgabe_anlegen", "aufgabe_aendern", "aufgabe_lesen",
-                                 "aufgaben_meine"})
+                                 "aufgaben_meine", "aufgaben_liste", "aufgabe_anhaenge"})
 
     async def test_paket_status_aendert_die_aufgabe_nicht_content(self):
         self.antworten[ABSCHNITT] = {"id": 7, "version": 3}

@@ -24,7 +24,7 @@ Assistenten, die ChatGPT bei der Anmeldung über die dynamische Registrierung be
 sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem anderen Server kommt 403
 `client_nur_assistent`. Umgekehrt nimmt `/assistent/` nur diese Clients an, alle anderen Tokens bekommen 403
 `nur_assistent_client`, auch Agenten, Logins und der ChatGPT-Connector von `/cloud/`. Ein Client in beiden Listen
-(`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt nicht. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
+(`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt in keiner von beiden. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
 neu starten, die Liste wird beim Start gelesen.
 
 **Prüfen:** `tests/test_assistent_7512.py`. Am Gateway gibt `POST /assistent/` mit `tools/call` ohne Recht 403.

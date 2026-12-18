@@ -36,6 +36,8 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
             "problem_melden", "analyse_hinweis", "plan_anmerken", "plan_fassungen", "projekt_bericht",
             "agent_fragen", "agent_fragen_lesen", "board_freigaben", "projekt_wecken", "projekt_kennzahlen",
             "aufgaben_liste", "aufgabe_anhaenge",
+            # #7542: Aufträge aus AgentOS Team
+            "abnahme_zuruecknehmen",
         })
 
     async def test_freigeber_tools_carry_the_rule(self):
@@ -44,7 +46,8 @@ class ProjektToolsTests(unittest.IsolatedAsyncioTestCase):
                      "plan_absegnen", "projektleitung_schalten", "projektleitung_antworten", "tor_oeffnen",
                      "vorgabe_loeschen", "paket_fragen", "deliverable_nachtragen", "deliverable_abnehmen",
                      "plan_zeichnen", "plan_skizzieren", "projekt_aendern", "rangfolge_setzen",
-                     "idee_starten", "space_mitglieder", "problem_melden", "analyse_hinweis", "board_freigaben"):
+                     "idee_starten", "space_mitglieder", "problem_melden", "analyse_hinweis", "board_freigaben",
+                     "abnahme_zuruecknehmen"):
             self.assertIn(RECHT, tools[name].description, name)
 
     async def test_vorgabe_mit_analyse(self):

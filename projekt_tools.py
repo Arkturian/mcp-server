@@ -128,15 +128,16 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         name="vorgaben_liste",
         description="""Vorgaben im Projektmanagement, die neuesten zuerst: id, titel, status und bei
         Projekten mit Phasen die Phase (analyse, planung, abstimmung, absegnen, ausfuehrung).
-        Nimm das, um die `vorgabe_id` zu finden, wenn ein Mensch ein Projekt beim Namen nennt.""",
+        Nimm das, um die `vorgabe_id` zu finden, wenn ein Mensch ein Projekt beim Namen nennt. Mit `kanal`
+        (`kanal_id` aus dem Chat) nur die Aufträge aus diesem Kanal, samt Nachricht und Frist (#7542).""",
     )
-    async def vorgaben_liste(status: Optional[str] = None, limit: int = 30) -> Any:
-        liste = await transport("GET", f"{API}/vorgaben", params=_drop_none({"status": status, "limit": limit}))
-        return [
-            {k: v.get(k) for k in ("id", "titel", "status", "phase", "aktuelle_version", "erstellt_von",
-                                   "geaendert_am", "rang")}
-            for v in liste
-        ]
+    async def vorgaben_liste(status: Optional[str] = None, limit: int = 30, kanal: Optional[str] = None) -> Any:
+        liste = await transport("GET", f"{API}/vorgaben",
+                                params=_drop_none({"status": status, "limit": limit, "kanal": kanal or None}))
+        felder = ("id", "titel", "status", "phase", "aktuelle_version", "erstellt_von", "geaendert_am", "rang")
+        if kanal:
+            felder += ("nachricht_id", "frist")
+        return [{k: v.get(k) for k in felder} for v in liste]
 
     @mcp.tool(
         name="vorgabe",
@@ -190,6 +191,14 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
           #4865): Die project-api antwortet nach dem Anlegen in diesem Abschnitt des Gruppenbeitrags mit dem
           Canvas-Link, ohne Abschnitt in der jüngsten offenen Frage, und merkt sich die Gruppe als Herkunft. Ob die
           Antwort ankam, steht in `gruppe_rueckmeldung` („ok“ oder „fehler:<code>“); das Projekt gilt in jedem Fall.
+        - Auftrag aus einem Kanal (#7542, AgentOS Team): `kanal` und `nachricht` sind `kanal_id` und `nachricht_id` aus
+          dem Chat-Hinweis. Team zeigt den Vorschlag dann unter genau dieser Nachricht, und ein Mensch startet ihn
+          dort. Du musst den Kanal selbst lesen können. Den Space bestimmt der Kanal, lass `space` weg. Gib einen
+          fertigen `plan` und `umfang="klein"` mit (höchstens drei Pakete). Die Freigabe durch den Menschen ist kein
+          Paket, sondern die Abnahme des `deliverable`.
+        - `frist`: bis wann der Mensch es braucht, als ISO-Zeit mit Zone (`2026-12-19T16:00:00+01:00`), nur Anzeige.
+        - `vorgang_id` (8 bis 80 Zeichen, Buchstaben, Ziffern, `-`, `_`): Rufst du nach einem Abbruch noch einmal mit
+          derselben auf, bekommst du die vorhandene Vorgabe statt einer zweiten.
         - Die Projektleitung stellst du danach mit `projektleitung_schalten` ein, im selben Zug.
         {RECHT}""",
     )
@@ -213,7 +222,14 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         umfang: Optional[str] = None,
         gruppe: Optional[int] = None,
         abschnitt: Optional[str] = None,
+        kanal: Optional[str] = None,
+        nachricht: Optional[str] = None,
+        frist: Optional[str] = None,
+        vorgang_id: Optional[str] = None,
     ) -> Any:
+        if bool(kanal) != bool(nachricht):
+            return {"fehler": "herkunft_unvollstaendig",
+                    "text": "`kanal` und `nachricht` gehören zusammen, beide stehen im Chat-Hinweis."}
         if abschnitt and not gruppe:
             return {"fehler": "abschnitt_ohne_gruppe",
                     "text": "`abschnitt` gilt nur zusammen mit `gruppe` (Beitrag der Gruppe)."}
@@ -225,7 +241,10 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
                     "text": "`befund` und `befund_verantwortlich` gelten nur zusammen mit `analyse_partner`."}
         rumpf: Dict[str, Any] = _drop_none({"text": text, "titel": titel, "typ": typ, "deliverable": deliverable,
                                             "browser_test": browser_test, "zweite_pruefung": zweite_pruefung,
-                                            "start": start, "test": test, "umfang": umfang})
+                                            "start": start, "test": test, "umfang": umfang,
+                                            "frist": frist or None, "vorgang_id": vorgang_id or None})
+        if kanal:
+            rumpf["herkunft"] = {"kanal_id": kanal.strip(), "nachricht_id": str(nachricht).strip()}
         if anhaenge:
             rumpf["anhaenge"] = [int(a) for a in anhaenge]
         if gruppe:
@@ -568,6 +587,17 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
     async def deliverable_abnehmen(vorgabe_id: int, ergebnis: str, text: str = "", stufe: Optional[str] = None) -> Any:
         return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/abnahme",
                                json_body=_drop_none({"ergebnis": ergebnis, "text": text, "stufe": stufe}))
+
+    @mcp.tool(
+        name="abnahme_zuruecknehmen",
+        description=f"""Nimmt die Freigabe einer Lieferstufe zurück (#7542), `text` sagt warum. Sie bleibt im Verlauf,
+        die Stufe ist danach wieder geliefert und wartet auf eine neue Antwort. Was auf die Freigabe schon weitergelaufen
+        ist, hält das nicht an. Nach dem Abschluss des Projekts geht es nicht mehr. Nur, wenn der Mensch das selbst
+        gesagt hat. {RECHT}""",
+    )
+    async def abnahme_zuruecknehmen(vorgabe_id: int, stufe: str, text: str = "") -> Any:
+        return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/abnahme/zuruecknehmen",
+                               json_body={"stufe": stufe, "text": text})
 
     @mcp.tool(
         name="projekt_entscheidung",

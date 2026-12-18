@@ -662,6 +662,16 @@ Revert über Cloud-release (Release dev → main), keine Daten. Danach kennt `ge
 - **Prüfen:** `tests/test_projekt_tools.py` (Fälle zu `gruppe`).
 - **Rückweg:** Revert und Release, keine Daten. Zuletzt geprobt am 03.12.2026 mit dem Release main 6612d53: vor 07:42:28Z, zurück auf 6467d08 07:43:49Z, wieder vor 07:45:05Z, Health je 200, Merkmal `abschnitt_ohne_gruppe` in `projekt_tools.py` 1/0/1.
 
+## Aufträge aus einem Kanal (#7542)
+
+Ein Agent im Kanal schlägt mit `vorgabe_anlegen` einen Auftrag vor, AgentOS Team zeigt ihn unter der Nachricht.
+
+- `kanal` und `nachricht` gehen als `herkunft: {kanal_id, nachricht_id}` an `POST /vorgaben`. Fehlt eines von beiden, kommt `herkunft_unvollstaendig` ohne Anfrage. Ob der Agent die Nachricht lesen darf, prüft die project-api mit seinem Token.
+- `frist` (ISO-Zeit mit Zone) und `vorgang_id` (Wiederholungsschutz) gehen unverändert durch.
+- `vorgaben_liste(kanal=…)` nutzt `GET /vorgaben?kanal=`, `abnahme_zuruecknehmen` nutzt `POST /vorgaben/{id}/abnahme/zuruecknehmen` (nur Freigeber oder Verwalter des Space, das prüft die project-api).
+- **Abhängigkeit:** project-api mit Migration `0011_team`. Ein älterer Stand ignoriert `herkunft`, `frist` und `vorgang_id` still, deshalb kommt dieses Release erst nach der project-api.
+- **Prüfen:** `tests/test_projekt_tools_7542.py`.
+
 ## Canvas-Handlungen als Werkzeuge (#7530)
 
 Alex, 18.12.2026: „Gibt es für die Projekt api auch alles als mcp?“ Seit dem 23.11. gilt: Was ein Mensch im Canvas tut, kann sein Agent über den Server `projekt` genauso. Der Abgleich vom 18.12. (project-api main 3a40826) fand Handlungen ohne Werkzeug. Diese Werkzeuge ziehen sie nach. Jedes reicht nur an eine bestehende Route durch. Die Rechte prüft weiter die project-api (`freigeber`, `leser`, Anmeldung).

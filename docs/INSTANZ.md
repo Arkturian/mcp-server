@@ -677,7 +677,7 @@ Alex, 18.12.2026: „Gibt es für die Projekt api auch alles als mcp?“ Seit de
 | `analyse_hinweis` | `POST /vorgaben/{id}/analyse/hinweis` |
 | `plan_anmerken` | `POST`, `GET` bzw. `DELETE /vorgaben/{id}/anmerkungen` (aktuelle Fassung) |
 | `plan_fassungen` | `GET /vorgaben/{id}/plaene[/{version}]` |
-| `projekt_bericht` | `GET /projekt/projekte/{post}/bericht`, mit `kurzfassung` `GET /vorgaben/{id}/kurzfassung` |
+| `projekt_bericht` | `GET /projekt/projekte/{post}/bericht` (die Kurzfassung zum Absegnen liest nur der Freigeber selbst, #4464) |
 | `paket_verlauf` mit `zeitleiste` | `GET /projekt/aufgaben/{post}/{section}/zeitleiste` |
 | `agent_fragen`, `agent_fragen_lesen` | `POST`/`GET /projekt/fragen`, `GET /projekt/fragen/{post}/{section}` |
 | `board_freigaben` | `GET /projekt/projekte/{post}/board-freigaben`, mit `entziehen` `POST …/entziehen` |

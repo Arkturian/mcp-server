@@ -49,16 +49,20 @@ async def beantworten(methode: str, params: Any, rufen: Rufen) -> tuple[Optional
     p = params if isinstance(params, dict) else {}
     if methode == "events/list":
         return {"events": EREIGNISSE}, None
-    if methode == "events/subscribe":
-        rumpf = {"name": p.get("name"), "arguments": p.get("arguments"), "delivery": p.get("delivery")}
-        if "ttlMs" in p:
-            rumpf["ttlMs"] = p.get("ttlMs")
-        r = await rufen("POST", "/api/assistent/abos", json_body=rumpf)
-    elif methode == "events/unsubscribe":
-        r = await rufen("POST", "/api/assistent/abos/abbestellen",
-                        json_body={"name": p.get("name"), "arguments": p.get("arguments"), "delivery": p.get("delivery")})
-    else:
-        return None, (-32601, "Method not found", None)
+    try:
+        if methode == "events/subscribe":
+            rumpf = {"name": p.get("name"), "arguments": p.get("arguments"), "delivery": p.get("delivery")}
+            if "ttlMs" in p:
+                rumpf["ttlMs"] = p.get("ttlMs")
+            r = await rufen("POST", "/api/assistent/abos", json_body=rumpf)
+        elif methode == "events/unsubscribe":
+            r = await rufen("POST", "/api/assistent/abos/abbestellen", json_body={
+                "name": p.get("name"), "arguments": p.get("arguments"), "delivery": p.get("delivery")})
+        else:
+            return None, (-32601, "Method not found", None)
+    except Exception as e:  # noqa: BLE001 -- 37880 M4: fester Fehler ohne Ausnahmetext
+        logger.warning("events: cloud-api nicht erreichbar (%s)", type(e).__name__)
+        return None, (-32603, "Internal error", None)
     if not isinstance(r, dict):
         return None, (-32603, "Internal error", None)
     status = r.get("status") if isinstance(r.get("status"), int) else 200
@@ -82,7 +86,9 @@ class EreignisVorbau:
         self.app, self.rufen = app, rufen
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http" or scope.get("method") != "POST":
+        # 37880 M5: nur am genauen MCP-Endpunkt des Mounts (/assistent/), Unterpfade gehen unveraendert weiter.
+        weg = scope.get("path", "")[len(scope.get("root_path", "")):] if scope.get("root_path") else scope.get("path", "")
+        if scope.get("type") != "http" or scope.get("method") != "POST" or weg not in ("", "/"):
             return await self.app(scope, receive, send)
         teile, mehr = [], True
         while mehr:
@@ -91,13 +97,13 @@ class EreignisVorbau:
                 return
             teile.append(m.get("body", b""))
             mehr = m.get("more_body", False)
-            if sum(len(t) for t in teile) > KOERPER_MAX:
-                return await self._json(send, 413, b'{"error":"zu_gross"}')
         koerper = b"".join(teile)
-        try:
-            anfrage = json.loads(koerper) if koerper else None
-        except ValueError:
-            anfrage = None
+        anfrage = None
+        if len(koerper) <= KOERPER_MAX:                  # groessere Koerper liest nur FastMCP, unveraendert (M5)
+            try:
+                anfrage = json.loads(koerper) if koerper else None
+            except ValueError:
+                anfrage = None
         methode = anfrage.get("method") if isinstance(anfrage, dict) else None
         if isinstance(methode, str) and methode.startswith("events/"):
             ergebnis, fehler = await beantworten(methode, anfrage.get("params"), self.rufen)

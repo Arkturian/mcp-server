@@ -112,7 +112,9 @@ def test_initialize_am_echten_server_meldet_events():
                                                                      "agenten_auflisten"}
 
 
-def test_zu_grosser_koerper():
-    v, innen, _ = _vorbau()
-    r = asyncio.run(_post(v, b"x" * (ae.KOERPER_MAX + 10)))
-    assert r.status_code == 413 and innen.gesehen == []
+def test_grosser_koerper_geht_unveraendert_weiter():
+    """37880 M5: Die Groessengrenze gilt nur fuer events/*; was groesser ist, liest allein FastMCP."""
+    v, innen, gerufen = _vorbau()
+    gross = _rpc("events/list", {"_meta": {"x": "y" * ae.KOERPER_MAX}})
+    r = asyncio.run(_post(v, gross))
+    assert r.status_code == 200 and innen.gesehen[0]["method"] == "events/list" and gerufen == []

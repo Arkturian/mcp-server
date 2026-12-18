@@ -14797,7 +14797,13 @@ async def assistent_agenten_auflisten() -> Dict[str, Any]:
 
 
 _assistent_auth.EXPLICIT_ONLY_SERVERS.add("assistent")
-assistent_app = assistent_mcp.streamable_http_app()
+# Stufe 2 (#7512): events/* und capabilities.events ueber einen Vorbau (assistent_ereignisse.py); dafuer JSON statt SSE.
+assistent_mcp.settings.json_response = True
+import assistent_ereignisse as _assistent_ereignisse  # noqa: E402
+import strom_sperre as _assistent_strom  # noqa: E402
+# Aussen bleibt die Sperre des GET-Stroms (#4646), wie bei jedem zustandslosen Server.
+assistent_app = _assistent_strom.OhneGetStrom(_assistent_ereignisse.EreignisVorbau(
+    assistent_mcp.streamable_http_app(), lambda *a, **k: _cloud_antwort(*a, **k)))
 mount_mcp("assistent", ASSISTENT_PATH, assistent_app)
 
 

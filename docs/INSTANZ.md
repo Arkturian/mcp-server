@@ -27,7 +27,13 @@ sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem and
 (`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt in keiner von beiden. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
 neu starten, die Liste wird beim Start gelesen.
 
-**Prüfen:** `tests/test_assistent_7512.py`. Am Gateway gibt `POST /assistent/` mit `tools/call` ohne Recht 403.
+**Ereignisse (Stufe 2, MCP-Events von OpenAI):** Ein Vorbau (`assistent_ereignisse.py`) vor der App beantwortet
+`events/list`, `events/subscribe` und `events/unsubscribe` selbst und ergänzt in der Antwort auf `initialize`
+`capabilities.events`. Der Server antwortet dafür mit JSON statt SSE. Abos, Probe und Zustellung liegen in der cloud-api
+(`/api/assistent/abos`). Eine gescheiterte Probe der Adresse kommt als JSON-RPC `-32015` mit `data.reason`.
+
+**Prüfen:** `tests/test_assistent_7512.py`, `tests/test_assistent_ereignisse_7512.py`. Am Gateway gibt
+`POST /assistent/` mit `tools/call` ohne Recht 403.
 
 **Rückweg:** Revert des Commits, der Server ist dann nicht mehr gemountet. Nachrichten bleiben im Postfach der cloud-api.
 

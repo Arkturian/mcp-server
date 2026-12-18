@@ -269,6 +269,15 @@ if os.getenv("MCP_DOCS", "aus").strip().lower() in ("an", "1", "true", "yes"):
 # Alles andere -- tools/list, resources/*, prompts/*, andere HTTP-Verben,
 # Rumpf ohne JSON -- braucht ein gueltiges JWT mit Recht am Server.
 OHNE_ANMELDUNG = {"initialize", "notifications/initialized", "ping"}
+# #7463 (Cloud-Operator 1bc75029, entschieden von Cloud-worker a307196a): Claude Code ab 2.1.352 fragt beim Start je
+# Server `server/discover`, bevor der headersHelper greift, also ohne Token. Die eingehaengten Server (mcp 1.27) kennen
+# die Methode nicht. Das Gateway antwortet darauf selbst wie ein Server ohne diese Methode (JSON-RPC -32601), ohne
+# Weiterleitung und ohne jede Angabe. Vorher kam 403, bei einem grossen Neustart Hunderte in einer Minute (Alarm 401/403).
+# Nur eine einzelne Anfrage mit id an genau einen eingehaengten Endpunkt, nie auf dem oeffentlichen Weg.
+UNBEKANNT_OHNE_ANMELDUNG = "server/discover"
+# ReviewCodex 37503 M1: die Endpunkte genau so, wie mount_mcp sie einhaengt (`/<pfad>/`, Gross- und Kleinschreibung wie
+# eingehaengt). GATEWAY_SERVER (erster Pfadteil, klein) bleibt der Name fuer die Protokollzeile, nicht dieser Abgleich.
+GATEWAY_PFADE: set = set()
 
 # #5096 (Befund Cloud-Operator 04.12., CW2 S1): Kopf, den nginx auf dem oeffentlichen Weg /svc/mcp/ einer Instanz
 # fest setzt (`proxy_set_header X-AgentOS-Weg oeffentlich;`, ein Wert des Clients wird ueberschrieben). Mit ihm gelten
@@ -1137,6 +1146,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         body_bytes = None
         jsonrpc_method = ""
         methoden: list = []
+        einzeln = None                      # #7463: der Rumpf, wenn er eine einzelne Anfrage ist
         if request.method == "POST":
             try:
                 body_bytes = await request.body()
@@ -1147,6 +1157,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 # lief ohne JWT-Pruefung weiter; mcp 1.21/1.26 lehnt Stapel heute
                 # selbst mit 400 ab, eine kuenftige Fassung soll hier kein Loch finden.
                 methoden = [t.get("method", "") for t in _jsonrpc_teile(body_json)]
+                einzeln = body_json if isinstance(body_json, dict) else None
                 jsonrpc_method = "tools/call" if "tools/call" in methoden else (
                     methoden[0] if len(methoden) == 1 else "")
             except Exception:
@@ -1163,6 +1174,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 return JSONResponse({"jsonrpc": "2.0",
                                      "id": _koerper.get("id") if isinstance(_koerper, dict) else None,
                                      "error": {"code": -32602, "message": _grund}}, status_code=400)
+        if not oeffentlich and request.method == "POST" and einzeln is not None and methoden == [UNBEKANNT_OHNE_ANMELDUNG] \
+                and isinstance(einzeln.get("id"), (str, int)) and not isinstance(einzeln.get("id"), bool) \
+                and pfad in GATEWAY_PFADE:
+            return JSONResponse({"jsonrpc": "2.0", "id": einzeln["id"],
+                                 "error": {"code": -32601, "message": "Method not found"}}, status_code=200)
         if not oeffentlich and request.method == "POST" and methoden and all(m in OHNE_ANMELDUNG for m in methoden):
             request.state.agent = AgentContext()
             return await call_next(request)

@@ -336,6 +336,7 @@ def mount_mcp(name: str, path: str, mcp_app) -> bool:
     _ALLE_GEMOUNTETEN.add(name.lower())
     import auth as _ohne_token_auth                # #5871 (CW2 M1): nur eingehaengte Server im Klartext der Zeile
     _ohne_token_auth.GATEWAY_SERVER.add(path.strip("/").split("/")[0].lower() or name.lower())
+    _ohne_token_auth.GATEWAY_PFADE.add(path.rstrip("/") + "/")     # #7464: Endpunkt genau wie eingehaengt
     print(f"✓ Mounted MCP: {name} at {path}")
     return True
 

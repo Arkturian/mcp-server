@@ -6,6 +6,40 @@ Muster: `docs/INSTANZ.md` der project-api und der Config-API.
 **Stand:** Bisher beschreibt das Dokument nur die Mandanten-Schranke (#4378). Die übrigen Teile des Gateways (Rechte,
 Durchreichen, Werkzeuge der einzelnen Server) kommen nach und nach dazu.
 
+## Server `assistent` für persönliche Assistenten (#7512)
+
+**Zweck:** Ein persönlicher Assistent außerhalb der Föderation (Dot in ChatGPT) liest Nachrichten der Agenten seines
+Menschen und schreibt ihnen. Der Server unter `/assistent/` hat genau drei Werkzeuge: `nachrichten_lesen`,
+`nachricht_senden` und `agenten_auflisten`. Keines nimmt einen Absendernamen an.
+
+**Abhängigkeiten:** cloud-api `/api/assistent/*`. Die Werkzeuge rufen sie mit dem Ausweis des Aufrufers. Als welcher
+Assistent er spricht, entscheidet die cloud-api allein an `sub` und `aud` des Ausweises (Liste der Assistenten,
+`DATA_DIR/assistenten.db` dort).
+
+**Recht:** nur das ausdrückliche `mcp:assistent`, bei OAuth als Scope `mcp:assistent`. Der Server steht in
+`EXPLICIT_ONLY_SERVERS`, Platzhalter (`*`, `mcp:*`, Superadmin ohne Scope) öffnen ihn nicht.
+
+**Trennung der Clients (Konfiguration `MCP_ASSISTENT_AUD`, in der `.env` des Gateways):** die genauen client_ids der
+Assistenten, die ChatGPT bei der Anmeldung über die dynamische Registrierung bekommt (AuthAPI liest sie aus und nennt
+sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem anderen Server kommt 403
+`client_nur_assistent`. Umgekehrt nimmt `/assistent/` nur diese Clients an, alle anderen Tokens bekommen 403
+`nur_assistent_client`, auch Agenten, Logins und der ChatGPT-Connector von `/cloud/`. Ein Client in beiden Listen
+(`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt in keiner von beiden. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
+neu starten, die Liste wird beim Start gelesen.
+
+**Ereignisse (Stufe 2, MCP-Events von OpenAI):** Ein Vorbau (`assistent_ereignisse.py`) vor der App beantwortet
+`events/list`, `events/subscribe` und `events/unsubscribe` selbst und ergänzt in der Antwort auf `initialize`
+`capabilities.events`. Der Server antwortet dafür mit JSON statt SSE. Abos, Probe und Zustellung liegen in der cloud-api
+(`/api/assistent/abos`). Eine gescheiterte Probe der Adresse kommt als JSON-RPC `-32015` mit `data.reason`.
+
+**Prüfen:** `tests/test_assistent_7512.py`, `tests/test_assistent_ereignisse_7512.py`. Am Gateway gibt
+`POST /assistent/` mit `tools/call` ohne Recht 403.
+
+**Rückweg:** Revert des Commits, der Server ist dann nicht mehr gemountet. Nachrichten bleiben im Postfach der cloud-api.
+
+**Grenzen:** Keine Zustellung von sich aus (Stufe 2, `events`, folgt). Der Server läuft `stateless_http` wie alle
+anderen. Was der Assistent liest und schreibt, geht an OpenAI.
+
 ## Server `codepilot` entfernt (#7303)
 
 Seit dem 17.12.2026 gibt es den Server `codepilot` am Gateway nicht mehr (Entscheidung Cloud, #7303).

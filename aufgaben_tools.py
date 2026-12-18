@@ -209,3 +209,52 @@ def register_aufgaben_tools(mcp, transport: Transport) -> None:
     )
     async def aufgaben_meine() -> Any:
         return await transport("GET", f"{AUFGABEN}/meine")
+
+    @mcp.tool(
+        name="aufgaben_liste",
+        description="""Aufgaben und Pakete mit Filtern, wie die Liste und das Kanban im Canvas (#7530). Alle Filter
+        sind freiwillig:
+
+        - `zustaendig`, `erstellt_von`: `user:<E-Mail>` oder `agent:<Name>`.
+        - `status` (offen, in_arbeit, wartet, erledigt, verworfen; Content-Wörter werden übersetzt), `prioritaet`,
+          `art` (aufgabe, paket), `vorgabe_id`, `parent_id`, `q` (Text).
+        - `faellig_von`, `faellig_bis` (Datum), `ueberfaellig=true`.
+        - `sortierung`, `richtung`, `limit`. Gibt es mehr, steht in der Antwort ein Cursor `weiter`; ihn gibst du
+          beim nächsten Aufruf unverändert mit.
+        Du siehst nur, was die project-api dir zeigt (eigener Mandant).""",
+    )
+    async def aufgaben_liste(zustaendig: Optional[str] = None, erstellt_von: Optional[str] = None,
+                             status: Optional[str] = None, prioritaet: Optional[str] = None,
+                             art: Optional[str] = None, vorgabe_id: Optional[int] = None,
+                             parent_id: Optional[str] = None, q: Optional[str] = None,
+                             faellig_von: Optional[str] = None, faellig_bis: Optional[str] = None,
+                             ueberfaellig: Optional[bool] = None, sortierung: Optional[str] = None,
+                             richtung: Optional[str] = None, limit: Optional[int] = None,
+                             weiter: Optional[str] = None) -> Any:
+        params = _ohne_none({
+            "zustaendig": zustaendig, "erstellt_von": erstellt_von, "status": status_vertrag(status),
+            "prioritaet": prioritaet, "art": art, "vorgabe_id": vorgabe_id, "parent_id": parent_id, "q": q,
+            "faellig_von": faellig_von, "faellig_bis": faellig_bis,
+            "ueberfaellig": None if ueberfaellig is None else ("true" if ueberfaellig else "false"),
+            "sortierung": sortierung, "richtung": richtung, "limit": limit, "weiter": weiter,
+        })
+        return await transport("GET", AUFGABEN, params=params)
+
+    @mcp.tool(
+        name="aufgabe_anhaenge",
+        description=f"""Dateien an einer Aufgabe, wie die Anhänge im Canvas (#7530).
+
+        - Ohne weitere Angabe: die gebundenen Dateien lesen.
+        - `binden`: eine eigene Storage-ID an die Aufgabe binden; Leser der Aufgabe sehen sie dann.
+        - `loesen`: die Bindung einer Datei wieder lösen.
+        {RECHTE}""",
+    )
+    async def aufgabe_anhaenge(aufgabe_id: int, binden: Optional[int] = None, loesen: Optional[int] = None) -> Any:
+        if binden is not None and loesen is not None:
+            raise ValueError("aufgabe_anhaenge: entweder `binden` oder `loesen`, nicht beides")
+        if binden is not None:
+            return await transport("POST", f"{AUFGABEN}/{_seg(aufgabe_id)}/anhaenge",
+                                   json_body={"storage_id": int(binden)})
+        if loesen is not None:
+            return await transport("DELETE", f"{AUFGABEN}/{_seg(aufgabe_id)}/anhaenge/{_seg(loesen)}")
+        return await transport("GET", f"{AUFGABEN}/{_seg(aufgabe_id)}/anhaenge")

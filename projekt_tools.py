@@ -523,10 +523,13 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
     @mcp.tool(
         name="paket_verlauf",
         description="""Meldungen, Fragen und Antworten zu einem Paket, ohne den Weckruf. `paket` ist der
-        Planschlüssel, etwa I2.""",
+        Planschlüssel, etwa I2. Mit `zeitleiste=true` stattdessen der Verlauf je Paket wie im Canvas: Weckruf,
+        Statuswechsel, Wartezeiten, Eingriffe, Zusagen und gemessenes Ist.""",
     )
-    async def paket_verlauf(vorgabe_id: int, paket: str) -> Any:
+    async def paket_verlauf(vorgabe_id: int, paket: str, zeitleiste: bool = False) -> Any:
         schluessel = await paket_schluessel(vorgabe_id, paket)
+        if zeitleiste:
+            return await transport("GET", f"{API}/projekt/aufgaben/{schluessel}/zeitleiste")
         return await transport("GET", f"{API}/projekt/aufgaben/{schluessel}/verlauf")
 
     @mcp.tool(
@@ -689,3 +692,260 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         if not isinstance(karte, dict):
             return karte
         return {k: karte.get(k) for k in ("id", "titel", "status", "space_id", "quelle")}
+
+    # Canvas-Handlungen ohne Werkzeug nachgezogen (#7530, Alex 18.12.2026) -----------------------------------
+
+    async def space_id_von(space: Any) -> Any:
+        """id eines Space aus Name oder id, wie bei `space_posten`; sonst ein Fehler mit der Liste."""
+        liste = await transport("GET", f"{API}/spaces")
+        if not isinstance(liste, list):
+            return liste
+        gesucht = " ".join(str(space).split()).casefold()
+        treffer = [x for x in liste if isinstance(x, dict) and x.get("id") is not None
+                   and (str(x.get("id")) == gesucht or " ".join(str(x.get("name", "")).split()).casefold() == gesucht)]
+        if not treffer:
+            return {"fehler": "space_unbekannt", "text": f"Einen Space „{space}“ gibt es nicht.",
+                    "spaces": [{"id": x.get("id"), "name": x.get("name")} for x in liste if isinstance(x, dict)]}
+        return int(treffer[0]["id"])
+
+    @mcp.tool(
+        name="idee_starten",
+        description=f"""Macht aus einem Statement im Space ein Projekt, wie „Daraus ein Projekt machen“ im Canvas.
+
+        - Ohne `analyse_partner` plant der Planer sofort; der Plan wartet dann auf `projekt_starten`.
+        - Mit `analyse_partner` (1 bis 6 Agenten aus dem Katalog) klärt die Projektleitung zuerst mit ihnen den Stand.
+          `analyse_fragen`, `befund` (`projektleitung` oder `reihum`) und `befund_verantwortlich` wie bei
+          `vorgabe_anlegen`. Mit Analyse ist das eine Handlung eines Freigebers.
+        - `skizzieren=true`: niemand plant, der Mensch skizziert die Pakete (`plan_skizzieren`).
+        - `umfang`: `klein`, `normal` oder `gross`. `anhaenge`: eigene Storage-IDs, die mitgehen.
+        - Die Projektleitung stellst du danach mit `projektleitung_schalten` ein.
+        Geht nur, solange die Karte ein Statement ist. {RECHT}""",
+    )
+    async def idee_starten(vorgabe_id: int, analyse_partner: Optional[List[str]] = None,
+                           analyse_fragen: Optional[List[str]] = None, befund: Optional[str] = None,
+                           befund_verantwortlich: Optional[str] = None, skizzieren: bool = False,
+                           umfang: Optional[str] = None, anhaenge: Optional[List[int]] = None) -> Any:
+        if (befund or befund_verantwortlich) and not analyse_partner:
+            return {"fehler": "befund_ohne_analyse",
+                    "text": "`befund` und `befund_verantwortlich` gelten nur zusammen mit `analyse_partner`."}
+        rumpf: Dict[str, Any] = _drop_none({"umfang": umfang})
+        if skizzieren:
+            rumpf["planen"] = False
+        if anhaenge:
+            rumpf["anhaenge"] = [int(a) for a in anhaenge]
+        if analyse_partner:
+            rumpf["analyse"] = {"partner": list(analyse_partner), "fragen": list(analyse_fragen or [])}
+            rumpf["analyse"].update(_drop_none({"befund": befund, "verantwortlich": befund_verantwortlich}))
+        return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/starten", json_body=rumpf)
+
+    @mcp.tool(
+        name="idee_aendern",
+        description="""Ändert ein Statement im Space, wie das Bearbeiten der Karte im Canvas. Bei einem Projekt geht es
+        nicht mehr, dort ist der Text die Grundlage des Plans.
+
+        - `text`, `titel`, `ziel`, `deliverable`: nur, was sich ändert; weggelassen bleibt es.
+        - `verbessern=true` ist der Knopf „Verbessern“: Ein Sprachmodell schärft Titel, Beschreibung, Ziel und
+          Deliverable und ersetzt sie. Die Antwort enthält unter `vorher` den alten Stand. Geht nur allein, ohne die
+          übrigen Felder. Nur, wenn der Mensch es will, und mit seinem Text, nicht mit deinem.""",
+    )
+    async def idee_aendern(vorgabe_id: int, text: Optional[str] = None, titel: Optional[str] = None,
+                           ziel: Optional[str] = None, deliverable: Optional[str] = None,
+                           verbessern: bool = False) -> Any:
+        felder = _drop_none({"text": text, "titel": titel, "ziel": ziel, "deliverable": deliverable})
+        if verbessern:
+            if felder:
+                return {"fehler": "verbessern_allein",
+                        "text": "`verbessern` ersetzt alle Felder; ruf es ohne `text`, `titel`, `ziel` und `deliverable` auf."}
+            return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/schaerfen", json_body={})
+        if not felder:
+            return {"fehler": "nichts_zu_aendern", "text": "Nenn mindestens eines von `text`, `titel`, `ziel`, `deliverable`."}
+        return await transport("PUT", f"{API}/vorgaben/{_seg(vorgabe_id)}/text", json_body=felder)
+
+    @mcp.tool(
+        name="karte_verschieben",
+        description="""Legt eine Karte (Statement oder Projekt) in einen anderen Project Space, wie das Verschieben
+        zwischen Spaces im Canvas. `space`: Name oder id; „Allgemein“ ist 0. Gibt es den Namen nicht, kommt die Liste
+        der Spaces zurück.""",
+    )
+    async def karte_verschieben(vorgabe_id: int, space: str) -> Any:
+        ziel = await space_id_von(space)
+        if not isinstance(ziel, int):
+            return ziel
+        return await transport("PUT", f"{API}/vorgaben/{_seg(vorgabe_id)}/space", json_body={"space_id": ziel})
+
+    @mcp.tool(
+        name="space_anlegen",
+        description="""Legt einen neuen Project Space an, wie „Neuer Space“ im Canvas. `name`: das Thema als Hauptwort,
+        ein bis drei Wörter, in den Worten des Menschen. Nur, wenn dein Mensch es will. Ein Mensch ohne Freigeberrecht
+        (oder sein Agent) verwaltet danach, was er angelegt hat.""",
+    )
+    async def space_anlegen(name: str) -> Any:
+        return await transport("POST", f"{API}/spaces", json_body={"name": name})
+
+    @mcp.tool(
+        name="space_mitglieder",
+        description=f"""Wer einen Project Space außer dem Freigeber sehen darf, wie „Mitglieder“ im Canvas.
+
+        - Ohne `emails`: die heutige Liste lesen.
+        - Mit `emails`: die Liste **ersetzen** (nicht ergänzen); wer fehlt, verliert den Zugang und das Schreibrecht am
+          Board. Lies vorher und gib die vollständige neue Liste an. `[]` leert sie.
+        `space`: Name oder id. Setzen darf der Freigeber, ein Agent in seinem Auftrag oder der Zuständige eines
+        Pakets mit offenem Tor. {RECHT}""",
+    )
+    async def space_mitglieder(space: str, emails: Optional[List[str]] = None) -> Any:
+        sid = await space_id_von(space)
+        if not isinstance(sid, int):
+            return sid
+        if emails is None:
+            return await transport("GET", f"{API}/spaces/{_seg(sid)}/mitglieder")
+        return await transport("PUT", f"{API}/spaces/{_seg(sid)}/mitglieder",
+                               json_body={"emails": [str(e).strip() for e in emails]})
+
+    @mcp.tool(
+        name="problem_melden",
+        description=f"""Meldet ein Problem in einem laufenden Projekt, wie „Problem melden“ im Canvas. Es steht im
+        Austausch, und die Projektleitung macht daraus einen Schritt. `text` in den Worten des Menschen,
+        `anhaenge`: eigene Storage-IDs. Während der Analyse nimm `analyse_hinweis`. {RECHT}""",
+    )
+    async def problem_melden(vorgabe_id: int, text: str, anhaenge: Optional[List[int]] = None) -> Any:
+        return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/problem",
+                               json_body={"text": text, "anhaenge": [int(a) for a in anhaenge or []]})
+
+    @mcp.tool(
+        name="analyse_hinweis",
+        description=f"""Hinweis an alle Analysepartner eines Projekts, solange die Analyse läuft, wie der Kommentar
+        mit Bild in der Analyse im Canvas. Jeder Partner bekommt ihn in seinem Gespräch, die Dateien werden ihm
+        freigegeben, und die Projektleitung erfährt es. Sonst 409 `keine_analyse`. {RECHT}""",
+    )
+    async def analyse_hinweis(vorgabe_id: int, text: str, anhaenge: Optional[List[int]] = None) -> Any:
+        return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/analyse/hinweis",
+                               json_body={"text": text, "anhaenge": [int(a) for a in anhaenge or []]})
+
+    @mcp.tool(
+        name="plan_anmerken",
+        description="""Anmerkungen am Plan, wie der Rechtsklick auf Schritt, Ziel oder Plan im Canvas. Sie sammeln sich,
+        bis jemand `plan_ueberarbeiten` aufruft; dann gehen alle offenen als ein Auftrag an den Planer.
+
+        - Mit `text`: Anmerkung an der aktuellen Fassung anlegen. `bezug`: `schritt:<Schlüssel>` (etwa `schritt:I3`),
+          `ziel:<Schlüssel>` oder `allgemein` (Vorgabe).
+        - Mit `zuruecknehmen` (id): eine offene Anmerkung zurücknehmen, die eigene oder als Freigeber jede.
+        - Ohne beides: die Anmerkungen der aktuellen Fassung lesen.""",
+    )
+    async def plan_anmerken(vorgabe_id: int, text: Optional[str] = None, bezug: str = "allgemein",
+                            zuruecknehmen: Optional[int] = None) -> Any:
+        if text and zuruecknehmen is not None:
+            return {"fehler": "eines_von_beiden", "text": "Entweder `text` (anlegen) oder `zuruecknehmen`, nicht beides."}
+        if zuruecknehmen is not None:
+            return await transport("DELETE", f"{API}/vorgaben/{_seg(vorgabe_id)}/anmerkungen/{_seg(zuruecknehmen)}")
+        v = await vorgabe_holen(vorgabe_id)
+        version = v.get("aktuelle_version") if isinstance(v, dict) else None
+        if not version:
+            return {"fehler": "kein_plan", "text": "Diese Vorgabe hat noch keine Planfassung."}
+        if text:
+            return await transport("POST", f"{API}/vorgaben/{_seg(vorgabe_id)}/anmerkungen",
+                                   json_body={"version": version, "bezug": bezug, "text": text})
+        return await transport("GET", f"{API}/vorgaben/{_seg(vorgabe_id)}/anmerkungen", params={"version": version})
+
+    @mcp.tool(
+        name="plan_fassungen",
+        description="""Die Planfassungen einer Vorgabe zum Vergleichen, wie „Fassungen“ im Canvas. Ohne `version` alle,
+        mit `version` genau diese.""",
+    )
+    async def plan_fassungen(vorgabe_id: int, version: Optional[int] = None) -> Any:
+        if version is not None:
+            return await transport("GET", f"{API}/vorgaben/{_seg(vorgabe_id)}/plaene/{_seg(version)}")
+        return await transport("GET", f"{API}/vorgaben/{_seg(vorgabe_id)}/plaene")
+
+    @mcp.tool(
+        name="projekt_bericht",
+        description="""Projektbericht wie im Canvas: Zwischenstand oder, nach dem Abschluss, der festgeschriebene
+        Abschlussbericht. Mit `kurzfassung=true` stattdessen die feste Kurzfassung, die beim Absegnen vorgelesen wird
+        (offene Fragen des Befunds, Pakete, Kosten).""",
+    )
+    async def projekt_bericht(vorgabe_id: int, kurzfassung: bool = False) -> Any:
+        if kurzfassung:
+            return await transport("GET", f"{API}/vorgaben/{_seg(vorgabe_id)}/kurzfassung")
+        _, post = await projekt_von(vorgabe_id)
+        return await transport("GET", f"{API}/projekt/projekte/{_seg(post)}/bericht")
+
+    @mcp.tool(
+        name="agent_fragen",
+        description="""Stellt einem Agenten eine gezielte Frage über das Projektmanagement, wie „Frage stellen“ in der
+        Werkbank des Canvas. Die Frage bekommt einen eigenen Abschnitt; die Antwort liest du mit `agent_fragen_lesen`.
+
+        - `agent`: Name aus dem Katalog. `text`: die Frage. `anforderungen`: bis zu 10 Punkte, die die Antwort
+          enthalten soll.
+        - Mit `vorgabe_id` wird ein Statement aus dem Board zur Frage; nur dann gehen `anhaenge` (eigene
+          Storage-IDs) mit.
+        Für eine Frage zu einem Paket nimm `paket_fragen`, unter Agenten sonst IACP.""",
+    )
+    async def agent_fragen(agent: str, text: str, anforderungen: Optional[List[str]] = None,
+                           vorgabe_id: Optional[int] = None, anhaenge: Optional[List[int]] = None) -> Any:
+        if anhaenge and vorgabe_id is None:
+            return {"fehler": "anhang_ohne_karte", "text": "Dateien gehen nur mit einer Karte aus dem Board (`vorgabe_id`)."}
+        rumpf: Dict[str, Any] = {"agent": agent, "text": text, "anforderungen": list(anforderungen or [])}
+        if vorgabe_id is not None:
+            rumpf["vorgabe_id"] = int(vorgabe_id)
+        if anhaenge:
+            rumpf["anhaenge"] = [int(a) for a in anhaenge]
+        return await transport("POST", f"{API}/projekt/fragen", json_body=rumpf)
+
+    @mcp.tool(
+        name="agent_fragen_lesen",
+        description="""Deine gezielten Fragen (`agent_fragen`), die neuesten zuerst. Mit `post_id` und `section_id` einer
+        Frage stattdessen ihr Status und die Antworten.""",
+    )
+    async def agent_fragen_lesen(post_id: Optional[int] = None, section_id: Optional[str] = None,
+                                 limit: int = 30) -> Any:
+        if post_id is not None and section_id:
+            return await transport("GET", f"{API}/projekt/fragen/{_seg(post_id)}/{_seg(section_id)}")
+        if post_id is not None or section_id:
+            return {"fehler": "frage_unvollstaendig", "text": "Für eine einzelne Frage brauchst du `post_id` und `section_id`."}
+        return await transport("GET", f"{API}/projekt/fragen", params={"limit": limit})
+
+    @mcp.tool(
+        name="board_freigaben",
+        description=f"""Board-Freigaben an Agenten, die für Pakete eines Projekts vergeben wurden und noch gelten, wie
+        die Aufräumliste im Canvas (#4012). Mit `entziehen=true` nimmt die project-api alle zurück, je mit Vermerk im
+        Rechtebericht; das ist eine Handlung eines Freigebers. Einzelne Freigaben: `board_freigabe`. {RECHT}""",
+    )
+    async def board_freigaben(vorgabe_id: int, entziehen: bool = False) -> Any:
+        _, post = await projekt_von(vorgabe_id)
+        if entziehen:
+            return await transport("POST", f"{API}/projekt/projekte/{_seg(post)}/board-freigaben/entziehen",
+                                   json_body={})
+        return await transport("GET", f"{API}/projekt/projekte/{_seg(post)}/board-freigaben")
+
+    @mcp.tool(
+        name="projekt_wecken",
+        description="""Weckt alle, die in einem Projekt jetzt dran sind, wie „Abgleichen“ im Canvas, etwa nach Änderungen
+        direkt im Projektbeitrag. Nicht, um einen einzelnen Agenten anzustoßen: dafür `paket_fragen`.""",
+    )
+    async def projekt_wecken(vorgabe_id: int) -> Any:
+        _, post = await projekt_von(vorgabe_id)
+        return await transport("POST", f"{API}/projekt/projekte/{_seg(post)}/abgleich", json_body={})
+
+    @mcp.tool(
+        name="projekt_kennzahlen",
+        description="""Kennzahlen des Projektmanagements, wie die Auswertungen im Canvas. `art`:
+
+        - `eigenstaendigkeit`: Laufen die Projekte von selbst? Je Projekt und gesamt, ohne Testvorgaben; `tage` (1 bis
+          90) begrenzt den Zeitraum. Nur für Freigeber und Agenten in ihrem Auftrag.
+        - `arbeitsfenster`: Wer wann an welchem Paket gearbeitet hat; `von` (Pflicht) und `bis` als UTC-Zeitpunkt
+          mit `Z`, optional `agent`.
+        - `befund`: Vergleich der Analyse-Projekte, Befund durch die Projektleitung gegen reihum; `mit_tests` nimmt
+          Testvorgaben dazu. Nur für Freigeber und Agenten in ihrem Auftrag.""",
+    )
+    async def projekt_kennzahlen(art: str, tage: Optional[int] = None, von: Optional[str] = None,
+                                 bis: Optional[str] = None, agent: Optional[str] = None,
+                                 mit_tests: bool = False) -> Any:
+        if art == "eigenstaendigkeit":
+            return await transport("GET", f"{API}/projekt/eigenstaendigkeit", params=_drop_none({"tage": tage}))
+        if art == "arbeitsfenster":
+            if not von:
+                return {"fehler": "von_fehlt", "text": "`arbeitsfenster` braucht `von` (UTC, etwa 2026-12-18T00:00:00Z)."}
+            return await transport("GET", f"{API}/projekt/arbeitsfenster",
+                                   params=_drop_none({"von": von, "bis": bis, "agent": agent}))
+        if art == "befund":
+            return await transport("GET", f"{API}/auswertung/befund", params={"mit_tests": "true" if mit_tests else "false"})
+        return {"fehler": "art_unbekannt", "text": "`art` ist eigenstaendigkeit, arbeitsfenster oder befund."}

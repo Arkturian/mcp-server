@@ -66,7 +66,7 @@ CALL = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "nachrichten_lesen", "arguments": {}}})
 
 
-def _post(perms, monkeypatch):
+def _post(perms, monkeypatch, pfad="/assistent/", aud="dot-client"):
     from starlette.applications import Starlette
     from starlette.responses import JSONResponse
     from starlette.routing import Route
@@ -76,11 +76,12 @@ def _post(perms, monkeypatch):
     app = Starlette(routes=[Route("/{srv}/", ok, methods=["POST"])])
     app.add_middleware(auth.JWTAuthMiddleware)
     monkeypatch.setattr(auth, "_pruefen", claims_fest(lambda token: {
-        "type": "oauth_access", "sub": "u-1", "aud": "connector", **perms}))
+        "type": "oauth_access", "sub": "u-1", "aud": aud, **perms}))
+    monkeypatch.setattr(auth, "_ASSISTENT_AUD", ["dot-client"])
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gw") as c:
-            return await c.post("/assistent/", content=CALL, headers={
+            return await c.post(pfad, content=CALL, headers={
                 "Authorization": "Bearer t", "Content-Type": "application/json"})
     return asyncio.run(go()).status_code
 
@@ -95,3 +96,27 @@ def test_platzhalter_oeffnen_den_assistenten_nicht(monkeypatch, perms):
                                    {"scope": "mcp:assistent", "is_superadmin": True}])
 def test_ausdrueckliches_recht_kommt_durch(monkeypatch, perms):
     assert _post(perms, monkeypatch) == 200
+
+
+# ── Trennung der Clients (AuthAPI 37787, ReviewCodex 37799) ──────────────────────────────────────────────────────────
+
+def test_assistent_client_kommt_an_keinen_anderen_server(monkeypatch):
+    for pfad in ("/cloud/", "/content/", "/storage/"):
+        assert _post({"scope": "mcp:assistent mcp:cloud", "is_superadmin": True}, monkeypatch, pfad=pfad) == 403
+
+
+@pytest.mark.parametrize("aud", ["chatgpt-cloud-connector", "anderer"])
+def test_anderer_client_kommt_nicht_an_den_assistenten(monkeypatch, aud):
+    assert _post({"scope": "mcp:assistent"}, monkeypatch, aud=aud) == 403
+
+
+def test_client_in_beiden_listen_gilt_nicht(monkeypatch):
+    monkeypatch.setattr(auth, "_ERLAUBTE_AUD", ["dot-client"])
+    monkeypatch.setattr(auth, "_ASSISTENT_AUD", ["dot-client"])
+    assert auth._assistent_ids() == []
+
+
+def test_agenten_und_login_nie_am_assistenten():
+    assert auth.assistent_trennung("assistent", {"type": "agent", "agent_name": "X"}) == "nur_assistent_client"
+    assert auth.assistent_trennung("assistent", {"type": "user", "sub": "u"}) == "nur_assistent_client"
+    assert auth.assistent_trennung("cloud", {"type": "user", "sub": "u"}) is None

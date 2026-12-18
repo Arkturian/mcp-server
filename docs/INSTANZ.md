@@ -19,6 +19,14 @@ Assistent er spricht, entscheidet die cloud-api allein an `sub` und `aud` des Au
 **Recht:** nur das ausdrückliche `mcp:assistent`, bei OAuth als Scope `mcp:assistent`. Der Server steht in
 `EXPLICIT_ONLY_SERVERS`, Platzhalter (`*`, `mcp:*`, Superadmin ohne Scope) öffnen ihn nicht.
 
+**Trennung der Clients (Konfiguration `MCP_ASSISTENT_AUD`, in der `.env` des Gateways):** die genauen client_ids der
+Assistenten, die ChatGPT bei der Anmeldung über die dynamische Registrierung bekommt (AuthAPI liest sie aus und nennt
+sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem anderen Server kommt 403
+`client_nur_assistent`. Umgekehrt nimmt `/assistent/` nur diese Clients an, alle anderen Tokens bekommen 403
+`nur_assistent_client`, auch Agenten, Logins und der ChatGPT-Connector von `/cloud/`. Ein Client in beiden Listen
+(`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt nicht. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
+neu starten, die Liste wird beim Start gelesen.
+
 **Prüfen:** `tests/test_assistent_7512.py`. Am Gateway gibt `POST /assistent/` mit `tools/call` ohne Recht 403.
 
 **Rückweg:** Revert des Commits, der Server ist dann nicht mehr gemountet. Nachrichten bleiben im Postfach der cloud-api.

@@ -26,6 +26,9 @@ Configuration:
   MCP_ERLAUBTE_AUD    — OAuth-Zielgruppen (genaue client_ids, kommagetrennt), die das
                         Gateway als oauth_access annimmt (#2976, #3161). Jedes andere aud gibt
                         401, auch bei leerer Liste: dann gelten nur Tokens ohne aud.
+  MCP_ASSISTENT_AUD   — #7512: client_ids persoenlicher Assistenten (Dot in ChatGPT). Ihre Tokens gelten nur
+                        am Server `assistent`, und `assistent` nimmt nur sie an. Nie zugleich in
+                        MCP_ERLAUBTE_AUD (dann gilt der Eintrag nicht). Leer: `assistent` nimmt niemanden an.
   MCP_SUPERADMIN_OHNE_SCOPE — Uebergang (B) bis OBO (#3004): "an" (Vorgabe) liest fuer einen
                         Connector aus MCP_ERLAUBTE_AUD ohne mcp:-Scope is_superadmin aus dem
                         gepruften Token; "aus": Superadmin nur nach dem Pruefmodul.
@@ -385,9 +388,43 @@ def _connector_ids() -> list[str]:
     return ids
 
 
+# #7512: OAuth-Clients persoenlicher Assistenten (Dot in ChatGPT), genaue client_ids. Ein Token eines solchen Clients
+# gilt nur am Server `assistent`, und `assistent` nimmt nur diese Clients an (Trennung von /cloud/, AuthAPI 37787,
+# ReviewCodex 37799). Bewusst nicht in MCP_ERLAUBTE_AUD: Dort gaelte der Client an jedem Server.
+_ASSISTENT_AUD = [m.strip() for m in os.getenv("MCP_ASSISTENT_AUD", "").split(",") if m.strip()]
+ASSISTENT_SERVER = "assistent"
+
+
+def _assistent_ids() -> list[str]:
+    ids = []
+    for m in _ASSISTENT_AUD:
+        if any(z in m for z in "*?[") or m in _ERLAUBTE_AUD:
+            logger.error("MCP_ASSISTENT_AUD: %r ist ein Muster oder steht auch in MCP_ERLAUBTE_AUD, gilt nicht", m)
+            continue
+        ids.append(m)
+    return ids
+
+
+def assistent_client(claims: dict) -> bool:
+    """Traegt dieses (gepruefte) Token den Client eines persoenlichen Assistenten?"""
+    return claims.get("type") == "oauth_access" and bool(set(_aud_werte(claims)) & set(_assistent_ids()))
+
+
+def assistent_trennung(mcp_server: str, claims: dict) -> Optional[str]:
+    """None, wenn Server und Client zusammenpassen, sonst der Grund (#7512)."""
+    if not mcp_server:
+        return None
+    ist_client = assistent_client(claims)
+    if mcp_server == ASSISTENT_SERVER and not ist_client:
+        return "nur_assistent_client"
+    if mcp_server != ASSISTENT_SERVER and ist_client:
+        return "client_nur_assistent"
+    return None
+
+
 def _annahme() -> dict:
     accept: dict = {"agent": None, "service": None, "user": None}
-    ids = _connector_ids()
+    ids = _connector_ids() + _assistent_ids()
     if ids:
         accept["oauth_access"] = set(ids)
     return accept
@@ -1282,6 +1319,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 },
                 status_code=403,
             )
+        _trennung = assistent_trennung(mcp_server, claims)        # #7512, vor jeder anderen Freigabe
+        if _trennung:
+            logger.warning("Assistenten-Trennung: mcp:%s abgewiesen (%s)", mcp_server, _trennung)
+            return JSONResponse({"error": f"Permission denied: mcp:{mcp_server}", "code": _trennung},
+                                status_code=403)
         if mcp_server and _offen(mcp_server, claims.get("role") or agent.role):
             pass  # offener Server: jedes gueltige Agenten-JWT genuegt (nicht fuer Projektleiter, #3857)
         elif mcp_server:

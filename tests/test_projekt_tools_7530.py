@@ -120,9 +120,17 @@ class NachgezogeneWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         await self.rufe("projekt_bericht", {"vorgabe_id": 55})
         self.assertEqual(self.ohne_lesen(), [("GET", "/api/v1/projekt/projekte/7000/bericht", {})])
 
-    async def test_projekt_kurzfassung(self):
-        await self.rufe("projekt_bericht", {"vorgabe_id": 55, "kurzfassung": True})
-        self.assertEqual(self.calls, [("GET", "/api/v1/vorgaben/55/kurzfassung", {})])
+    async def test_projekt_bericht_ohne_kurzfassung(self):
+        """Die Kurzfassung liest nur der freigebende Mensch selbst (#4464, live 403 nur_freigeber für jeden Agenten):
+        das Werkzeug bietet sie nicht an."""
+        werkzeuge = {t.name: t for t in await self.mcp.list_tools()}
+        self.assertNotIn("kurzfassung", werkzeuge["projekt_bericht"].inputSchema.get("properties", {}))
+
+    async def test_paketschluessel_je_teil_kodiert(self):
+        self.antworten[("GET", "/api/v1/projekt/projekte/7000")] = {
+            "aufgaben": [{"plan": "I2", "schluessel": "7000/t a?b"}]}
+        await self.rufe("paket_verlauf", {"vorgabe_id": 55, "paket": "I2", "zeitleiste": True})
+        self.assertEqual(self.calls[-1], ("GET", "/api/v1/projekt/aufgaben/7000/t%20a%3Fb/zeitleiste", {}))
 
     async def test_board_freigaben_lesen_und_entziehen(self):
         await self.rufe("board_freigaben", {"vorgabe_id": 55})

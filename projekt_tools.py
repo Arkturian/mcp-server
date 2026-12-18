@@ -114,7 +114,8 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         treffer = [a for a in graph.get("aufgaben", []) if str(a.get("plan")) == str(paket)]
         if not treffer:
             raise ValueError(f"Paket {paket} gibt es in diesem Projekt nicht.")
-        return str(treffer[0]["schluessel"])
+        # Schlüssel ist `<post_id>/<section_id>`: je Teil kodieren, der Schrägstrich trennt die Pfadteile (#7530).
+        return "/".join(_seg(teil) for teil in str(treffer[0]["schluessel"]).split("/"))
 
     async def projekt_von(vorgabe_id: int) -> tuple[dict, int]:
         v = await vorgabe_holen(vorgabe_id)
@@ -859,12 +860,9 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
     @mcp.tool(
         name="projekt_bericht",
         description="""Projektbericht wie im Canvas: Zwischenstand oder, nach dem Abschluss, der festgeschriebene
-        Abschlussbericht. Mit `kurzfassung=true` stattdessen die feste Kurzfassung, die beim Absegnen vorgelesen wird
-        (offene Fragen des Befunds, Pakete, Kosten).""",
+        Abschlussbericht. Die Kurzfassung zum Absegnen liest nur der freigebende Mensch selbst im Canvas (#4464).""",
     )
-    async def projekt_bericht(vorgabe_id: int, kurzfassung: bool = False) -> Any:
-        if kurzfassung:
-            return await transport("GET", f"{API}/vorgaben/{_seg(vorgabe_id)}/kurzfassung")
+    async def projekt_bericht(vorgabe_id: int) -> Any:
         _, post = await projekt_von(vorgabe_id)
         return await transport("GET", f"{API}/projekt/projekte/{_seg(post)}/bericht")
 

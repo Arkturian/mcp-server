@@ -33,6 +33,15 @@ def test_nur_mit_ausdruecklichem_recht():
     assert server.ASSISTENT_PATH == "/assistent"
 
 
+def test_eingehaengt_aber_nicht_im_katalog_der_agenten():
+    """#7567: GET / ist der Katalog, aus dem jeder Knoten seine Agenten bestueckt; an `assistent` kommt nie ein Agent."""
+    from starlette.testclient import TestClient
+    assert "assistent" in server._ALLE_GEMOUNTETEN and "assistent" in auth.GATEWAY_SERVER
+    namen = TestClient(server.app).get("/").json()["servers"]
+    assert "assistent" not in namen
+    assert set(namen) == server._ALLE_GEMOUNTETEN - {"assistent"} and {"cloud", "content"} <= set(namen)
+
+
 @pytest.fixture
 def netz(monkeypatch):
     stand = {"aufrufe": []}

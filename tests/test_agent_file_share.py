@@ -92,3 +92,51 @@ def test_ohne_agenten_identitaet_abgelehnt(monkeypatch, werkzeug):
         else:
             asyncio.run(server.storage_assets_download(id=1))
     assert calls == []
+
+
+META_9 = {"original_filename": "z.zip", "mime_type": "application/zip", "file_size_bytes": 5, "checksum": "cd",
+          "width": None, "height": None}
+
+
+def _besitzer_fake(calls, item):
+    """Wie am Kern: /storage/objects antwortet dem Agenten fuer eine fremd gebundene Datei 404 (#3030)."""
+    async def _f(method, url, **kw):
+        calls.append((method, url))
+        if "/api/agents/self/media-urls" in url:
+            return {"expires_at": "t", "items": [item]}
+        raise RuntimeError(f"Upstream 404 from {method} {url}: Not found")
+    return _f
+
+
+def test_download_als_besitzer_7538(monkeypatch, als_agent):
+    """Live am 19.12. 00:38Z: signiert, dann 404 beim Lesen der Angaben. Die Angaben kommen jetzt mit dem Link."""
+    import server
+    calls = []
+    monkeypatch.setattr(server, "_fetch_json", _besitzer_fake(calls, {
+        "id": 9, "url": "https://s/m/9?sig=y", "signed": True, "fuer_agent": True, "gelesen_als": "besitzer",
+        "meta": META_9}))
+    r = asyncio.run(server.storage_assets_download(id=9))
+    assert r == {"id": 9, "url": "https://s/m/9?sig=y", "expires_at": "t", "filename": "z.zip",
+                 "mime_type": "application/zip", "size": 5, "sha256": "cd", "shared_by": None,
+                 "gelesen_als": "besitzer"}
+    assert not any("/storage/objects/" in u for _, u in calls)
+
+
+def test_angaben_am_link_zaehlen_nur_im_besitzerweg_7538(monkeypatch, als_agent):
+    import server
+    calls = []
+    monkeypatch.setattr(server, "_fetch_json", _fake(calls, {
+        "/api/agents/self/media-urls": {"expires_at": "t", "items": [{"id": 9, "url": "https://s/m/9?sig=y",
+                                                                   "meta": {"original_filename": "falsch"}}]},
+        "/storage/objects/9": {"original_filename": "richtig.zip"},
+    }))
+    r = asyncio.run(server.storage_assets_download(id=9))
+    assert r["filename"] == "richtig.zip" and "gelesen_als" not in r
+
+
+def test_abgelehnt_fragt_keine_angaben_7538(monkeypatch, als_agent):
+    import server
+    calls = []
+    monkeypatch.setattr(server, "_fetch_json", _besitzer_fake(calls, {"id": 9, "error": "not_granted", "meta": META_9}))
+    assert asyncio.run(server.storage_assets_download(id=9)) == {"id": 9, "error": "not_granted"}
+    assert len(calls) == 1

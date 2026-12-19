@@ -6912,8 +6912,8 @@ TREE_STUFEN_REIHE = ("read", "status", "write")
 TREE_WERKZEUG_STUFEN: Dict[str, str] = {
     **{w: "read" for w in (
         "service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
-        "tree_compact", "tree_export", "nodes_get", "persons_list")},
-    "nodes_update": "status",
+        "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list")},
+    **{w: "status" for w in ("nodes_update", "activities_add")},
     **{w: "write" for w in (
         "projects_create", "projects_delete", "tree_import", "nodes_create", "nodes_move",
         "nodes_delete", "persons_create", "persons_update", "persons_delete",
@@ -7154,6 +7154,15 @@ unassign_person(assignment_id=1, project_id=3)
 
 Assignments appear in `tree_get` and `tree_outline` as an `assignments` array on each node.
 The frontend shows person badges next to nodes (colored pill). Double-click to select a person.
+
+### Activities: what was done on which day
+```
+1. activities_add(project_id, [{"node_id": 12, "date": "2026-11-12", "title": "Kern geprüft",
+     "evidence": [{"repo": "owner/name", "commits": ["f3153ca"]}]}])
+2. activities_list(project_id, node_id=10)   → entries of node 10 and everything below it
+```
+Separate from progress (metadata.progress) and from the measured actuals. Shown in the frontend
+view "Tätigkeiten" and as a count next to the progress in the tree.
 
 ## Frontend
 The tree is visualized at tree.arkturian.com with 10 views:
@@ -7574,6 +7583,52 @@ async def tree_assign_person(
 )
 async def tree_unassign_person(assignment_id: int, project_id: int = 0) -> Any:
     return await call_tree_api("DELETE", f"/api/v1/assignments/{assignment_id}?project_id={project_id}")
+
+
+# --- Activities: what was done on which day (#7674) ---
+
+@tree_mcp.tool(
+    name="activities_list",
+    description="""List what was done on a project's nodes, newest day first.
+
+    Optional: node_id (only this node and everything below it), von / bis (YYYY-MM-DD, inclusive).
+
+    Returns {project_id, project_start, activities: [{id, node_id, node_name, date, title,
+    evidence: [{repo, commits}], agent_hours, source, before_project_start, created_by, ...}]}.
+    before_project_start is computed from the root node's start_date.
+    """,
+)
+async def tree_activities_list(
+    project_id: int,
+    node_id: Optional[int] = None,
+    von: Optional[str] = None,
+    bis: Optional[str] = None,
+) -> Any:
+    return await call_tree_api("GET", f"/api/v1/projects/{project_id}/activities",
+                               params=_clean_params(node_id=node_id, von=von, bis=bis))
+
+
+@tree_mcp.tool(
+    name="activities_add",
+    description="""Add entries saying what was done on a node on a day. Up to 500 per call, all or none.
+
+    activities: list of {
+      node_id (int), date (YYYY-MM-DD, not in the future), title (short text, max 300),
+      evidence (optional): [{"repo": "owner/name", "commits": ["f3153ca", ...]}]  (7-40 hex digits),
+      agent_hours (optional): measured agent time; a note on the entry, NOT added to the actuals,
+      source (optional): where the entry comes from, max 200
+    }
+
+    Same node, day and title as an existing entry: not added again, its id is in existing_ids.
+    Repeating a call is therefore safe. Do not enter hours of people, everyone who may read the plan sees them.
+    Needs mcp:tree:status. Progress, dates, effort and budget of the plan stay as they are.
+
+    Returns {created: [...], existing_ids: [...]}.
+    """,
+)
+async def tree_activities_add(project_id: int, activities: List[Dict[str, Any]]) -> Any:
+    return await call_tree_api("POST", f"/api/v1/projects/{project_id}/activities",
+                               json_body={"activities": activities})
 
 
 @tree_mcp.tool(

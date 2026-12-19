@@ -1687,8 +1687,10 @@ async def storage_assets_unshare_link(id: int, link_id: int) -> Dict[str, Any]: 
         curl -fsS -o /path/file.pdf "<url>" && sha256sum /path/file.pdf
     then Read the local file. The link expires (expires_at); call again for a new one.
     You may read: your own uploads, files shared with you, and (#7538) files your human owns:
-    their own uploads and those of their other agents (gelesen_als: "besitzer"). Files other
-    people shared with your human and encrypted files are not included.
+    their own uploads and those of their other agents (gelesen_als: "besitzer"). That works only
+    if your human started the conversation, also through a chain of their agents; not in a turn
+    started by a service (issue or project wake-up, #7558) and not on other nodes yet (#7543).
+    Files other people shared with your human and encrypted files are not included.
     shared_by names who shared it with you (empty if you uploaded it yourself).
     Otherwise error not_granted; ask the agent that uploaded it to call assets_share.
     Public files come back with an unsigned url.
@@ -1794,7 +1796,7 @@ def _eigener_storage_abruf(url: str, object_id: Optional[int] = None) -> Optiona
     itself (JPEG, long edge at most max_px), no link, no curl, no Read.
 
     Same permission as assets_download: public, bound to you, shared with you or owned by your
-    human (#7538), otherwise error not_granted (ask the uploading agent for assets_share).
+    human (#7538, same limits), otherwise error not_granted (ask the uploading agent for assets_share).
     - id: storage object id (the number in /storage/media/<id>)
     - max_px: longest edge in pixels, 64..2000 (default 1568). Smaller images stay as they are.
     Videos come back as one frame, PDFs as their first page (error pdf_preview_unavailable

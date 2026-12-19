@@ -15288,8 +15288,58 @@ async def conversation_abo_schliessen(sub_id: str, reason: Optional[str] = None)
     )
 
 
+# Kundenanfragen (#7121, Projekt 57 I6): Stand lesen und weitergeben. Gegenstelle ist conversation-api
+# app/routers/anfragen.py; Gruende, Stufen und Fehlercodes prueft sie, ihre Antwort kommt unveraendert zurueck.
+@conversation_mcp.tool(
+    name="anfrage_lesen",
+    description="""Eine Kundenanfrage mit Text, Stand und bisherigen Schritten lesen.
+
+    Parameters:
+    - anfrage_id (required): die Kennung aus dem Auftrag, 'anf-…'.
+
+    Unbekannte Kennung: 404 anfrage_unbekannt.
+    """,
+)
+async def conversation_anfrage_lesen(anfrage_id: str) -> Dict[str, Any]:
+    return await call_conversation_api("GET", f"/api/v1/anfragen/{_seg(anfrage_id)}")
+
+
+@conversation_mcp.tool(
+    name="anfrage_eskalieren",
+    description="""Melden, dass eine Kundenanfrage weitergeht: an Cloud-Support oder an Alex.
+
+    Parameters:
+    - anfrage_id (required): die Kennung aus dem Auftrag, 'anf-…'.
+    - an (required): 'cloud_support', wenn der Steward nicht zustaendig ist, oder 'alex', wenn nur Alex
+      entscheiden kann.
+    - grund: bei an='alex' Pflicht und genau eines von 'geld', 'aussenwirkung', 'rechte', 'neue_funktion'.
+      Bei an='cloud_support' ein kurzer freier Text (hoechstens 300 Zeichen).
+
+    Das haelt nur den Stand fest. Es schickt Alex keine Nachricht, und Cloud-Support bleibt Bearbeiter.
+
+    Fehler: 422 grund_ungueltig, 404 anfrage_unbekannt, 409 anfrage_geloest (schon erledigt),
+    409 stufe_falsch (die Anfrage liegt nicht beim Steward).
+
+    Returns: {anfrage_id, stufe}
+    """,
+)
+async def conversation_anfrage_eskalieren(
+    anfrage_id: str,
+    an: Literal["cloud_support", "alex"],
+    grund: str = "",
+) -> Dict[str, Any]:
+    return await call_conversation_api(
+        "POST", f"/api/v1/anfragen/{_seg(anfrage_id)}/eskalation", json_body={"an": an, "grund": grund},
+    )
+
+
 conversation_app = conversation_mcp.streamable_http_app()
 mount_mcp("conversation", CONVERSATION_PATH, conversation_app)
+# Das Gateway vergleicht Rechte mit dem Namen des Werkzeugs. Cloud-Support traegt das enge Recht der Gegenstelle,
+# `mcp:conversation:anfragen`; ohne diese Stufe wiese ihn das Gateway hier ab (#7121).
+import auth as _conversation_auth  # noqa: E402
+_conversation_auth.WERKZEUG_STUFEN["conversation"] = {
+    "anfrage_lesen": "anfragen", "anfrage_eskalieren": "anfragen"}
 
 
 # Issue API MCP --------------------------------------------------------------

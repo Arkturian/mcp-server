@@ -796,6 +796,20 @@ Prüfen: `tests/test_conversation_abos_5797.py`. Live mit dem Werkzeug: die RFC-
 
 Rückweg: `git revert` und Release. Danach fehlen die vier Werkzeuge; die Abos selbst bleiben in conversation-api.
 
+## Kundenanfragen weitergeben (#7121)
+
+Zwei Werkzeuge am Server `conversation`, über `call_conversation_api` mit dem JWT des Aufrufers:
+- `anfrage_lesen(anfrage_id)`: `GET /api/v1/anfragen/{id}`.
+- `anfrage_eskalieren(anfrage_id, an, grund)`: `POST /api/v1/anfragen/{id}/eskalation`, `an` ist `cloud_support` oder `alex`. Es hält nur den Stand fest und schickt niemandem eine Nachricht.
+
+**Rechte:** Das Gateway lässt beide mit `mcp:conversation:anfragen` durch (`auth.WERKZEUG_STUFEN["conversation"]`), sonst nur mit dem Namen des Werkzeugs oder einem Platzhalter. Danach prüft conversation-api selbst: Eskalieren braucht dort `:anfragen` oder `:write`, Lesen `:read`.
+
+**Bekannte Grenze:** Die Abo-Werkzeuge (#5797) haben keine solche Stufe. Ein Agent, der nur `mcp:conversation:subscribe` hat, kommt am Gateway nicht durch.
+
+Prüfen: `tests/test_conversation_anfragen_7121.py`. Live: `anfrage_eskalieren` mit unbekannter Kennung ergibt 404 `anfrage_unbekannt`.
+
+Rückweg: Revert und Release. Keine Daten. Zuletzt geprobt am: noch nicht.
+
 ## WhatsApp-Gruppen: Bild senden (comm, 02.12.2026)
 
 `whatsapp_send_group_message` nimmt ein Bild als `attachment={"storage_id": <int>, "kind": "image"}` und reicht es an

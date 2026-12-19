@@ -201,8 +201,10 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - `frist`: bis wann der Mensch es braucht, als ISO-Zeit mit Zone (`2026-12-19T16:00:00+01:00`), nur Anzeige.
         - `vorgang_id` (8 bis 80 Zeichen, Buchstaben, Ziffern, `-`, `_`): Rufst du nach einem Abbruch noch einmal mit
           derselben auf, bekommst du die vorhandene Vorgabe statt einer zweiten.
-        - Die Projektleitung stellst du danach mit `projektleitung_schalten` ein, im selben Zug.
-        {RECHT}""",
+        - Die Projektleitung läuft nach dem Start von selbst. `projektleitung_schalten` ist ein eigener Auftrag: nur, wenn
+          der Mensch eine bestimmte Leitung nennt (Zeile „Projektleitung:“), dann im selben Zug.
+        Außer bei Probeläufen (`test=true`) legst du nur an, worum dich ein Mensch gebeten hat. Für Analyse,
+        `start="sofort"` und das Schalten der Projektleitung gilt: {RECHT}""",
     )
     async def vorgabe_anlegen(
         text: str,

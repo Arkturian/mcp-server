@@ -174,3 +174,17 @@ def test_kundeninstanz_holt_das_bild_ueber_die_interne_adresse(monkeypatch, als_
                                item={"id": 7, "url": "http://127.0.0.1:8002/storage/media/7?v=1&sig=s"})
     r = asyncio.run(server.storage_media_view(id=7))
     assert isinstance(r[0], Image) and str(geholt[0].url).startswith("http://127.0.0.1:8002/storage/media/7")
+
+
+def test_bild_des_besitzers_ohne_metadatenabfrage_7538(monkeypatch, als_agent):
+    """Als Besitzer gelesen: /storage/objects antwortet dem Agenten 404, Masse und Typ kommen mit dem Link."""
+    import server as srv
+    host = httpx.URL(srv.STORAGE_API_BASE).host
+    server, calls, geholt = _setup(monkeypatch, meta={}, item={
+        "id": 7, "url": f"https://{host}/storage/media/7?exp=1&kid=k&sig=s", "gelesen_als": "besitzer",
+        "fuer_agent": True, "meta": {"original_filename": "quer.png", "mime_type": "image/png",
+                                     "width": 3840, "height": 2160}})
+    r = asyncio.run(server.storage_media_view(id=7, max_px=1600))
+    assert r[0].data == JPEG and "quer.png" in r[1]
+    assert dict(geholt[0].url.params)["width"] == "1600"
+    assert not any("/storage/objects/" in c[1] for c in calls)

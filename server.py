@@ -1678,6 +1678,18 @@ async def storage_assets_unshare_link(id: int, link_id: int) -> Dict[str, Any]: 
                                 json_body={"object_id": id, "link_id": link_id})
 
 
+async def _meta_zum_link(item: Dict[str, Any], object_id: int) -> Dict[str, Any]:
+    """Angaben zu einer Datei, fuer die cloud-api gerade einen Link ausgestellt hat.
+
+    #7538: Liest der Agent als Besitzer, ist die Datei nicht an ihn selbst gebunden, und
+    `GET /storage/objects/{id}` antwortet ihm mit Absicht 404 (#3030). Dann liefert storage die Angaben
+    am signierten Element mit (`meta`). Sonst liest der Aufrufer sie wie bisher mit seinem eigenen Ausweis."""
+    meta = item.get("meta")
+    if item.get("gelesen_als") and isinstance(meta, dict):
+        return meta
+    return await call_storage_api("GET", f"/storage/objects/{object_id}")
+
+
 @storage_mcp.tool(
     name="assets_download",
     description="""Get a short-lived signed link to a private file you may read (Post 5721, #7538).
@@ -1705,7 +1717,7 @@ async def storage_assets_download(id: int) -> Dict[str, Any]:  # noqa: A002
         return {"id": id, "error": (item or {}).get("error") or "not_granted"}
     # Metadaten erst nach erfolgreicher Signatur: wer nicht lesen darf, erfaehrt
     # auch Name und Groesse nicht.
-    meta = await call_storage_api("GET", f"/storage/objects/{id}")
+    meta = await _meta_zum_link(item, id)
     if meta.get("encrypted"):
         # #3234: die Metadaten tragen nur einen Platzhalter. Den echten Namen und die Groesse des
         # Klartexts liefert nur der signierte Abruf (HEAD, ohne Dienstschluessel). Storage fasst
@@ -1811,7 +1823,7 @@ async def storage_media_view(id: int, max_px: int = 1568):  # noqa: A002
     item = next((i for i in (res or {}).get("items", []) if i.get("id") == id), None)
     if not item or not item.get("url"):
         return {"id": id, "error": (item or {}).get("error") or "not_granted"}
-    geholt = await _signiert_ansehen(id, item["url"], max_px)
+    geholt = await _signiert_ansehen(id, item, max_px)
     if isinstance(geholt, dict):
         return geholt
     bild, meta, echter_name, verschl = geholt
@@ -1831,21 +1843,21 @@ def _bild_beschreibung(object_id: int, meta: Dict[str, Any], echter_name: Option
             f" · original {meta.get('width') or '?'}×{meta.get('height') or '?'}")
 
 
-async def _signiert_ansehen(object_id: int, url: str, max_px: int):
+async def _signiert_ansehen(object_id: int, item: Dict[str, Any], max_px: int):
     """Bild, Videobild oder PDF-Seite zu einem schon signierten Storage-Link holen (media_view).
 
     Geholt wird nur beim eigenen Storage (#4746) und nur ueber die Signatur, ohne Dienstschluessel
-    (Post 5782): was der Aufrufer nicht lesen darf, bekommt auch das Gateway nicht. Die Metadaten liest
-    der Aufrufer mit seinem Ausweis, die Datei muss also an ihn gebunden oder mit ihm geteilt sein.
+    (Post 5782): was der Aufrufer nicht lesen darf, bekommt auch das Gateway nicht. Die Metadaten kommen
+    aus `_meta_zum_link`.
     Rueckgabe: ein Fehler als dict mit `id` und `error`, sonst (Bild, meta, Name aus dem Kopf, verschluesselt)."""
     from mcp.server.fastmcp import Image as _McpImage
 
     max_px = max(_MEDIA_VIEW_PX_MIN, min(_MEDIA_VIEW_PX_MAX, int(max_px)))
-    abruf_basis = _eigener_storage_abruf(url, object_id)       # #4746: nie der Host aus dem Link
+    abruf_basis = _eigener_storage_abruf(item["url"], object_id)       # #4746: nie der Host aus dem Link
     if abruf_basis is None:
         return {"id": object_id, "error": "unexpected_media_url"}
     # Metadaten erst nach erfolgreicher Signatur, wie bei assets_download.
-    meta = await call_storage_api("GET", f"/storage/objects/{object_id}")
+    meta = await _meta_zum_link(item, object_id)
     mime = str(meta.get("mime_type") or "").lower()
     is_pdf = mime == "application/pdf"
     if not (mime.startswith("image/") or mime.startswith("video/") or is_pdf):

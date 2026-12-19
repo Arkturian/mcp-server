@@ -221,7 +221,8 @@ def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[Anh
         (#7283), wenn der Stand nicht reicht: Zeilen „HH:MM Name: Text“, höchstens 4000 Zeichen, das Neueste zuerst
         behalten (`gekuerzt`). `suche` (1 bis 100 Zeichen, ohne Groß- und Kleinschreibung) oder `von_min`/`bis_min`
         (Minuten ab Beginn des Mitschnitts) grenzen ein. Nur Stücke von Menschen, die dafür zugestimmt haben, nur
-        während der Konferenz und bis 15 Minuten danach (sonst 409 `nachlesen_vorbei`), nur bis zu deiner Antwort.
+        solange die Besprechung läuft (danach 409 `nachlesen_vorbei`, den Stand liest du mit besprechung_frage weiter),
+        nur bis zu deiner Antwort.
         Antwort mit `hinweis` und `mit_externen` wie bei besprechung_frage. 403 `nicht_gefragt`.""")
     async def besprechung_nachlesen(frage_id: str, suche: Optional[str] = None, von_min: Optional[int] = None,
                                     bis_min: Optional[int] = None) -> Dict[str, Any]:

@@ -196,6 +196,8 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
           dort. Du musst den Kanal selbst lesen können. Den Space bestimmt der Kanal, lass `space` weg. Gib einen
           fertigen `plan` und `umfang="klein"` mit (höchstens drei Pakete). Die Freigabe durch den Menschen ist kein
           Paket, sondern die Abnahme des `deliverable`.
+          Diesen Vorschlag darfst du auch anlegen, wenn dich ein Mitglied des Kanals ohne Freigaberecht darum bittet. Er
+          startet nichts: Starten und Abnehmen bleiben bei den Freigebern und den Verwaltern des Space.
         - `frist`: bis wann der Mensch es braucht, als ISO-Zeit mit Zone (`2026-12-19T16:00:00+01:00`), nur Anzeige.
         - `vorgang_id` (8 bis 80 Zeichen, Buchstaben, Ziffern, `-`, `_`): Rufst du nach einem Abbruch noch einmal mit
           derselben auf, bekommst du die vorhandene Vorgabe statt einer zweiten.

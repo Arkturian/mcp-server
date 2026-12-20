@@ -6912,8 +6912,10 @@ TREE_STUFEN_REIHE = ("read", "status", "write")
 TREE_WERKZEUG_STUFEN: Dict[str, str] = {
     **{w: "read" for w in (
         "service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
-        "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list")},
-    **{w: "status" for w in ("nodes_update", "activities_add")},
+        "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
+        "stunden_list")},
+    **{w: "status" for w in ("nodes_update", "activities_add", "activities_update",
+                             "anteile_festschreiben")},
     **{w: "write" for w in (
         "projects_create", "projects_delete", "tree_import", "nodes_create", "nodes_move",
         "nodes_delete", "persons_create", "persons_update", "persons_delete",
@@ -7160,7 +7162,10 @@ The frontend shows person badges next to nodes (colored pill). Double-click to s
 1. activities_add(project_id, [{"node_id": 12, "date": "2026-11-12", "title": "Kern geprüft",
      "evidence": [{"repo": "owner/name", "commits": ["f3153ca"]}]}])
 2. activities_list(project_id, node_id=10)   → entries of node 10 and everything below it
+3. activities_update(activity_id, {"aufgabe": "Simulationskern", "anteil": 12.5})
+4. anteile_festschreiben(project_id, bis="2026-12-31")   → month end: provisional shares become fixed
 ```
+Hours per person: stunden_list(project_id) — only what you may see (#7784).
 Separate from progress (metadata.progress) and from the measured actuals. Shown in the frontend
 view "Tätigkeiten" and as a count next to the progress in the tree.
 
@@ -7616,11 +7621,16 @@ async def tree_activities_list(
       node_id (int), date (YYYY-MM-DD, not in the future), title (short text, max 300),
       evidence (optional): [{"repo": "owner/name", "commits": ["f3153ca", ...]}]  (7-40 hex digits),
       agent_hours (optional): measured agent time; a note on the entry, NOT added to the actuals,
-      source (optional): where the entry comes from, max 200
+      source (optional): where the entry comes from, max 200,
+      aufgabe (optional): grouping noun of the work-package list, e.g. "Simulationskern", max 200,
+      umfang (optional): changed lines of code of its commits (without lock files, images, data),
+      anteil (optional): FIXED share in percentage points of the node's planned value (0-100)
     }
 
     Same node, day and title as an existing entry: not added again, its id is in existing_ids.
-    Repeating a call is therefore safe. Do not enter hours of people, everyone who may read the plan sees them.
+    Repeating a call is therefore safe. Never enter hours of people here.
+    Agent hours count as hours of the agents' owner (#7784): only the project owner, the bound project
+    manager and whom the person allows see them. Whose agents they are is set only by the nightly run.
     Needs mcp:tree:status. Progress, dates, effort and budget of the plan stay as they are.
 
     Returns {created: [...], existing_ids: [...]}.
@@ -7629,6 +7639,62 @@ async def tree_activities_list(
 async def tree_activities_add(project_id: int, activities: List[Dict[str, Any]]) -> Any:
     return await call_tree_api("POST", f"/api/v1/projects/{project_id}/activities",
                                json_body={"activities": activities})
+
+
+@tree_mcp.tool(
+    name="activities_update",
+    description="""Change one activity entry. Only the fields given are changed.
+
+    changes: any of {title, date (YYYY-MM-DD), evidence, source, aufgabe, umfang,
+      anteil (fixed share in percentage points; null makes it provisional again), agent_hours}.
+    node_id cannot change. agent_hours of an entry whose owner the nightly run set: 409 stunden_gesperrt.
+    An agent with only mcp:tree:status changes only entries it added itself (403 not_own_activity).
+    Same node, day and title as another entry: 409.
+
+    Returns the changed entry (agent hours only if you may see them).
+    """,
+)
+async def tree_activities_update(activity_id: int, changes: Dict[str, Any]) -> Any:
+    return await call_tree_api("PATCH", f"/api/v1/activities/{activity_id}", json_body=changes)
+
+
+@tree_mcp.tool(
+    name="anteile_festschreiben",
+    description="""Month end (#7784): every provisional share of an entry up to `bis` becomes fixed.
+
+    bis: last day, inclusive (YYYY-MM-DD), usually the last day of the previous month.
+    Later progress is then split only over newer entries. Progress itself is never changed.
+    Needs mcp:tree:status. Returns {bis, festgeschrieben: [{id, anteil}], durch}.
+    """,
+)
+async def tree_anteile_festschreiben(project_id: int, bis: str) -> Any:
+    return await call_tree_api("POST", f"/api/v1/projects/{project_id}/activities/anteile/festschreiben",
+                               params={"bis": bis})
+
+
+@tree_mcp.tool(
+    name="stunden_list",
+    description="""Hours per person on the plan (#7784), correction before estimate.
+
+    Only persons you may see come back: a human sees her own hours; the project's human owner and
+    its bound project manager (rights tree:stunden:projekt and tree:projekt:<id>) see everyone;
+    an agent with tree:stunden:eigene sees the hours of its own owner; and whoever a person shared hers with.
+    Hidden persons do not appear at all, not even in a sum. Without any basis: 403 stunden_nicht_freigegeben.
+    Never pass these hours on per person to other project members.
+
+    Optional: von / bis (YYYY-MM-DD), person (e-mail).
+    Returns {personen: [{email, name}], zeilen: [{person, node_id, node_name, thema, tag, geschaetzt,
+    korrigiert, gilt, grundlage}], summen: {je_person, sichtbar}}.
+    """,
+)
+async def tree_stunden_list(
+    project_id: int,
+    von: Optional[str] = None,
+    bis: Optional[str] = None,
+    person: Optional[str] = None,
+) -> Any:
+    return await call_tree_api("GET", f"/api/v1/projects/{project_id}/stunden",
+                               params=_clean_params(von=von, bis=bis, person=person))
 
 
 @tree_mcp.tool(

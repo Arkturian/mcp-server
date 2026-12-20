@@ -7676,8 +7676,9 @@ async def tree_anteile_festschreiben(project_id: int, bis: str) -> Any:
     name="stunden_list",
     description="""Hours per person on the plan (#7784), correction before estimate.
 
-    Only persons you may see come back: yourself, or, as the project's bound project manager
-    (rights tree:stunden:projekt and tree:projekt:<id>), everyone; or whoever shared with you.
+    Only persons you may see come back: a human sees her own hours; the project's human owner and
+    its bound project manager (rights tree:stunden:projekt and tree:projekt:<id>) see everyone;
+    an agent with tree:stunden:eigene sees the hours of its own owner; and whoever a person shared hers with.
     Hidden persons do not appear at all, not even in a sum. Without any basis: 403 stunden_nicht_freigegeben.
     Never pass these hours on per person to other project members.
 

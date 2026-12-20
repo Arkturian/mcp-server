@@ -27,6 +27,11 @@ sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem and
 (`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt in keiner von beiden. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
 neu starten, die Liste wird beim Start gelesen.
 
+**Nicht im Katalog der Agenten (#7567):** `GET /` nennt `assistent` nicht, obwohl er eingehängt ist. Aus dieser Liste baut
+jeder Knoten den Katalog seiner Agenten. Agenten mit Platzhalterrecht bekamen den Server sonst in ihre Liste, und jeder
+Start gab 403 `nur_assistent_client`. ChatGPT braucht die Liste nicht, dort steht die Adresse selbst. Bestehende Agenten
+verlieren den Eintrag beim nächsten Start, sobald der Knoten die Liste neu geholt hat (höchstens 15 min).
+
 **Ereignisse (Stufe 2, MCP-Events von OpenAI):** Ein Vorbau (`assistent_ereignisse.py`) vor der App beantwortet
 `events/list`, `events/subscribe` und `events/unsubscribe` selbst und ergänzt in der Antwort auf `initialize`
 `capabilities.events`. Der Server antwortet dafür mit JSON statt SSE. Abos, Probe und Zustellung liegen in der cloud-api
@@ -795,6 +800,20 @@ Rechte prüft conversation-api: Schreiben mit `mcp:conversation:subscribe`, Lese
 Prüfen: `tests/test_conversation_abos_5797.py`. Live mit dem Werkzeug: die RFC-ID an das eigene Abo hängen (200), ein fremdes Abo ändern (403).
 
 Rückweg: `git revert` und Release. Danach fehlen die vier Werkzeuge; die Abos selbst bleiben in conversation-api.
+
+## Kundenanfragen weitergeben (#7121)
+
+Zwei Werkzeuge am Server `conversation`, über `call_conversation_api` mit dem JWT des Aufrufers:
+- `anfrage_lesen(anfrage_id)`: `GET /api/v1/anfragen/{id}`.
+- `anfrage_eskalieren(anfrage_id, an, grund)`: `POST /api/v1/anfragen/{id}/eskalation`, `an` ist `cloud_support` oder `alex`. Es hält nur den Stand fest und schickt niemandem eine Nachricht.
+
+**Rechte:** Das Gateway lässt beide mit `mcp:conversation:anfragen` durch (`auth.WERKZEUG_STUFEN["conversation"]`), sonst nur mit dem Namen des Werkzeugs oder einem Platzhalter. Danach prüft conversation-api selbst: Eskalieren braucht dort `:anfragen` oder `:write`, Lesen `:read`.
+
+**Bekannte Grenze:** Die Abo-Werkzeuge (#5797) haben keine solche Stufe. Ein Agent, der nur `mcp:conversation:subscribe` hat, kommt am Gateway nicht durch.
+
+Prüfen: `tests/test_conversation_anfragen_7121.py`. Live: `anfrage_eskalieren` mit unbekannter Kennung ergibt 404 `anfrage_unbekannt`.
+
+Rückweg: Revert und Release. Keine Daten. Zuletzt geprobt am: noch nicht.
 
 ## WhatsApp-Gruppen: Bild senden (comm, 02.12.2026)
 

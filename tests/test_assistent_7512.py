@@ -33,6 +33,15 @@ def test_nur_mit_ausdruecklichem_recht():
     assert server.ASSISTENT_PATH == "/assistent"
 
 
+def test_eingehaengt_aber_nicht_im_katalog_der_agenten(monkeypatch):
+    """#7567: GET / ist der Katalog, aus dem jeder Knoten seine Agenten bestueckt; an `assistent` kommt nie ein Agent.
+
+    Mit eigener Liste: In einem Prozess mit der ganzen Suite laedt eine andere Datei `server` mit MCP_SERVERS=comm."""
+    from starlette.testclient import TestClient
+    monkeypatch.setattr(server, "_ALLE_GEMOUNTETEN", {"cloud", "content", "assistent"})
+    assert TestClient(server.app).get("/").json()["servers"] == ["cloud", "content"]
+
+
 @pytest.fixture
 def netz(monkeypatch):
     stand = {"aufrufe": []}

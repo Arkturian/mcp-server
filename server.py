@@ -16131,9 +16131,14 @@ async def shutdown() -> None:
 async def root_route() -> Dict[str, Any]:
     """Oeffentlich nur Name, Fassung und die eingehaengten Server (#2893): die
     volle Beschreibung mit internen Upstream-Adressen und Werkzeuglisten bleibt
-    in root() fuer den internen Gebrauch."""
+    in root() fuer den internen Gebrauch.
+
+    Aus dieser Liste baut jeder Knoten den Katalog seiner Agenten (cloud-api mcp_katalog, #3714). `assistent` nimmt nie
+    einen Agenten an (auth.assistent_trennung, #7512) und fehlt deshalb hier (#7567): Agenten mit Platzhalterrecht
+    bekamen ihn sonst in ihre Liste, und jeder Start gab 403."""
+    import auth as _auth
     return {"name": "arkturian-mcp", "version": "3.0.0",
-            "servers": sorted(_ALLE_GEMOUNTETEN)}
+            "servers": sorted(_ALLE_GEMOUNTETEN - {_auth.ASSISTENT_SERVER})}
 
 
 async def root() -> Dict[str, Any]:

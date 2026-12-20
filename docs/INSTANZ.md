@@ -27,6 +27,11 @@ sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem and
 (`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt in keiner von beiden. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
 neu starten, die Liste wird beim Start gelesen.
 
+**Nicht im Katalog der Agenten (#7567):** `GET /` nennt `assistent` nicht, obwohl er eingehängt ist. Aus dieser Liste baut
+jeder Knoten den Katalog seiner Agenten. Agenten mit Platzhalterrecht bekamen den Server sonst in ihre Liste, und jeder
+Start gab 403 `nur_assistent_client`. ChatGPT braucht die Liste nicht, dort steht die Adresse selbst. Bestehende Agenten
+verlieren den Eintrag beim nächsten Start, sobald der Knoten die Liste neu geholt hat (höchstens 15 min).
+
 **Ereignisse (Stufe 2, MCP-Events von OpenAI):** Ein Vorbau (`assistent_ereignisse.py`) vor der App beantwortet
 `events/list`, `events/subscribe` und `events/unsubscribe` selbst und ergänzt in der Antwort auf `initialize`
 `capabilities.events`. Der Server antwortet dafür mit JSON statt SSE. Abos, Probe und Zustellung liegen in der cloud-api

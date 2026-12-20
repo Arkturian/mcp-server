@@ -29,8 +29,9 @@ from pruef_helfer import claims_fest  # noqa: E402
 import server  # noqa: E402
 
 LESEN = {"service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
-         "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list"}
-STATUS = {"nodes_update", "activities_add"}
+         "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
+         "stunden_list"}
+STATUS = {"nodes_update", "activities_add", "activities_update", "anteile_festschreiben"}
 SCHREIBEN = {"projects_create", "projects_delete", "tree_import", "nodes_create", "nodes_move",
              "nodes_delete", "persons_create", "persons_update", "persons_delete",
              "assign_person", "unassign_person"}

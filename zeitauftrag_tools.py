@@ -26,6 +26,11 @@ RECHT_LESEN = (
     "Recht: `swfme:zeitauftrag:eigene` (nur Aufträge an dich selbst) oder `swfme:read` (alle deines Mandanten). Fehlt "
     "es, kommt 403; nicht umgehen."
 )
+NUR_WENN = (
+    "Vorbedingung `nur_wenn` (#7684): `{\"neue_post\": \"<Kennung des Postfachs>\"}` weckt nur, wenn comm dort neue Post "
+    "meldet; ohne neue Post kostet der Termin keinen Zug. Die Form prüft die Engine (422 `zeitauftrag_ungueltig` mit "
+    "`grund`, etwa `postfach_weg_nicht_unterstuetzt`)."
+)
 KOSTEN = (
     "Kosten: Jeder Termin weckt den Agenten, also einen Zug. Die Antwort nennt `weckrufe_je_tag`; alle 15 Minuten "
     "sind 96 Züge am Tag. Reicht ein Ereignis (etwa eine eingehende Mail), ist das sparsamer."
@@ -117,18 +122,34 @@ def register_zeitauftrag_tools(mcp, klient: ZeitauftragKlient) -> None:
         Nur Agenten des eigenen Mandanten; mit `swfme:zeitauftrag:eigene` nur du selbst und mindestens 15 Minuten
         zwischen zwei Weckrufen, mit `swfme:zeitauftrag:verwalten` mindestens 5. Höchstens 3 aktive Aufträge je Agent.
         Text höchstens 2000 Zeichen. Geht nur, wenn die Instanz Zeitaufträge eingeschaltet hat (sonst 403
-        `zeitauftraege_aus`). {KOSTEN} {RECHT}""")
-    async def zeitauftrag_anlegen(an: str, cron: str, text: str, zone: str = "Europe/Vienna") -> Any:
-        return await klient.rufen("POST", json_body={"an": an, "cron": cron, "text": text, "zone": zone})
+        `zeitauftraege_aus`). {NUR_WENN} {KOSTEN} {RECHT}""")
+    async def zeitauftrag_anlegen(an: str, cron: str, text: str, zone: str = "Europe/Vienna",
+                                  nur_wenn: Optional[Dict[str, Any]] = None) -> Any:
+        rumpf: Dict[str, Any] = {"an": an, "cron": cron, "text": text, "zone": zone}
+        if nur_wenn is not None:
+            rumpf["nur_wenn"] = nur_wenn       # unverändert, die Engine prüft die Form (#7893)
+        return await klient.rufen("POST", json_body=rumpf)
 
     @mcp.tool(name="zeitauftrag_aendern", description=f"""Einen Zeitauftrag ändern: nur die angegebenen Felder
-        (`cron`, `zone`, `text`, `aktiv`). `aktiv=true` schaltet einen abgeschalteten wieder ein; der nächste Termin
-        liegt dann in der Zukunft, nachgeholt wird nichts. {KOSTEN} {RECHT}""")
+        (`cron`, `zone`, `text`, `aktiv`, `nur_wenn`). `aktiv=true` schaltet einen abgeschalteten wieder ein; der
+        nächste Termin liegt dann in der Zukunft, nachgeholt wird nichts. `nur_wenn` setzt oder ersetzt die
+        Vorbedingung, `nur_wenn_entfernen=true` nimmt sie weg (beides zugleich geht nicht). Ohne beides bleibt sie, wie
+        sie ist. {NUR_WENN} {KOSTEN} {RECHT}""")
     async def zeitauftrag_aendern(id: int, cron: Optional[str] = None, zone: Optional[str] = None,
-                                  text: Optional[str] = None, aktiv: Optional[bool] = None) -> Any:
-        rumpf = {k: v for k, v in (("cron", cron), ("zone", zone), ("text", text), ("aktiv", aktiv)) if v is not None}
+                                  text: Optional[str] = None, aktiv: Optional[bool] = None,
+                                  nur_wenn: Optional[Dict[str, Any]] = None,
+                                  nur_wenn_entfernen: bool = False) -> Any:
+        # #7893: Ein Werkzeugaufruf kann ein weggelassenes Feld nicht von einem ausdrücklichen null unterscheiden
+        # (FastMCP setzt die Vorgabe ein). Das Wegnehmen ist darum ein eigener Schalter; nur er schickt `null`.
+        if nur_wenn is not None and nur_wenn_entfernen:
+            return _fehler("nur_wenn_widerspruch", "nur_wenn und nur_wenn_entfernen=true schließen sich aus.", 422)
+        rumpf: Dict[str, Any] = {k: v for k, v in (("cron", cron), ("zone", zone), ("text", text), ("aktiv", aktiv),
+                                                   ("nur_wenn", nur_wenn)) if v is not None}
+        if nur_wenn_entfernen:
+            rumpf["nur_wenn"] = None
         if not rumpf:
-            return _fehler("nichts_zu_aendern", "Gib mindestens eines von cron, zone, text oder aktiv an.", 422)
+            return _fehler("nichts_zu_aendern",
+                           "Gib mindestens eines von cron, zone, text, aktiv, nur_wenn oder nur_wenn_entfernen an.", 422)
         return await klient.rufen("PATCH", f"/{int(id)}", json_body=rumpf)
 
     @mcp.tool(name="zeitauftrag_abschalten", description=f"""Einen Zeitauftrag abschalten (aktiv=false). Der Eintrag

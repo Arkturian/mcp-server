@@ -161,6 +161,9 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 # #5843: httpx schreibt jede Anfrage mit voller URL als INFO; bei signierten Links stand `sig=` im Journal.
 import log_schutz  # noqa: E402
 log_schutz.einrichten()
+# #4647: INFO fremder Logger (Sitzungsende, ListTools, httpx-Abrufe) war die Hälfte des Journals am Hub.
+import log_stufen  # noqa: E402
+log_stufen.einrichten()
 logger = logging.getLogger("arkturian-mcp")
 
 STORAGE_PATH = "/storage"

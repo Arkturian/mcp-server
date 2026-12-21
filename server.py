@@ -15467,7 +15467,8 @@ async def conversation_anfrage_eskalieren(
 
     Nur fuer offene Anfragen. Wer antworten kann, antwortet ueber den Weg der Anfrage; das schliesst sie von selbst.
 
-    Fehler: 404 anfrage_unbekannt, 409 anfrage_geloest (schon erledigt), 422 grund_ungueltig.
+    Fehler: 404 anfrage_unbekannt, 409 anfrage_geloest (schon erledigt), 409 anfrage_bei_alex (die Anfrage liegt
+    bei Alex: dann geht nur 'ohne_antwort_erledigt'), 422 grund_ungueltig.
 
     Returns: {anfrage_id, status, grund}
     """,

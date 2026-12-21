@@ -806,7 +806,7 @@ Rückweg: `git revert` und Release. Danach fehlen die vier Werkzeuge; die Abos s
 Drei Werkzeuge am Server `conversation`, über `call_conversation_api` mit dem JWT des Aufrufers:
 - `anfrage_lesen(anfrage_id)`: `GET /api/v1/anfragen/{id}`.
 - `anfrage_eskalieren(anfrage_id, an, grund)`: `POST /api/v1/anfragen/{id}/eskalation`, `an` ist `cloud_support` oder `alex`. Es hält nur den Stand fest und schickt niemandem eine Nachricht.
-- `anfrage_abschliessen(anfrage_id, grund, notiz?)` (#7842): `POST /api/v1/anfragen/{id}/abschluss`, `grund` ist `keine_anfrage` (zählt nicht in die Quote) oder `ohne_antwort_erledigt`. Ein anderer Grund verlässt das Gateway nicht. Die Notiz begrenzt conversation-api auf 250 Zeichen.
+- `anfrage_abschliessen(anfrage_id, grund, notiz?)` (#7842): `POST /api/v1/anfragen/{id}/abschluss`, `grund` ist `keine_anfrage` (zählt nicht in die Quote, nicht bei Anfragen, die bei Alex liegen: 409 `anfrage_bei_alex`) oder `ohne_antwort_erledigt`. Ein anderer Grund verlässt das Gateway nicht. Die Notiz begrenzt conversation-api auf 250 Zeichen.
 
 **Rechte:** Das Gateway lässt alle drei mit `mcp:conversation:anfragen` durch (`auth.WERKZEUG_STUFEN["conversation"]`), sonst nur mit dem Namen des Werkzeugs oder einem Platzhalter. Danach prüft conversation-api selbst: Eskalieren und Abschließen brauchen dort `:anfragen` oder `:write`, Lesen `:anfragen` oder `:read`.
 

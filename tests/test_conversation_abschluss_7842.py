@@ -58,10 +58,11 @@ class AnfrageAbschlussTests(unittest.TestCase):
         self.assertIn("/api/v1/anfragen/anf%2F..%2Fx/abschluss", f.call_args.args[1])
 
     def test_absage_kommt_unveraendert_zurueck(self):
-        nein = {"status": 409, "detail": {"code": "anfrage_geloest", "message": "schon erledigt"}}
-        erg, f = self._ruf(anfrage_id="anf-1", grund="ohne_antwort_erledigt", antwort=nein)
-        self.assertEqual(erg, nein)
-        f.assert_awaited_once()
+        for code, grund in (("anfrage_geloest", "ohne_antwort_erledigt"), ("anfrage_bei_alex", "keine_anfrage")):
+            nein = {"status": 409, "detail": {"code": code, "message": "Absage der Gegenstelle"}}
+            erg, f = self._ruf(anfrage_id="anf-1", grund=grund, antwort=nein)
+            self.assertEqual(erg, nein)
+            f.assert_awaited_once()
 
     def test_rechte_am_gateway(self):
         """Eigener Prozess wie in test_conversation_anfragen_7121 (test_offene_server laedt `auth` neu)."""

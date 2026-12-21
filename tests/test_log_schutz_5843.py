@@ -24,7 +24,9 @@ def _abruf(url: str) -> None:
 
 
 def test_httpx_anfrage_ohne_signatur_im_log(caplog):
+    """Seit #4647 steht httpx im Dienst auf WARNING. Die Maske muss auch halten, wenn jemand INFO wieder einschaltet."""
     caplog.set_level(logging.INFO)
+    caplog.set_level(logging.INFO, logger="httpx")
     _abruf(f"https://api-storage.example/storage/media/9?exp=1795172586&kid=k1&sig={GEHEIM}")
     zeilen = [r.getMessage() for r in caplog.records if r.name == "httpx"]
     assert zeilen, "httpx hat nichts gemeldet -- die Probe prueft dann nichts"

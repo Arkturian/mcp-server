@@ -15454,13 +15454,42 @@ async def conversation_anfrage_eskalieren(
     )
 
 
+@conversation_mcp.tool(
+    name="anfrage_abschliessen",
+    description="""Eine offene Anfrage ohne Antwort schliessen (#7842).
+
+    Parameters:
+    - anfrage_id (required): die Kennung, 'anf-…'.
+    - grund (required): 'keine_anfrage', wenn es keine Kundenanfrage war (etwa eine Rueckmeldung eines Agenten
+      ueber die Bruecke; zaehlt nicht in die Quote), oder 'ohne_antwort_erledigt', wenn die Sache auf anderem Weg
+      erledigt ist (die Anfrage gilt dann als von dir geloest).
+    - notiz (optional): kurzer Satz, hoechstens 250 Zeichen.
+
+    Nur fuer offene Anfragen. Wer antworten kann, antwortet ueber den Weg der Anfrage; das schliesst sie von selbst.
+
+    Fehler: 404 anfrage_unbekannt, 409 anfrage_geloest (schon erledigt), 409 anfrage_bei_alex (die Anfrage liegt
+    bei Alex: dann geht nur 'ohne_antwort_erledigt'), 422 grund_ungueltig.
+
+    Returns: {anfrage_id, status, grund}
+    """,
+)
+async def conversation_anfrage_abschliessen(
+    anfrage_id: str,
+    grund: Literal["keine_anfrage", "ohne_antwort_erledigt"],
+    notiz: str = "",
+) -> Dict[str, Any]:
+    return await call_conversation_api(
+        "POST", f"/api/v1/anfragen/{_seg(anfrage_id)}/abschluss", json_body={"grund": grund, "notiz": notiz},
+    )
+
+
 conversation_app = conversation_mcp.streamable_http_app()
 mount_mcp("conversation", CONVERSATION_PATH, conversation_app)
 # Das Gateway vergleicht Rechte mit dem Namen des Werkzeugs. Cloud-Support traegt das enge Recht der Gegenstelle,
 # `mcp:conversation:anfragen`; ohne diese Stufe wiese ihn das Gateway hier ab (#7121).
 import auth as _conversation_auth  # noqa: E402
 _conversation_auth.WERKZEUG_STUFEN["conversation"] = {
-    "anfrage_lesen": "anfragen", "anfrage_eskalieren": "anfragen"}
+    "anfrage_lesen": "anfragen", "anfrage_eskalieren": "anfragen", "anfrage_abschliessen": "anfragen"}
 
 
 # Issue API MCP --------------------------------------------------------------

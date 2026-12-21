@@ -80,7 +80,7 @@ class AnfrageWerkzeugeTests(unittest.TestCase):
                            text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
         eng, ohne, nur_abo, nur_lesen, fremd, alles, namen = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertEqual(eng, ["anfrage_eskalieren", "anfrage_lesen"])         # genau diese zwei, sonst nichts
+        self.assertEqual(eng, ["anfrage_abschliessen", "anfrage_eskalieren", "anfrage_lesen"])  # nur diese (#7842)
         self.assertEqual([ohne, nur_abo, nur_lesen, fremd], [[], [], [], []])
         self.assertEqual(alles, namen)                                         # Platzhalter wie bisher
 

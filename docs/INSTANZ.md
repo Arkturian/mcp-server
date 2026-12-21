@@ -111,7 +111,9 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 **Konfiguration:** `SWFME_API_BASE` (Gateway-Umgebung), **ohne Vorgabe**. Fehlt sie, antwortet jedes Werkzeug 503 `swfme_nicht_eingerichtet`, und kein Agenten-JWT verlässt den Gateway. Am Hub `https://swfme-api.arkserver.arkturian.com` (setzt Cloud-Operator), auf Kundeninstanzen `http://127.0.0.1:8091` (setzt der Kundenlauf).
 
-**Prüfen:** `tests/test_zeitauftrag_tools_7078.py`. Im Betrieb: `zeitauftraege` liefert eine Liste (oder 403 ohne Recht), nicht `swfme_nicht_eingerichtet`.
+**Vorbedingung `nur_wenn` (#7893, Engine #7684):** `zeitauftrag_anlegen` und `zeitauftrag_aendern` reichen `nur_wenn` (`{"neue_post": "<Kennung>"}`) unverändert durch; die Form prüft die Engine (422 `zeitauftrag_ungueltig` mit `grund`). Ein Werkzeugaufruf kann ein weggelassenes Feld nicht von einem ausdrücklichen `null` unterscheiden, darum nimmt beim Ändern nur `nur_wenn_entfernen=true` die Vorbedingung weg (schickt `"nur_wenn": null`). Ohne beides fehlt das Feld im PATCH, und die Vorbedingung bleibt. Beides zugleich: 422 `nur_wenn_widerspruch`, ohne Aufruf.
+
+**Prüfen:** `tests/test_zeitauftrag_tools_7078.py`, `tests/test_zeitauftrag_nur_wenn_7893.py`. Im Betrieb: `zeitauftraege` liefert eine Liste (oder 403 ohne Recht), nicht `swfme_nicht_eingerichtet`.
 
 **Grenzen:** Fehler der Engine kommen mit Status und `detail` unverändert zurück. Kommt beim Anlegen oder Ändern keine Antwort, heißt das `ausgang_unklar`, und es wird nicht von selbst wiederholt.
 

@@ -30,8 +30,9 @@ import server  # noqa: E402
 
 LESEN = {"service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
          "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
-         "stunden_list"}
-STATUS = {"nodes_update", "activities_add", "activities_update", "anteile_festschreiben"}
+         "stunden_list", "stunden_regel"}
+STATUS = {"nodes_update", "activities_add", "activities_update", "anteile_festschreiben",
+          "stunden_regel_setzen"}
 SCHREIBEN = {"projects_create", "projects_delete", "tree_import", "nodes_create", "nodes_move",
              "nodes_delete", "persons_create", "persons_update", "persons_delete",
              "assign_person", "unassign_person"}

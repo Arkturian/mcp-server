@@ -57,3 +57,21 @@ def test_stufen():
     registered = {t.name for t in server.tree_mcp._tool_manager.list_tools()}
     assert {"stunden_list", "activities_update", "anteile_festschreiben"} <= registered
     assert registered <= set(st), registered - set(st)
+
+
+def test_stunden_regel_lesen_und_setzen(aufrufe):
+    regel = {"anteil": 0.45, "projekte": ["repo-x"], "wurzeln": [11, 12], "ausgeschlossen": ["abc1234"]}
+    _rufe("stunden_regel", project_id=5)
+    _rufe("stunden_regel_setzen", project_id=5, regel=regel)
+    _rufe("stunden_regel_setzen", project_id=5, regel=None)
+    assert aufrufe == [
+        ("GET", "/api/v1/projects/5/stunden/regel", None, None),
+        ("PUT", "/api/v1/projects/5/stunden/regel", None, {"regel": regel}),
+        ("PUT", "/api/v1/projects/5/stunden/regel", None, {"regel": None}),
+    ]
+
+
+def test_stufen_regel():
+    """Regel lesen: read; setzen: status, wie Anteile festschreiben (tree-api prüft Besitzer bzw. PM)."""
+    st = server.TREE_WERKZEUG_STUFEN
+    assert st["stunden_regel"] == "read" and st["stunden_regel_setzen"] == "status"

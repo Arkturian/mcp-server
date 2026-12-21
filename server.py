@@ -6916,9 +6916,9 @@ TREE_WERKZEUG_STUFEN: Dict[str, str] = {
     **{w: "read" for w in (
         "service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
         "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
-        "stunden_list")},
+        "stunden_list", "stunden_regel")},
     **{w: "status" for w in ("nodes_update", "activities_add", "activities_update",
-                             "anteile_festschreiben")},
+                             "anteile_festschreiben", "stunden_regel_setzen")},
     **{w: "write" for w in (
         "projects_create", "projects_delete", "tree_import", "nodes_create", "nodes_move",
         "nodes_delete", "persons_create", "persons_update", "persons_delete",
@@ -7169,6 +7169,8 @@ The frontend shows person badges next to nodes (colored pill). Double-click to s
 4. anteile_festschreiben(project_id, bis="2026-12-31")   → month end: provisional shares become fixed
 ```
 Hours per person: stunden_list(project_id) — only what you may see (#7784).
+How agent time counts: stunden_regel(project_id) / stunden_regel_setzen(project_id, regel)
+— owner and project manager only.
 Separate from progress (metadata.progress) and from the measured actuals. Shown in the frontend
 view "Tätigkeiten" and as a count next to the progress in the tree.
 
@@ -7698,6 +7700,36 @@ async def tree_stunden_list(
 ) -> Any:
     return await call_tree_api("GET", f"/api/v1/projects/{project_id}/stunden",
                                params=_clean_params(von=von, bis=bis, person=person))
+
+
+@tree_mcp.tool(
+    name="stunden_regel",
+    description="""How agent time counts in the hours estimate of this plan (#7784).
+
+    Only the project's human owner and its bound project manager may read it, otherwise 403
+    stunden_nicht_freigegeben. Returns {project_id, regel}; regel is null when agent time does not count.
+    """,
+)
+async def tree_stunden_regel(project_id: int) -> Any:
+    return await call_tree_api("GET", f"/api/v1/projects/{project_id}/stunden/regel")
+
+
+@tree_mcp.tool(
+    name="stunden_regel_setzen",
+    description="""Sets how agent time counts in the hours estimate (#7784); regel=None removes it.
+
+    regel: {"anteil": 0.45, "projekte": ["repo-name"], "wurzeln": [node ids], "ausgeschlossen": [commit hashes],
+    "thema": "Commits ohne Aufgabe"}. anteil 0 < x <= 1 is the share of agent time counted per day;
+    projekte are LLM-TIME projects (repository names); only agent time under the nodes in wurzeln can
+    replace the inputs of a day; ausgeschlossen are commits that never count. Takes effect with the next
+    fetch (nightly run or POST .../stunden/abholen). Every change is logged.
+    Only the project's human owner and its bound project manager: otherwise 403 stunden_nicht_freigegeben.
+    422 regel_<feld> names the bad field; regel_wurzeln also when a root is not in this plan.
+    Needs mcp:tree:status.
+    """,
+)
+async def tree_stunden_regel_setzen(project_id: int, regel: Optional[Dict[str, Any]]) -> Any:
+    return await call_tree_api("PUT", f"/api/v1/projects/{project_id}/stunden/regel", json_body={"regel": regel})
 
 
 @tree_mcp.tool(

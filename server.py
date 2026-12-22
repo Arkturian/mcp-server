@@ -6961,7 +6961,7 @@ TREE_WERKZEUG_STUFEN: Dict[str, str] = {
     **{w: "read" for w in (
         "service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
         "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
-        "stunden_list", "stunden_regel", "auswertung_monat")},
+        "stunden_list", "stunden_regel", "auswertung_monat", "commits_offen")},
     **{w: "status" for w in ("nodes_update", "activities_add", "activities_update",
                              "anteile_festschreiben", "stunden_regel_setzen")},
     **{w: "write" for w in (
@@ -7213,6 +7213,7 @@ The frontend shows person badges next to nodes (colored pill). Double-click to s
 3. activities_update(activity_id, {"aufgabe": "Simulationskern", "anteil": 12.5})
 4. anteile_festschreiben(project_id, bis="2026-12-31")   → month end: provisional shares become fixed
 ```
+Commits nobody has assigned yet: commits_offen(project_id) — owner and project manager only.
 Hours per person: stunden_list(project_id) — only what you may see (#7784).
 How agent time counts: stunden_regel(project_id) / stunden_regel_setzen(project_id, regel)
 — owner and project manager only.
@@ -7675,7 +7676,9 @@ async def tree_activities_list(
       agent_hours (optional): measured agent time; a note on the entry, NOT added to the actuals,
       source (optional): where the entry comes from, max 200,
       aufgabe (optional): grouping noun of the work-package list, e.g. "Simulationskern", max 200,
-      umfang (optional): changed lines of code of its commits (without lock files, images, data),
+      umfang (optional): changed lines of code of its commits (without lock files, images, data);
+        left out and with commits of the repositories in the project's rule (stunden_regel), it is filled from
+        them if no other entry names one of these commits,
       anteil (optional): FIXED share in percentage points of the node's planned value (0-100)
     }
 
@@ -7685,12 +7688,35 @@ async def tree_activities_list(
     manager and whom the person allows see them. Whose agents they are is set only by the nightly run.
     Needs mcp:tree:status. Progress, dates, effort and budget of the plan stay as they are.
 
-    Returns {created: [...], existing_ids: [...]}.
+    Returns {created: [...], existing_ids: [...], umfang_offen: [{id, title, grund}]}. umfang_offen: entries whose
+    size could not be filled, e.g. commit_in_mehreren_eintraegen: set it with activities_update.
     """,
 )
 async def tree_activities_add(project_id: int, activities: List[Dict[str, Any]]) -> Any:
     return await call_tree_api("POST", f"/api/v1/projects/{project_id}/activities",
                                json_body={"activities": activities})
+
+
+@tree_mcp.tool(
+    name="commits_offen",
+    description="""Commits that no activity names yet (#7784), for assigning them with activities_add.
+
+    Looks at the repositories in the project's rule (stunden_regel: projekte), by Vienna day of the commit.
+    von / bis (YYYY-MM-DD, optional): default is from the first of the previous month until today.
+
+    Returns {von, bis, repos, nicht_erfasst (projects of the rule LLM-TIME does not record), zahlen: {commits,
+    zugeordnet, ausgeschlossen, merges, offen}, offen: [{repo, sha, tag, zeit, betreff, agent, zeilen, auf_dev,
+    auf_main}], mehrdeutige_belege (short hashes in entries that fit several commits: they assign none, write them
+    longer with activities_update)}.
+    zahlen adds up: commits = zugeordnet + ausgeschlossen + merges + offen. ausgeschlossen are those the rule
+    excludes, merges those without lines of their own.
+    Only the project's human owner and its bound project manager, otherwise 403 nur_besitzer_und_projektmanager.
+    422 regel_fehlt without a rule; 502 when LLM-TIME does not answer or cuts the answer off.
+    """,
+)
+async def tree_commits_offen(project_id: int, von: Optional[str] = None, bis: Optional[str] = None) -> Any:
+    return await call_tree_api("GET", f"/api/v1/projects/{project_id}/commits/offen",
+                               params=_clean_params(von=von, bis=bis))
 
 
 @tree_mcp.tool(

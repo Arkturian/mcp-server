@@ -75,3 +75,12 @@ def test_stufen_regel():
     """Regel lesen: read; setzen: status, wie Anteile festschreiben (tree-api prüft Besitzer bzw. PM)."""
     st = server.TREE_WERKZEUG_STUFEN
     assert st["stunden_regel"] == "read" and st["stunden_regel_setzen"] == "status"
+
+
+def test_commits_offen(aufrufe):
+    _rufe("commits_offen", project_id=5)
+    _rufe("commits_offen", project_id=5, von="2026-12-01", bis="2026-12-31")
+    assert aufrufe == [
+        ("GET", "/api/v1/projects/5/commits/offen", {}, None),
+        ("GET", "/api/v1/projects/5/commits/offen", {"von": "2026-12-01", "bis": "2026-12-31"}, None)]
+    assert server.TREE_WERKZEUG_STUFEN["commits_offen"] == "read"

@@ -86,6 +86,9 @@ def _post(perms, monkeypatch, pfad="/assistent/", aud="dot-client"):
     app.add_middleware(auth.JWTAuthMiddleware)
     monkeypatch.setattr(auth, "_pruefen", claims_fest(lambda token: {
         "type": "oauth_access", "sub": "u-1", "aud": aud, **perms}))
+    async def zugang(token):
+        return "dot-client"
+    monkeypatch.setattr(auth, "_zugang", zugang)
     monkeypatch.setattr(auth, "_ASSISTENT_AUD", ["dot-client"])
 
     async def go():

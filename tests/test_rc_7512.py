@@ -20,6 +20,9 @@ DOT = "dot-client-7512"
 @pytest.fixture
 def dot(monkeypatch, gw):                                       # angepasst: eigener Client fuer /assistent/
     monkeypatch.setattr(auth, "_ASSISTENT_AUD", [DOT])
+    async def zugang(token):
+        return DOT
+    monkeypatch.setattr(auth, "_zugang", zugang)
     gw.neu()
     return gw
 

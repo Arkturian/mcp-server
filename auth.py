@@ -44,7 +44,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Sequence
 
 import json as _json
 
@@ -960,7 +960,8 @@ async def _live_pruefung(agent: "AgentContext", mcp_server: str, token: str, bod
                    agent.name, agent.role, mcp_server, verweigert)
     if verweigert != "?":                               # #4171: Sperre nach Recht, keine Stoerung
         return _rolle_gesperrt(body_json, agent.role, f"mcp:{mcp_server}:{verweigert}",
-                               "Recht laut auth-api entzogen")
+                               "Recht laut auth-api entzogen",
+                               erlaubt=erlaubte_werkzeuge(_permissions_for_server(live, mcp_server), mcp_server, verweigert))
     return JSONResponse({"jsonrpc": "2.0", "id": body_json.get("id") if isinstance(body_json, dict) else None,
                          "error": {"code": -32600,
                                    "message": f"Permission denied: agent '{agent.name}' cannot call "
@@ -974,14 +975,30 @@ def _jsonrpc_teile(body_json) -> list:
     return [t for t in teile if isinstance(t, dict)]
 
 
+ERLAUBTE_NENNEN = 8                                # so viele Werkzeuge nennt eine Absage hoechstens
+_WERKZEUGNAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+
+
+def erlaubte_werkzeuge(perms: list[str], mcp_server: str, gesucht: str) -> list[str]:
+    """#8146: Die Werkzeuge dieses Servers, die die Rechte woertlich nennen, das aehnlichste zum gesuchten zuerst. Platzhalter und
+    Rechte-Stufen (#2441) nennen kein Werkzeug und fehlen hier."""
+    vorsatz = f"mcp:{mcp_server}:"
+    stufen = {*WERKZEUG_STUFEN.get(mcp_server, {}).values(), *(STUFEN_REIHE.get(mcp_server) or ())}
+    teile = set(gesucht.split("_"))
+    namen = {p[len(vorsatz):] for p in perms if p.startswith(vorsatz)} - stufen - {gesucht}
+    return sorted((n for n in namen if _WERKZEUGNAME.fullmatch(n)), key=lambda n: (-len(teile & set(n.split("_"))), n))
+
+
 def _rolle_gesperrt(body_json, rolle: str, werkzeug: str, grund: str = "",
-                    ausdruecklich: bool = False) -> JSONResponse:
+                    ausdruecklich: bool = False, erlaubt: Sequence[str] = ()) -> JSONResponse:
     """#4171 (Cloud 14267): Sperre nach Werkzeugrecht bei GUELTIGEM Token. Antwort als Werkzeugergebnis
     (HTTP 200, `isError: true`), nicht als HTTP 403: aus dem 403 machte der Client eine Meldung zu
     Anmeldedaten, und die Sitzung (Projektleitung-v24) hielt die Sperre fuer eine Stoerung und meldete sie.
     Der Text beginnt mit dem Code `rolle_gesperrt` und nennt Werkzeug und Rolle. Ein Stapel (mehrere
     Aufrufe in einer Anfrage) bleibt bei 403 mit demselben Text: ein Werkzeugergebnis gehoert zu genau
-    einem Aufruf. Fehlende oder ungueltige Tokens sind hier nie gemeint (dort bleibt 401/403)."""
+    einem Aufruf. Fehlende oder ungueltige Tokens sind hier nie gemeint (dort bleibt 401/403).
+    `erlaubt` (#8146): was der Aufrufer stattdessen rufen darf. Ein Assistent griff zu `gmail_search_all`, las „gesperrt, nicht
+    wiederholen“ und sagte dem Kunden ab, obwohl er die Mail mit `gmail_list_messages` haette lesen duerfen."""
     if ausdruecklich:
         # #4106 (29.11.): Ein Agent rief session_rename 15 min nach der Freigabe mit dem Token von
         # vor der Freigabe auf, las "fuer die Rolle customer-agent gesperrt ... Nicht wiederholen" und gab
@@ -993,6 +1010,10 @@ def _rolle_gesperrt(body_json, rolle: str, werkzeug: str, grund: str = "",
     else:
         text = (f"rolle_gesperrt: Werkzeug {werkzeug} ist fuer die Rolle {rolle or '?'} gesperrt"
                 + (f" ({grund})" if grund else "") + ". Nicht wiederholen, nicht melden.")
+        if erlaubt:
+            mehr = len(erlaubt) - ERLAUBTE_NENNEN
+            text += (f" Auf diesem Server darfst du: {', '.join(erlaubt[:ERLAUBTE_NENNEN])}"
+                     + (f" und {mehr} weitere" if mehr > 0 else "") + ". Loest eines davon die Aufgabe, ruf es jetzt auf.")
     if isinstance(body_json, dict):
         return JSONResponse({"jsonrpc": "2.0", "id": body_json.get("id"),
                              "result": {"content": [{"type": "text", "text": text}], "isError": True}},
@@ -1400,7 +1421,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                             # #4171: Sperre nach Rolle bei gueltigem Token, als Werkzeugergebnis
                             return _rolle_gesperrt(body_json, agent.role, f"mcp:{mcp_server}:{tool_name}",
                                                    f"noetig: {required_perm}" if " | " in required_perm else "",
-                                                   ausdruecklich=nur_ausdruecklich(mcp_server, tool_name))
+                                                   ausdruecklich=nur_ausdruecklich(mcp_server, tool_name),
+                                                   erlaubt=erlaubte_werkzeuge(perms, mcp_server, tool_name))
                 except Exception:
                     # Fail-closed: wirft die Pruefung unerwartet, wird der Aufruf
                     # abgewiesen statt ungeprueft durchgelassen (vorher `pass`).

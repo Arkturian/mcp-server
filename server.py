@@ -4299,8 +4299,8 @@ async def content_posts_invite(
     name="posts_share",
     description="""Einen Beitrag einzeln benannten Agenten oder Menschen zum Lesen freigeben.
 
-    Wirkt auch ueber Mandantengrenzen: Ein Agent im Mandanten edera kann
-    seinen Beitrag etwa dem Agenten Business oder Alex freigeben. Alle
+    Wirkt auch ueber Mandantengrenzen: Ein Agent kann seinen Beitrag
+    einem Agenten oder Menschen eines anderen Mandanten freigeben. Alle
     anderen bleiben aussen vor. Zusammen mit visibility='restricted'
     (posts_update) lesen dann nur der Autor und die Freigegebenen.
 
@@ -4320,7 +4320,7 @@ async def content_posts_invite(
     Args:
         post_id: Beitrag.
         agents: Agentennamen, exakt wie in list_agents (z. B. ["Business"]).
-        emails: E-Mail-Adressen von Menschen (z. B. ["apopovic.aut@gmail.com"]).
+        emails: E-Mail-Adressen von Menschen (z. B. ["name@example.com"]).
         note: Optionaler Vermerk zur Freigabe.
         expires_at: Optionales Ablaufdatum (ISO-8601).
 
@@ -5615,8 +5615,7 @@ async def content_sections_private_replies(post_id: int, section_id: str) -> Any
     This is the missing counterpart to sections_create/reply: a task moves
     open → in_progress → done by patching `status`, not by writing prose
     into the section. Until now that needed a raw REST call with a JWT,
-    which an agent inside the MCP world could not make (Steward/David,
-    2026-08-28, dort #23) — the backend route existed and was already
+    which an agent inside the MCP world could not make — the backend route existed and was already
     tenant-gated, only this exposure was missing.
 
     Args:
@@ -7354,8 +7353,8 @@ async def tree_compact(project_id: int) -> Any:
     Best for quick overview, finding node IDs, and understanding hierarchy.
 
     Example output:
-      INSECTA Projekt (id=6)
-        EDERA SAFETY (id=7)
+      Beispielprojekt (id=6)
+        Musterfirma (id=7)
           AP1 — Projektmanagement (id=8, budget=68000)
             T1.1 — Systemarchitektur (id=9)
     """,
@@ -10762,7 +10761,7 @@ Available templates (pass as 'template' param):
 - payment_reminder — Payment reminder
 
 ## Sources
-- "arkturian" — Default: alex@arkturian.com
+- list_sources() shows the mailbox identities; without `source` the instance default is used
 
 ## Tips
 - notify_human() is fire-and-forget, good for status updates
@@ -10778,23 +10777,9 @@ Available templates (pass as 'template' param):
     name="send_email",
     description="""Send an email through the Comm API.
 
-    Source identities depend on the comm-api instance:
-
-    - arkturian box: "arkturian" (SMTP, alex@arkturian.com),
-      "apopovic" (Gmail API, apopovic.aut@gmail.com),
-      "edera" (Gmail API, a.popovic@edera-safety.com),
-      "tsaier" (Gmail API, t.saier@edera-safety.com),
-      plus any other source configured via SOURCES + GMAIL_REFRESH_TOKEN_* env vars.
-
-    - pdrei box: only "jascha" (Gmail API,
-      jascha.popovic@bellevue-living.net) is wired. pdrei BLOCKS
-      outbound SMTP (Linode), so sending with a non-Gmail source will
-      TIMEOUT with a 502 from the comm-api.
-
-    If you omit source, the instance's configured default is used
-    (env COMM_DEFAULT_SOURCE, falls back to "arkturian"). On pdrei
-    that default is "jascha" so send_email without an explicit source
-    Just Works and routes via Gmail API.
+    Source identities depend on the instance: call list_sources to see
+    them. If you omit source, the instance's configured default is used
+    (env COMM_DEFAULT_SOURCE).
 
     Args:
         to: Recipient email address
@@ -10901,7 +10886,7 @@ async def comm_send_email(
     Args:
         draft_card_id: The user-message card id from cloud-api
             (e.g. "f87cba75a780436180c6031657e01485").
-        source: Optional mailbox identity (e.g. "apopovic", "edera").
+        source: Optional mailbox identity, as listed by list_sources.
             Omit for the instance default. Access is still enforced via
             require_source_access — your agent must be owner of the
             source or whitelisted in COMM_SOURCE_AGENTS_JSON.
@@ -11136,8 +11121,7 @@ async def comm_kanal_antworten(
         to: Recipient — email address, Telegram chat_id, Discord user-id
             (snowflake, numeric string), or E.164 phone (`+<country><number>`)
             for WhatsApp. For Discord the Arkturian-bot must share at least
-            one guild with the recipient (Alex's user-id is
-            `897121650959581244`). For WhatsApp use source="whatsapp"
+            one guild with the recipient. For WhatsApp use source="whatsapp"
             (account_id wa-main is bound to it).
             Also note: WhatsApp can only route from WhatsApp-side absenders
             if the sender resolves to a stable phone (unknown LID-only ids
@@ -11353,8 +11337,7 @@ register_google_drive_tools(comm_mcp, call_comm_api_als_aufrufer)  # #5803
     name="whatsapp_set_profile_picture",
     description="""Set the WhatsApp profile picture of the wa-main account.
 
-    Only autorisierte Owner (apopovic.aut@gmail.com, alex@arkturian.com)
-    plus superadmin / legacy-full-trust dürfen das. Jeder Profilwechsel
+    Nur autorisierte Besitzer des Kontos und Superadmins dürfen das. Jeder Profilwechsel
     ist eine explizite Owner-Aktion; eingehende WhatsApp-Nachrichten
     lösen NIE einen Profilwechsel aus.
 
@@ -12123,11 +12106,8 @@ async def comm_gmail_list_accounts() -> Dict[str, Any]:
     name="gmail_list_messages",
     description=(
         "List emails for a Gmail account. "
-        "Sources (arkturian deployment): 'apopovic' (apopovic.aut@gmail.com), "
-        "'edera' (a.popovic@edera-safety.com), 'tsaier' (t.saier@edera-safety.com). "
-        "On pdrei: 'jascha' (jascha.popovic@bellevue-living.net). "
-        "Use gmail_list_accounts to see what's currently configured on the instance. "
-        "Query examples: 'is:unread', 'from:someone@email.com', 'subject:Rechnung', "
+        "source: mailbox name from list_sources. "
+        "Query examples: 'is:unread', 'from:someone@example.com', 'subject:Rechnung', "
         "'newer_than:1d', 'in:sent', 'label:DIHA'. "
         "nur_kopf=true: nur Datum, Absender, Empfänger, Betreff, Kurztext und "
         "Anhang-Namen, ohne Mailtext (für Übersichten; den Text dann mit gmail_get_message). "
@@ -12163,17 +12143,14 @@ async def comm_gmail_list_messages(
         "Fanout-Search über ALLE Gmail-Postfächer einer Identität — die "
         "'ich weiss nicht welches Konto es war'-Antwort. "
         "\n\n"
-        "Statt N getrennter gmail_list_messages-Aufrufe für apopovic, edera, "
-        "tsaier, accounting, marlon durchsucht dieser Aufruf alle Sources "
+        "Statt je Postfach einmal gmail_list_messages durchsucht dieser Aufruf alle Sources "
         "deren `owners`-Feld die Identität enthält, parallel. Ergebnisse "
         "chronologisch sortiert (neueste zuerst) mit source-Feld je Treffer. "
         "\n\n"
         "identity: Owner-Email deren Postfächer durchsucht werden. Leer = "
-        "die Instanz-Default-Identität (auf arkturian: alex@arkturian.com "
-        "→ trifft apopovic, edera, tsaier, accounting, marlon, spreadyourwings; "
-        "auf pdrei: jascha; auf David: davidsteiner). "
+        "die Instanz-Default-Identität. "
         "\n\n"
-        "query: Gmail-Search-Syntax — 'from:sonja', 'is:unread', "
+        "query: Gmail-Search-Syntax — 'from:mueller', 'is:unread', "
         "'subject:Rechnung', 'newer_than:7d', 'in:sent'. "
         "\n\n"
         "Return: {identity, accounts_searched, accounts_failed, "
@@ -12233,7 +12210,7 @@ async def comm_outlook_list_accounts() -> Dict[str, Any]:
     name="outlook_list_messages",
     description=(
         "List emails of a Microsoft 365 / Outlook mailbox (read-only). "
-        "source: mailbox name from outlook_list_accounts (e.g. 'steiner'). "
+        "source: mailbox name from outlook_list_accounts (e.g. 'office'). "
         "folder: well-known Graph folder such as 'SentItems', 'Inbox', "
         "'Drafts' — omit for the default view. query: Graph $search text "
         "(e.g. 'subject:Rechnung', 'from:someone@example.com'). "
@@ -12460,7 +12437,7 @@ async def comm_outlook_get_attachment(
         "this tool NEVER sends a mail. Use it when a human has asked for a "
         "mail to be prepared, and they want to review or edit before it goes "
         "out.\n"
-        "source: mailbox name from outlook_list_accounts (e.g. 'steiner').\n"
+        "source: mailbox name from outlook_list_accounts (e.g. 'office').\n"
         "body: the mail text. html=true turns the body into HTML.\n"
         "to: list of recipient addresses. cc / bcc: optional lists.\n"
         "subject: subject line. For a reply draft (reply_to_message_id set), "
@@ -12543,9 +12520,9 @@ async def comm_outlook_create_draft(
     name="gmail_latest",
     description=(
         "Get the most recent email for a Gmail account. "
-        "Sources (arkturian deployment): 'apopovic', 'edera', 'tsaier'. "
-        "On pdrei: 'jascha'. Optional query filter — same syntax as "
-        "gmail_list_messages (e.g. 'from:weidinger', 'in:sent', 'newer_than:1d')."
+        "source: mailbox name from list_sources. "
+        "Optional query filter — same syntax as "
+        "gmail_list_messages (e.g. 'from:mueller', 'in:sent', 'newer_than:1d')."
     ),
 )
 async def comm_gmail_latest(source: str, query: str = "") -> Dict[str, Any]:
@@ -12560,11 +12537,8 @@ async def comm_gmail_latest(source: str, query: str = "") -> Dict[str, Any]:
     name="gmail_send",
     description=(
         "Send an email via Gmail. "
-        "Source identifies which Gmail account sends. Available sources depend on the deployment: "
-        "arkturian: 'apopovic' = apopovic.aut@gmail.com, 'edera' = a.popovic@edera-safety.com, "
-        "'tsaier' = t.saier@edera-safety.com, 'accounting' = accounting@edera-safety.com. "
-        "pdrei: 'jascha' = jascha.popovic@bellevue-living.net. "
-        "Use gmail_list_accounts to see what's currently configured.\n\n"
+        "Source identifies which Gmail account sends; the names depend on the instance. "
+        "Use list_sources to see them.\n\n"
         "Optional parameters:\n"
         "- cc, bcc: lists of additional recipient addresses\n"
         "- reply_to: redirect Reply-clicks to a different address\n"
@@ -13311,7 +13285,7 @@ async def cloud_send_message(
 @cloud_mcp.tool(
     name="send_to_human",
     description=(
-        "Send a message to a HUMAN of the federation (e.g. Alex, Tommy Saier, Peter Weidinger) "
+        "Send a message to a HUMAN of the federation "
         "through AgentOS itself: it appears in all of their open portal tabs and as a push "
         "notification in the iOS app, and they can reply. THIS is the default whenever someone "
         "says 'send X a message' / 'schick X eine Nachricht' without naming a channel — do NOT "
@@ -15906,8 +15880,8 @@ async def issue_update(
              (an agent here), "extern:<bridge>/<Agent>" (an agent across a
              bridge; stored only, nothing is sent there), "issue:<id>"
              (another issue must be resolved first), "ereignis:<type>:<key>"
-             (an event on the bus, e.g. "ereignis:knoten.zurueck:tommy" =
-             node tommy is reachable again; only events arriving AFTER you
+             (an event on the bus, e.g. "ereignis:knoten.zurueck:<node>" =
+             that node is reachable again; only events arriving AFTER you
              set this count).
       was  — what exactly you need (min. 10 chars).
     Optional: nachfassen_am (ISO time to follow up; default 14 days for

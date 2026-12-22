@@ -2381,18 +2381,39 @@ async def _verschl_anmelden(object_id: Any) -> bool:
         return False
 
 
+async def _storage_loeschstatus(object_id: int) -> "int | str":
+    """Loescht ein Objekt und nennt nur den HTTP-Status, ohne Antwort die Fehlerklasse (#8053, ReviewCodex 42035).
+
+    Bewusst nicht ueber call_storage_api: `_fetch_json` verwirft den Status erfolgreicher Antworten (202 heisst noch nicht
+    geloescht) und schreibt bei Fehlern den Antworttext ins Log, in dem ein Dateiname stehen kann."""
+    try:
+        kopf = await _storage_kopf()
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+            return (await client.delete(f"{STORAGE_API_BASE}/storage/objects/{object_id}", headers=kopf)).status_code
+    except Exception as e:  # noqa: BLE001 -- der Aufrufer meldet die Klasse, nie den Text
+        return type(e).__name__
+
+
 async def _verschl_bestaetigt(res: Any) -> Dict[str, Any]:
     """Storage muss `encrypted: true` bestaetigen, sonst wird das Objekt geloescht und der Aufruf
     scheitert (nie still unverschluesselt). Danach anmelden und den Hinweis anhaengen."""
     if not isinstance(res, dict) or res.get("encrypted") is not True:
-        oid = res.get("id") if isinstance(res, dict) else None
-        if oid:
-            try:
-                await call_storage_api("DELETE", f"/storage/objects/{int(oid)}")
-            except Exception:  # noqa: BLE001
-                pass
-        raise RuntimeError("encryption_not_confirmed: Storage hat die Verschlüsselung nicht bestätigt, "
-                           "das Objekt wurde verworfen")
+        try:
+            oid = int(res["id"])
+        except (KeyError, TypeError, ValueError):
+            oid = 0
+        rest = "Storage hat keine Objektnummer genannt"
+        if oid > 0:
+            # #8053: „verworfen“ nur nach bestaetigtem Loeschen. 202 ist noch keines, und mit 404 antwortet Storage auch auf ein
+            # fremdes Objekt. Nie der Dateiname, nur die Nummer.
+            status = await _storage_loeschstatus(oid)
+            if status in (200, 204):
+                rest = "das Objekt wurde verworfen"
+            else:
+                logger.error("verschluesselter Upload: Objekt %s nicht bestaetigt geloescht (%s)", oid, status)
+                rest = (f"das Objekt {oid} konnte nicht bestätigt gelöscht werden ({status}) und kann noch unverschlüsselt "
+                        "im Speicher liegen. Lösch es mit dieser Nummer oder melde sie dem Agenten Storage")
+        raise RuntimeError(f"encryption_not_confirmed: Storage hat die Verschlüsselung nicht bestätigt, {rest}")
     res = dict(res)
     res["mitteilungen"] = await _verschl_anmelden(res.get("id"))
     res["hinweis"] = VERSCHL_HINWEIS

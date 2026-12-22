@@ -101,6 +101,45 @@ def test_ohne_bestaetigung_wird_verworfen(welt, als_agent):
     assert ("DELETE", f"{s.STORAGE_API_BASE}/storage/objects/55") in [(m, u) for m, u, _ in welt["json"]]
 
 
+def _unbestaetigt(welt):
+    import base64
+    s = welt["server"]
+    with pytest.raises(RuntimeError, match="encryption_not_confirmed") as e:
+        asyncio.run(s.storage_assets_upload(file_base64=base64.b64encode(b"x").decode(), filename=GEHEIM,
+                                            encrypted=True))
+    return str(e.value)
+
+
+def test_verworfen_nur_nach_bestaetigtem_loeschen_8053(welt, als_agent, monkeypatch):
+    """#8053: Scheitert das Loeschen, behauptet die Meldung nicht „verworfen“ und nennt die Nummer."""
+    s = welt["server"]
+    welt["antwort"] = {"id": 55, "is_public": False}
+    assert "wurde verworfen" in _unbestaetigt(welt)
+    bisher = s._fetch_json
+
+    for fehler, wort in ((500, "500"), (404, "404"), (None, "ConnectError")):
+        async def _scheitert(method, url, _f=fehler, **kw):
+            if method == "DELETE":
+                req = httpx.Request(method, url)
+                if _f is None:
+                    raise httpx.ConnectError("weg", request=req)
+                raise httpx.HTTPStatusError("x", request=req, response=httpx.Response(_f, request=req))
+            return await bisher(method, url, **kw)
+        monkeypatch.setattr(s, "_fetch_json", _scheitert)
+        welt["caplog"].clear()
+        text = _unbestaetigt(welt)
+        assert "verworfen" not in text and "55" in text and wort in text, text
+        assert any("Objekt 55" in r.getMessage() and wort in r.getMessage() for r in welt["caplog"].records)
+        assert GEHEIM not in text and GEHEIM not in welt["caplog"].text
+
+
+def test_ohne_objekt_nichts_verworfen_8053(welt, als_agent):
+    welt["antwort"] = {"is_public": False}
+    text = _unbestaetigt(welt)
+    assert "keine Objektnummer" in text and "verworfen" not in text
+    assert not [m for m, _, _ in welt["json"] if m == "DELETE"]
+
+
 def test_fehler_ohne_name_im_log(welt, als_agent, monkeypatch):
     import base64
     s = welt["server"]

@@ -2341,13 +2341,19 @@ async def _verschl_bestaetigt(res: Any) -> Dict[str, Any]:
     scheitert (nie still unverschluesselt). Danach anmelden und den Hinweis anhaengen."""
     if not isinstance(res, dict) or res.get("encrypted") is not True:
         oid = res.get("id") if isinstance(res, dict) else None
+        rest = "Storage hat keine Objektnummer genannt"
         if oid:
             try:
                 await call_storage_api("DELETE", f"/storage/objects/{int(oid)}")
-            except Exception:  # noqa: BLE001
-                pass
-        raise RuntimeError("encryption_not_confirmed: Storage hat die Verschlüsselung nicht bestätigt, "
-                           "das Objekt wurde verworfen")
+                rest = "das Objekt wurde verworfen"
+            except Exception as e:  # noqa: BLE001
+                # #8053: „verworfen“ nur nach bestaetigtem Loeschen. Auch 404 zaehlt nicht: So antwortet Storage auch auf
+                # ein fremdes Objekt. Nie der Dateiname, nur die Nummer.
+                status = getattr(getattr(e, "response", None), "status_code", None) or type(e).__name__
+                logger.error("verschluesselter Upload: Objekt %s nicht bestaetigt geloescht (%s)", oid, status)
+                rest = (f"das Objekt {oid} konnte nicht bestätigt gelöscht werden ({status}) und kann noch unverschlüsselt "
+                        "im Speicher liegen. Lösch es mit dieser Nummer oder melde sie dem Agenten Storage")
+        raise RuntimeError(f"encryption_not_confirmed: Storage hat die Verschlüsselung nicht bestätigt, {rest}")
     res = dict(res)
     res["mitteilungen"] = await _verschl_anmelden(res.get("id"))
     res["hinweis"] = VERSCHL_HINWEIS

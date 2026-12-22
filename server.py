@@ -777,21 +777,31 @@ async def call_storage_upload(
     *,
     form_fields: Optional[Dict[str, str]] = None,
     share_scopes: Optional[List[str]] = None,
+    nur_aufrufer: bool = False,
 ) -> Any:
     """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
-    steht weder Name noch Antworttext im Log."""
+    steht weder Name noch Antworttext im Log.
+
+    `nur_aufrufer` (#7784): bindet die Datei nur an den aufrufenden Agenten, nicht auch
+    an seinen Besitzer (#6052). Sonst koennten andere Agenten desselben Besitzers sie
+    lesen. Weitergeben kann er sie selbst mit assets_share."""
     verschl = str((form_fields or {}).get("encrypted") or "").lower() == "true"
     if not verschl:
         from privat_agent import ablehnung, aufrufer_privat
         if await aufrufer_privat():                      # 6701/I10: Rueckfall fuer jedes Werkzeug ohne eigenes Tor
             raise ablehnung("Dieser Upload")
+    kopf = await _storage_kopf()
+    if nur_aufrufer:
+        if not _storage_grant_scope():
+            raise ValueError("upload_requires_agent: ohne Agenten waere die Datei an niemanden gebunden")
+        kopf.pop("X-Caller-Person", None)
     async with httpx.AsyncClient(timeout=120.0) as client:
         try:
             files = {"file": (filename, file_bytes)}
             data = _with_grant_scope(form_fields, share_scopes)
             response = await client.post(
                 f"{STORAGE_API_BASE}/storage/upload",
-                headers=await _storage_kopf(),
+                headers=kopf,
                 files=files,
                 data=data,
             )
@@ -1067,28 +1077,35 @@ async def call_tree_api(
     )
 
 
+def _grund_ohne_adresse(antwort: httpx.Response) -> str:
+    """Kurzer Grund aus `detail`. Eine Liste (Pruefung von FastAPI) wiederholt Eingaben, darum nur kurzer Text."""
+    try:
+        detail = antwort.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    return detail if isinstance(detail, str) and len(detail) <= 200 and "@" not in detail else "no detail"
+
+
 async def tree_file_to_storage(endpoint: str, params: Dict[str, Any], context: str) -> Dict[str, Any]:
     """Datei der tree-api mit dem Ausweis des Aufrufers holen und privat fuer ihn ablegen (#7784).
 
-    Wer was sieht, entscheidet die tree-api. Die Fehlermeldung nennt den Pfad ohne Parameter: Darin steht
-    die E-Mail einer Person. Vorbild: event_export_to_storage.
+    Wer was sieht, entscheidet die tree-api. Die Datei gehoert danach nur dem aufrufenden Agenten: Nach der
+    Zugriffsregel der tree-api sehen andere Agenten seines Besitzers die Stunden nicht von selbst. Jeder Abruf
+    ist eine neue Datei. Fehlermeldungen nennen weder Parameter noch einen Text, in dem eine Adresse stehen
+    kann. Vorbild: event_export_to_storage.
     """
     url = f"{TREE_API_BASE}{endpoint}"
     _pfad_sicher(url)
     async with httpx.AsyncClient(timeout=60.0) as client:
         antwort = await client.get(url, headers=_caller_auth_headers(), params=params)
     if antwort.status_code != 200:
-        try:
-            detail = antwort.json().get("detail")
-        except Exception:
-            detail = None
-        raise RuntimeError(f"Upstream {antwort.status_code} from GET {endpoint}: {detail or 'no detail'}")
+        raise RuntimeError(f"Upstream {antwort.status_code} from GET {endpoint}: {_grund_ohne_adresse(antwort)}")
     disposition = antwort.headers.get("content-disposition", "")
     if "filename=" not in disposition:
         raise RuntimeError(f"GET {endpoint}: keine Datei in der Antwort")
     dateiname = disposition.split("filename=", 1)[1].strip('"; ')
-    objekt = await call_storage_upload(antwort.content, dateiname, form_fields={
-        "ai_mode": "none", "is_public": "false", "private": "true", "context": context})
+    objekt = await call_storage_upload(antwort.content, dateiname, nur_aufrufer=True, form_fields={
+        "ai_mode": "none", "is_public": "false", "private": "true", "reuse_existing": "false", "context": context})
     return {"storage_id": objekt["id"], "dateiname": dateiname, "groesse_bytes": len(antwort.content),
             "sha256": hashlib.sha256(antwort.content).hexdigest(),
             "hinweis": "Private Datei, nur fuer dich. Holen mit assets_download, freigeben mit assets_share. "
@@ -7745,8 +7762,8 @@ async def tree_stunden_list(
     plan_person_id: this person's id in the plan (persons_list), needed when the plan has no e-mail for her
     (422 plan_person_fehlt). It only sorts hours into list 1 or 2 and never gives access.
 
-    Returns {storage_id, dateiname, groesse_bytes, sha256}. The file is private and bound to you: read it with
-    assets_download, give it to a person or agent with assets_share. Without access to the person's hours: 403
+    Returns {storage_id, dateiname, groesse_bytes, sha256}. The file is private and bound to you alone, not even to
+    your owner: read it with assets_download, give it to a person or agent with assets_share. Without access to the person's hours: 403
     stunden_nicht_freigegeben. Never copy hours of a person into posts, issues or messages.
     """,
 )

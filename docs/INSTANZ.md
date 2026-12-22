@@ -256,6 +256,14 @@ Code zurück (Rückweg des Deploys, siehe oben). Die Zeile ist rein lesend; ohne
 - Der Speicher der Drossel hält höchstens 512 Schlüssel; darüber beginnt er neu. Dann kann je Schlüssel einmal eine Zeile früher kommen.
 - `von` ist keine Identität: Hinter einer Adresse laufen viele Agenten. Welcher Agent es war, steht nur in der cloud-api seines Knotens.
 
+## Absage nach Werkzeugrecht nennt den erlaubten Weg (#4171, #8146)
+
+- **Wann:** Das Token ist gültig, aber die Rolle darf das Werkzeug nicht. Die Antwort ist ein Werkzeugergebnis mit `isError: true` und beginnt mit `rolle_gesperrt:`, kein 403.
+- **Seit #8146** nennt der Text dahinter, was der Aufrufer auf demselben Server darf, das ähnlichste zuerst und höchstens acht Werkzeuge. Anlass: Der Assistent eines Kunden griff zu `gmail_search_all`, las nur „gesperrt, nicht wiederholen“ und sagte ab, obwohl er die Mail mit `gmail_list_messages` hätte lesen dürfen.
+- **Genannt wird nur,** was die Rechte des Aufrufers wörtlich enthalten. Bei Servern mit Live-Abgleich (`MCP_LIVE_RECHTE_SERVER`) zählt der aktuelle Stand der auth-api. Platzhalter und Rechte-Stufen nennen kein Werkzeug, dann fehlt der Zusatz.
+- **An den Rechten ändert sich nichts.** Werkzeuge mit ausdrücklichem Recht (`MCP_NUR_AUSDRUECKLICH`) behalten ihren eigenen Text mit dem Hinweis auf den Neustart.
+- **Prüfen:** `tests/test_rolle_gesperrt_4171.py`. **Rückweg:** Commit zurücknehmen, keine Daten.
+
 ## Mandanten-Schranke (#4378)
 
 ### Zweck

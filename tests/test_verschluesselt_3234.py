@@ -35,7 +35,7 @@ def welt(monkeypatch, caplog):
     base = httpx.URL(server.STORAGE_API_BASE)
     w = {"json": [], "http": [], "antwort": {"id": 55, "encrypted": True, "is_public": False},
          "meta": {"encrypted": True, "mime_type": "application/pdf", "original_filename": "encrypted-55"},
-         "registriert": True, "base": base, "item_shared_by": None}
+         "registriert": True, "base": base, "item_shared_by": None, "loeschen": 200}
 
     async def _fake_json(method, url, **kw):
         w["json"].append((method, url, kw))
@@ -46,8 +46,6 @@ def welt(monkeypatch, caplog):
             return {"id": 55, "registriert": w["registriert"]}
         if url.endswith("/storage/objects/55") and method == "GET":
             return w["meta"]
-        if url.endswith("/storage/objects/55") and method == "DELETE":
-            return {}
         if "/storage/upload-ticket" in url:
             return {"upload_url": "https://x/put/abc", "expires_in": 900}
         raise AssertionError((method, url))
@@ -56,6 +54,11 @@ def welt(monkeypatch, caplog):
         w["http"].append(request)
         if request.url.path == "/storage/upload":
             return httpx.Response(200, json=w["antwort"])
+        if request.method == "DELETE":                       # Storage nennt im Fehler auch einmal den Namen
+            if isinstance(w["loeschen"], Exception):
+                raise w["loeschen"]
+            return httpx.Response(w["loeschen"], json={"detail": f"{GEHEIM} nicht entfernt"}
+                                  if w["loeschen"] not in (200, 204) else None)
         cd = "attachment; filename*=UTF-8''" + "Gehaltsliste%20Martina%202026.pdf"
         if request.method == "HEAD":
             return httpx.Response(200, headers={"content-disposition": cd, "content-length": "12345"})
@@ -91,6 +94,10 @@ def test_upload_verschluesselt_privat_ohne_ki_mit_frist(welt, als_agent):
     assert any("/api/agents/self/encrypted-objects" in u for _, u, _ in welt["json"])
 
 
+def _geloescht(welt):
+    return [r.url.path for r in welt["http"] if r.method == "DELETE"]
+
+
 def test_ohne_bestaetigung_wird_verworfen(welt, als_agent):
     import base64
     s = welt["server"]
@@ -98,7 +105,49 @@ def test_ohne_bestaetigung_wird_verworfen(welt, als_agent):
     with pytest.raises(RuntimeError, match="encryption_not_confirmed"):
         asyncio.run(s.storage_assets_upload(file_base64=base64.b64encode(b"x").decode(), filename=GEHEIM,
                                             encrypted=True))
-    assert ("DELETE", f"{s.STORAGE_API_BASE}/storage/objects/55") in [(m, u) for m, u, _ in welt["json"]]
+    assert _geloescht(welt) == ["/storage/objects/55"]
+
+
+def _unbestaetigt(welt):
+    import base64
+    s = welt["server"]
+    with pytest.raises(RuntimeError, match="encryption_not_confirmed") as e:
+        asyncio.run(s.storage_assets_upload(file_base64=base64.b64encode(b"x").decode(), filename=GEHEIM,
+                                            encrypted=True))
+    return str(e.value)
+
+
+@pytest.mark.parametrize("status, wort", [(200, ""), (204, ""), (202, "202"), (404, "404"), (500, "500"), (307, "307"),
+                                          (httpx.ConnectError(GEHEIM), "ConnectError"), (httpx.ReadTimeout(GEHEIM), "ReadTimeout")])
+def test_verworfen_nur_nach_bestaetigtem_loeschen_8053(welt, als_agent, status, wort):
+    """Bis zum HTTP-Aufruf echt (ReviewCodex 42035): Nur 200 und 204 heissen geloescht. Sonst stehen Nummer und Status bzw.
+    Fehlerklasse in Meldung und Log, nie der Text von Storage oder der Ausnahme."""
+    welt["antwort"], welt["loeschen"] = {"id": 55, "is_public": False}, status
+    text = _unbestaetigt(welt)
+    assert _geloescht(welt) == ["/storage/objects/55"]
+    assert ("verworfen" in text) is (not wort)
+    assert GEHEIM not in text and GEHEIM not in welt["caplog"].text
+    if wort:
+        assert "55" in text and wort in text, text
+        assert any("Objekt 55" in r.getMessage() and wort in r.getMessage() for r in welt["caplog"].records)
+
+
+def test_loeschen_mit_denselben_koepfen_wie_jeder_aufruf_an_storage(welt, als_agent, monkeypatch):
+    async def kopf(extra=None):
+        return {"X-API-KEY": "k", "X-Caller-Person": "anna@example.invalid"}
+    monkeypatch.setattr(welt["server"], "_storage_kopf", kopf)
+    welt["antwort"] = {"id": 55, "is_public": False}
+    _unbestaetigt(welt)
+    [req] = [r for r in welt["http"] if r.method == "DELETE"]
+    assert (req.headers["x-api-key"], req.headers["x-caller-person"]) == ("k", "anna@example.invalid")
+
+
+@pytest.mark.parametrize("antwort", [{"is_public": False}, {"id": None}, {"id": 0}, {"id": GEHEIM}])
+def test_ohne_objektnummer_nichts_verworfen_8053(welt, als_agent, antwort):
+    welt["antwort"] = antwort
+    text = _unbestaetigt(welt)
+    assert "keine Objektnummer" in text and "verworfen" not in text and GEHEIM not in text
+    assert _geloescht(welt) == []
 
 
 def test_fehler_ohne_name_im_log(welt, als_agent, monkeypatch):

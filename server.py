@@ -1067,6 +1067,34 @@ async def call_tree_api(
     )
 
 
+async def tree_file_to_storage(endpoint: str, params: Dict[str, Any], context: str) -> Dict[str, Any]:
+    """Datei der tree-api mit dem Ausweis des Aufrufers holen und privat fuer ihn ablegen (#7784).
+
+    Wer was sieht, entscheidet die tree-api. Die Fehlermeldung nennt den Pfad ohne Parameter: Darin steht
+    die E-Mail einer Person. Vorbild: event_export_to_storage.
+    """
+    url = f"{TREE_API_BASE}{endpoint}"
+    _pfad_sicher(url)
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        antwort = await client.get(url, headers=_caller_auth_headers(), params=params)
+    if antwort.status_code != 200:
+        try:
+            detail = antwort.json().get("detail")
+        except Exception:
+            detail = None
+        raise RuntimeError(f"Upstream {antwort.status_code} from GET {endpoint}: {detail or 'no detail'}")
+    disposition = antwort.headers.get("content-disposition", "")
+    if "filename=" not in disposition:
+        raise RuntimeError(f"GET {endpoint}: keine Datei in der Antwort")
+    dateiname = disposition.split("filename=", 1)[1].strip('"; ')
+    objekt = await call_storage_upload(antwort.content, dateiname, form_fields={
+        "ai_mode": "none", "is_public": "false", "private": "true", "context": context})
+    return {"storage_id": objekt["id"], "dateiname": dateiname, "groesse_bytes": len(antwort.content),
+            "sha256": hashlib.sha256(antwort.content).hexdigest(),
+            "hinweis": "Private Datei, nur fuer dich. Holen mit assets_download, freigeben mit assets_share. "
+                       "Stunden einer Person nicht in Beitraege, Issues oder Nachrichten kopieren."}
+
+
 async def call_issue_api(
     method: str,
     endpoint: str,
@@ -6916,7 +6944,7 @@ TREE_WERKZEUG_STUFEN: Dict[str, str] = {
     **{w: "read" for w in (
         "service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
         "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
-        "stunden_list", "stunden_regel")},
+        "stunden_list", "stunden_regel", "auswertung_monat")},
     **{w: "status" for w in ("nodes_update", "activities_add", "activities_update",
                              "anteile_festschreiben", "stunden_regel_setzen")},
     **{w: "write" for w in (
@@ -7171,6 +7199,8 @@ The frontend shows person badges next to nodes (colored pill). Double-click to s
 Hours per person: stunden_list(project_id) — only what you may see (#7784).
 How agent time counts: stunden_regel(project_id) / stunden_regel_setzen(project_id, regel)
 — owner and project manager only.
+Monthly lists as xlsx or csv: auswertung_monat(project_id, monat="2026-12", liste="eigene", person=..., plan_person_id=...)
+→ private file in the storage.
 Separate from progress (metadata.progress) and from the measured actuals. Shown in the frontend
 view "Tätigkeiten" and as a count next to the progress in the tree.
 
@@ -7700,6 +7730,40 @@ async def tree_stunden_list(
 ) -> Any:
     return await call_tree_api("GET", f"/api/v1/projects/{project_id}/stunden",
                                params=_clean_params(von=von, bis=bis, person=person))
+
+
+@tree_mcp.tool(
+    name="auswertung_monat",
+    description="""Monthly list of a project as a private file in the storage (#7784).
+
+    liste: "arbeitspakete" (every activity up to the month's end with its share of the planned value, a control
+    sheet per work package, with `person` also her hours), "eigene" (list 1: the person's hours on her own tasks)
+    or "ohne_plan" (list 2: all her other hours). Lists 1 and 2 together hold all her hours.
+    monat: last month, YYYY-MM. ab: first month, YYYY-MM (lists 1 and 2, one sheet per month, at most 24).
+    format: xlsx or csv. person: e-mail of the person whose hours you may see (see stunden_list), needed for
+    lists 1 and 2, otherwise 422 person_fehlt.
+    plan_person_id: this person's id in the plan (persons_list), needed when the plan has no e-mail for her
+    (422 plan_person_fehlt). It only sorts hours into list 1 or 2 and never gives access.
+
+    Returns {storage_id, dateiname, groesse_bytes, sha256}. The file is private and bound to you: read it with
+    assets_download, give it to a person or agent with assets_share. Without access to the person's hours: 403
+    stunden_nicht_freigegeben. Never copy hours of a person into posts, issues or messages.
+    """,
+)
+async def tree_auswertung_monat(
+    project_id: int,
+    monat: str,
+    liste: str = "arbeitspakete",
+    ab: Optional[str] = None,
+    format: str = "xlsx",
+    person: Optional[str] = None,
+    plan_person_id: Optional[int] = None,
+) -> Any:
+    _require_agent("auswertung_monat")
+    return await tree_file_to_storage(
+        f"/api/v1/projects/{project_id}/auswertung",
+        _clean_params(monat=monat, liste=liste, ab=ab, format=format, person=person, plan_person_id=plan_person_id),
+        context=f"tree auswertung projekt {project_id}")
 
 
 @tree_mcp.tool(

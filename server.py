@@ -7706,8 +7706,10 @@ async def tree_activities_add(project_id: int, activities: List[Dict[str, Any]])
 
     Returns {von, bis, repos, nicht_erfasst (projects of the rule LLM-TIME does not record), zahlen: {commits,
     zugeordnet, ausgeschlossen, merges, offen}, offen: [{repo, sha, tag, zeit, betreff, agent, zeilen, auf_dev,
-    auf_main}]}. zahlen adds up: commits = zugeordnet + ausgeschlossen + merges + offen. ausgeschlossen are those
-    the rule excludes, merges those without lines of their own.
+    auf_main}], mehrdeutige_belege (short hashes in entries that fit several commits: they assign none, write them
+    longer with activities_update)}.
+    zahlen adds up: commits = zugeordnet + ausgeschlossen + merges + offen. ausgeschlossen are those the rule
+    excludes, merges those without lines of their own.
     Only the project's human owner and its bound project manager, otherwise 403 nur_besitzer_und_projektmanager.
     422 regel_fehlt without a rule; 502 when LLM-TIME does not answer or cuts the answer off.
     """,

@@ -32,8 +32,8 @@ def register_google_drive_tools(mcp, transport: Transport) -> None:
     """Die Werkzeuge auf ``mcp`` anmelden; ``transport(method, path, params=…)``."""
 
     @mcp.tool(name="google_drive_liste", description=f"""Inhalt eines Ordners in Google Drive ("Meine Ablage")
-        des Menschen, dem die Google-Quelle `source` gehoert (z. B. tsaier). `ordner`: Pfad wie
-        "Meine Ablage/Private Projects/Thea" oder "Private Projects/Thea"; ohne Angabe die Wurzel. Alternativ
+        des Menschen, dem die Google-Quelle `source` gehoert. `ordner`: Pfad wie
+        "Meine Ablage/Projekte/Angebote" oder "Projekte/Angebote"; ohne Angabe die Wurzel. Alternativ
         `ordner_id` aus einer frueheren Antwort. Antwort: ordner{{id, pfad}}, eintraege[{{id, name, art (ordner,
         datei, google_document, google_spreadsheet, …), mime, groesse, geaendert}}], weiter (fuer `seite`).
         {FEHLER}""")

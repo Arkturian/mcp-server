@@ -7722,7 +7722,7 @@ async def tree_stunden_regel(project_id: int) -> Any:
     "thema": "Commits ohne Aufgabe"}. anteil 0 < x <= 1 is the share of agent time counted per day;
     projekte are LLM-TIME projects (repository names); only agent time under the nodes in wurzeln can
     replace the inputs of a day; ausgeschlossen never count: commit hashes (from 7
-    characters) or whole LLM-TIME package ids for packages without a commit. Takes effect with the next
+    characters), or "paket:<id>" for exactly one LLM-TIME package. Takes effect with the next
     fetch (nightly run or POST .../stunden/abholen). Every change is logged.
     Only the project's human owner and its bound project manager: otherwise 403 stunden_nicht_freigegeben.
     422 regel_<feld> names the bad field; regel_wurzeln also when a root is not in this plan.

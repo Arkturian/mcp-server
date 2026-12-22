@@ -812,7 +812,7 @@ Drei Werkzeuge am Server `conversation`, über `call_conversation_api` mit dem J
 
 **Rechte:** Das Gateway lässt alle drei mit `mcp:conversation:anfragen` durch (`auth.WERKZEUG_STUFEN["conversation"]`), sonst nur mit dem Namen des Werkzeugs oder einem Platzhalter. Danach prüft conversation-api selbst: Eskalieren und Abschließen brauchen dort `:anfragen` oder `:write`, Lesen `:anfragen` oder `:read`.
 
-**Bekannte Grenze:** Die Abo-Werkzeuge (#5797) haben keine solche Stufe. Ein Agent, der nur `mcp:conversation:subscribe` hat, kommt am Gateway nicht durch.
+**Gewollte Schranke (#7680):** Die Abo-Werkzeuge `abos`, `abo_anlegen`, `abo_aendern` und `abo_schliessen` (#5797) haben keine solche Stufe. Mit `mcp:conversation:subscribe` oder `:read` allein kommt ein Agent am Gateway nicht durch, er braucht dazu den Namen des Werkzeugs oder `mcp:conversation:*`. Grund (Conversation): Der Weckruf eines Abos enthält Absender, Betreff und Zusammenfassung. Eine Stufe für `:subscribe` würde fremde Gespräche öffnen. Nicht ergänzen.
 
 Prüfen: `tests/test_conversation_anfragen_7121.py` und `tests/test_conversation_abschluss_7842.py`. Live: `anfrage_eskalieren` bzw. `anfrage_abschliessen` mit unbekannter Kennung ergibt 404 `anfrage_unbekannt`.
 

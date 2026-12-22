@@ -30,6 +30,14 @@ class AboWerkzeugeTests(unittest.TestCase):
             erg = asyncio.run(getattr(server, werkzeug)(*args, **kwargs))
         return erg, f
 
+    def test_beschreibung_nennt_auch_das_recht_am_gateway(self):
+        """#7680: Das Gateway vergleicht mit dem Werkzeugnamen, `:subscribe` bzw. `:read` allein reicht dort nicht. Dass
+        beide keines der vier oeffnen, prueft test_conversation_anfragen_7121.test_rechte_am_gateway."""
+        texte = {t.name: t.description or "" for t in asyncio.run(server.conversation_mcp.list_tools())}
+        for name, recht in (("abos", "read"), ("abo_anlegen", "subscribe"), ("abo_aendern", "subscribe"),
+                            ("abo_schliessen", "subscribe")):
+            self.assertIn(f"Braucht mcp:conversation:{recht}, dazu am Gateway mcp:conversation:{name} ", texte[name])
+
     def test_rfc_id_an_eigenes_abo_haengen(self):
         erg, f = self._ruf("conversation_abo_aendern", "sub_84930c23b779",
                            add_rfc_message_ids=["<abc@mail.example>"])

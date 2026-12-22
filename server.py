@@ -15321,7 +15321,7 @@ def _liste(werte: Optional[List[str]]) -> List[str]:
     - status (optional): Filter der Liste, etwa 'active' oder 'closed'.
     - subscriber (optional): Filter der Liste nach dem geweckten Agenten.
 
-    Braucht mcp:conversation:read.
+    Braucht mcp:conversation:read, dazu am Gateway mcp:conversation:abos (oder mcp:conversation:*).
     """,
 )
 async def conversation_abos(
@@ -15352,7 +15352,7 @@ async def conversation_abos(
     - reference (optional): kurze Notiz, wofuer das Abo ist.
     - since, deadline (optional): ISO-Zeitpunkte (UTC).
 
-    Braucht mcp:conversation:subscribe.
+    Braucht mcp:conversation:subscribe, dazu am Gateway mcp:conversation:abo_anlegen (oder mcp:conversation:*).
     """,
 )
 async def conversation_abo_anlegen(
@@ -15394,7 +15394,7 @@ async def conversation_abo_anlegen(
     - remove_… (optional, dieselben Felder): entfernen.
     - deadline (optional): neue Frist, ISO-Zeitpunkt (UTC).
 
-    Braucht mcp:conversation:subscribe. Ein Agent aendert nur Abos, die ihn selbst wecken
+    Braucht mcp:conversation:subscribe, dazu am Gateway mcp:conversation:abo_aendern (oder mcp:conversation:*). Ein Agent aendert nur Abos, die ihn selbst wecken
     (sonst 403 subscriber_must_be_self).
     """,
 )
@@ -15435,7 +15435,7 @@ async def conversation_abo_aendern(
     - sub_id (required)
     - reason (optional): kurzer Grund, etwa 'Vorgang erledigt'.
 
-    Braucht mcp:conversation:subscribe. Ein Agent schliesst nur Abos, die ihn selbst wecken.
+    Braucht mcp:conversation:subscribe, dazu am Gateway mcp:conversation:abo_schliessen (oder mcp:conversation:*). Ein Agent schliesst nur Abos, die ihn selbst wecken.
     """,
 )
 async def conversation_abo_schliessen(sub_id: str, reason: Optional[str] = None) -> Dict[str, Any]:

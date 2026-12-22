@@ -777,21 +777,31 @@ async def call_storage_upload(
     *,
     form_fields: Optional[Dict[str, str]] = None,
     share_scopes: Optional[List[str]] = None,
+    nur_aufrufer: bool = False,
 ) -> Any:
     """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
-    steht weder Name noch Antworttext im Log."""
+    steht weder Name noch Antworttext im Log.
+
+    `nur_aufrufer` (#7784): bindet die Datei nur an den aufrufenden Agenten, nicht auch
+    an seinen Besitzer (#6052). Sonst koennten andere Agenten desselben Besitzers sie
+    lesen. Weitergeben kann er sie selbst mit assets_share."""
     verschl = str((form_fields or {}).get("encrypted") or "").lower() == "true"
     if not verschl:
         from privat_agent import ablehnung, aufrufer_privat
         if await aufrufer_privat():                      # 6701/I10: Rueckfall fuer jedes Werkzeug ohne eigenes Tor
             raise ablehnung("Dieser Upload")
+    kopf = await _storage_kopf()
+    if nur_aufrufer:
+        if not _storage_grant_scope():
+            raise ValueError("upload_requires_agent: ohne Agenten waere die Datei an niemanden gebunden")
+        kopf.pop("X-Caller-Person", None)
     async with httpx.AsyncClient(timeout=120.0) as client:
         try:
             files = {"file": (filename, file_bytes)}
             data = _with_grant_scope(form_fields, share_scopes)
             response = await client.post(
                 f"{STORAGE_API_BASE}/storage/upload",
-                headers=await _storage_kopf(),
+                headers=kopf,
                 files=files,
                 data=data,
             )
@@ -1065,6 +1075,41 @@ async def call_tree_api(
         params=params,
         json_body=json_body,
     )
+
+
+def _grund_ohne_adresse(antwort: httpx.Response) -> str:
+    """Kurzer Grund aus `detail`. Eine Liste (Pruefung von FastAPI) wiederholt Eingaben, darum nur kurzer Text."""
+    try:
+        detail = antwort.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    return detail if isinstance(detail, str) and len(detail) <= 200 and "@" not in detail else "no detail"
+
+
+async def tree_file_to_storage(endpoint: str, params: Dict[str, Any], context: str) -> Dict[str, Any]:
+    """Datei der tree-api mit dem Ausweis des Aufrufers holen und privat fuer ihn ablegen (#7784).
+
+    Wer was sieht, entscheidet die tree-api. Die Datei gehoert danach nur dem aufrufenden Agenten: Nach der
+    Zugriffsregel der tree-api sehen andere Agenten seines Besitzers die Stunden nicht von selbst. Jeder Abruf
+    ist eine neue Datei. Fehlermeldungen nennen weder Parameter noch einen Text, in dem eine Adresse stehen
+    kann. Vorbild: event_export_to_storage.
+    """
+    url = f"{TREE_API_BASE}{endpoint}"
+    _pfad_sicher(url)
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        antwort = await client.get(url, headers=_caller_auth_headers(), params=params)
+    if antwort.status_code != 200:
+        raise RuntimeError(f"Upstream {antwort.status_code} from GET {endpoint}: {_grund_ohne_adresse(antwort)}")
+    disposition = antwort.headers.get("content-disposition", "")
+    if "filename=" not in disposition:
+        raise RuntimeError(f"GET {endpoint}: keine Datei in der Antwort")
+    dateiname = disposition.split("filename=", 1)[1].strip('"; ')
+    objekt = await call_storage_upload(antwort.content, dateiname, nur_aufrufer=True, form_fields={
+        "ai_mode": "none", "is_public": "false", "private": "true", "reuse_existing": "false", "context": context})
+    return {"storage_id": objekt["id"], "dateiname": dateiname, "groesse_bytes": len(antwort.content),
+            "sha256": hashlib.sha256(antwort.content).hexdigest(),
+            "hinweis": "Private Datei, nur fuer dich. Holen mit assets_download, freigeben mit assets_share. "
+                       "Stunden einer Person nicht in Beitraege, Issues oder Nachrichten kopieren."}
 
 
 async def call_issue_api(
@@ -6922,7 +6967,7 @@ TREE_WERKZEUG_STUFEN: Dict[str, str] = {
     **{w: "read" for w in (
         "service_health", "projects_list", "projects_get", "tree_get", "tree_outline",
         "tree_compact", "tree_export", "nodes_get", "persons_list", "activities_list",
-        "stunden_list", "stunden_regel")},
+        "stunden_list", "stunden_regel", "auswertung_monat", "commits_offen")},
     **{w: "status" for w in ("nodes_update", "activities_add", "activities_update",
                              "anteile_festschreiben", "stunden_regel_setzen")},
     **{w: "write" for w in (
@@ -7174,9 +7219,12 @@ The frontend shows person badges next to nodes (colored pill). Double-click to s
 3. activities_update(activity_id, {"aufgabe": "Simulationskern", "anteil": 12.5})
 4. anteile_festschreiben(project_id, bis="2026-12-31")   → month end: provisional shares become fixed
 ```
+Commits nobody has assigned yet: commits_offen(project_id) — owner and project manager only.
 Hours per person: stunden_list(project_id) — only what you may see (#7784).
 How agent time counts: stunden_regel(project_id) / stunden_regel_setzen(project_id, regel)
 — owner and project manager only.
+Monthly lists as xlsx or csv: auswertung_monat(project_id, monat="2026-12", liste="eigene", person=..., plan_person_id=...)
+→ private file in the storage.
 Separate from progress (metadata.progress) and from the measured actuals. Shown in the frontend
 view "Tätigkeiten" and as a count next to the progress in the tree.
 
@@ -7634,7 +7682,9 @@ async def tree_activities_list(
       agent_hours (optional): measured agent time; a note on the entry, NOT added to the actuals,
       source (optional): where the entry comes from, max 200,
       aufgabe (optional): grouping noun of the work-package list, e.g. "Simulationskern", max 200,
-      umfang (optional): changed lines of code of its commits (without lock files, images, data),
+      umfang (optional): changed lines of code of its commits (without lock files, images, data);
+        left out and with commits of the repositories in the project's rule (stunden_regel), it is filled from
+        them if no other entry names one of these commits,
       anteil (optional): FIXED share in percentage points of the node's planned value (0-100)
     }
 
@@ -7644,12 +7694,35 @@ async def tree_activities_list(
     manager and whom the person allows see them. Whose agents they are is set only by the nightly run.
     Needs mcp:tree:status. Progress, dates, effort and budget of the plan stay as they are.
 
-    Returns {created: [...], existing_ids: [...]}.
+    Returns {created: [...], existing_ids: [...], umfang_offen: [{id, title, grund}]}. umfang_offen: entries whose
+    size could not be filled, e.g. commit_in_mehreren_eintraegen: set it with activities_update.
     """,
 )
 async def tree_activities_add(project_id: int, activities: List[Dict[str, Any]]) -> Any:
     return await call_tree_api("POST", f"/api/v1/projects/{project_id}/activities",
                                json_body={"activities": activities})
+
+
+@tree_mcp.tool(
+    name="commits_offen",
+    description="""Commits that no activity names yet (#7784), for assigning them with activities_add.
+
+    Looks at the repositories in the project's rule (stunden_regel: projekte), by Vienna day of the commit.
+    von / bis (YYYY-MM-DD, optional): default is from the first of the previous month until today.
+
+    Returns {von, bis, repos, nicht_erfasst (projects of the rule LLM-TIME does not record), zahlen: {commits,
+    zugeordnet, ausgeschlossen, merges, offen}, offen: [{repo, sha, tag, zeit, betreff, agent, zeilen, auf_dev,
+    auf_main}], mehrdeutige_belege (short hashes in entries that fit several commits: they assign none, write them
+    longer with activities_update)}.
+    zahlen adds up: commits = zugeordnet + ausgeschlossen + merges + offen. ausgeschlossen are those the rule
+    excludes, merges those without lines of their own.
+    Only the project's human owner and its bound project manager, otherwise 403 nur_besitzer_und_projektmanager.
+    422 regel_fehlt without a rule; 502 when LLM-TIME does not answer or cuts the answer off.
+    """,
+)
+async def tree_commits_offen(project_id: int, von: Optional[str] = None, bis: Optional[str] = None) -> Any:
+    return await call_tree_api("GET", f"/api/v1/projects/{project_id}/commits/offen",
+                               params=_clean_params(von=von, bis=bis))
 
 
 @tree_mcp.tool(
@@ -7706,6 +7779,40 @@ async def tree_stunden_list(
 ) -> Any:
     return await call_tree_api("GET", f"/api/v1/projects/{project_id}/stunden",
                                params=_clean_params(von=von, bis=bis, person=person))
+
+
+@tree_mcp.tool(
+    name="auswertung_monat",
+    description="""Monthly list of a project as a private file in the storage (#7784).
+
+    liste: "arbeitspakete" (every activity up to the month's end with its share of the planned value, a control
+    sheet per work package, with `person` also her hours), "eigene" (list 1: the person's hours on her own tasks)
+    or "ohne_plan" (list 2: all her other hours). Lists 1 and 2 together hold all her hours.
+    monat: last month, YYYY-MM. ab: first month, YYYY-MM (lists 1 and 2, one sheet per month, at most 24).
+    format: xlsx or csv. person: e-mail of the person whose hours you may see (see stunden_list), needed for
+    lists 1 and 2, otherwise 422 person_fehlt.
+    plan_person_id: this person's id in the plan (persons_list), needed when the plan has no e-mail for her
+    (422 plan_person_fehlt). It only sorts hours into list 1 or 2 and never gives access.
+
+    Returns {storage_id, dateiname, groesse_bytes, sha256}. The file is private and bound to you alone, not even to
+    your owner: read it with assets_download, give it to a person or agent with assets_share. Without access to the person's hours: 403
+    stunden_nicht_freigegeben. Never copy hours of a person into posts, issues or messages.
+    """,
+)
+async def tree_auswertung_monat(
+    project_id: int,
+    monat: str,
+    liste: str = "arbeitspakete",
+    ab: Optional[str] = None,
+    format: str = "xlsx",
+    person: Optional[str] = None,
+    plan_person_id: Optional[int] = None,
+) -> Any:
+    _require_agent("auswertung_monat")
+    return await tree_file_to_storage(
+        f"/api/v1/projects/{project_id}/auswertung",
+        _clean_params(monat=monat, liste=liste, ab=ab, format=format, person=person, plan_person_id=plan_person_id),
+        context=f"tree auswertung projekt {project_id}")
 
 
 @tree_mcp.tool(

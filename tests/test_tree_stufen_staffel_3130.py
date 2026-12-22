@@ -75,7 +75,7 @@ def _erlaubt(srv, werkzeuge):
 
 def test_reihe_wie_tree_api():
     assert server.TREE_STUFEN_REIHE == ("read", "status", "write")
-    assert len(LESEN) == 12 and STATUS == {"nodes_update", "activities_add", "activities_update",
+    assert len(LESEN) == 14 and STATUS == {"nodes_update", "activities_add", "activities_update",
                                            "anteile_festschreiben", "stunden_regel_setzen"}
 
 

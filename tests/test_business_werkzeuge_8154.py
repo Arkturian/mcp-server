@@ -40,18 +40,26 @@ def anfragen(monkeypatch):
     return gesehen
 
 
+def _abgelegt(grant_scope):
+    return httpx.Response(200, json={"id": 4711, "file_url": "https://storage.example/geheim", "grant_scope": grant_scope})
+
+
 @pytest.fixture
 def welt(monkeypatch):
     """business-api und storage-api als MockTransport, der echte Weg dazwischen."""
-    w = {"business": [], "storage": [], "antwort": httpx.Response(
+    w = {"business": [], "storage": [], "ablage": _abgelegt("cloud-user:3,cloud-session:Beispiel"), "antwort": httpx.Response(
         200, content=PDF, headers={"content-disposition": 'inline; filename="HN-2026-001.pdf"'})}
 
     def senden(request):
         if request.url.host == "business.test":
             w["business"].append(request)
+            if isinstance(w["antwort"], Exception):
+                raise w["antwort"]
             return w["antwort"]
         w["storage"].append(request)
-        return httpx.Response(200, json={"id": 4711, "file_url": "https://storage.example/geheim"})
+        if isinstance(w["ablage"], Exception):
+            raise w["ablage"]
+        return w["ablage"]
 
     async def nein():
         return False
@@ -84,7 +92,23 @@ def test_pdf_liegt_privat_im_storage_und_nur_die_nummer_kommt_zurueck(welt):
     assert b"SCHLUESSEL" not in rumpf and "SCHLUESSEL" not in str(ablage.headers)
     assert (r["storage_id"], r["dateiname"], r["groesse_bytes"]) == (4711, "HN-2026-001.pdf", len(PDF))
     assert r["sha256"] == hashlib.sha256(PDF).hexdigest()
+    assert r["gebunden_an"] == ["agent", "besitzer"]
     assert "geheim" not in str(r) and "%PDF" not in str(r)
+
+
+def test_ohne_besitzer_wird_nichts_versprochen(welt, monkeypatch):
+    monkeypatch.setattr(auth, "current_caller_besitzer", lambda: "")
+    welt["ablage"] = _abgelegt("cloud-session:Beispiel")
+    r = asyncio.run(server.business_documents_pdf(7))
+    assert "x-caller-person" not in welt["storage"][0].headers
+    assert r["gebunden_an"] == ["agent"] and "Besitzer sieht sie nicht" in r["hinweis"]
+
+
+@pytest.mark.parametrize("bestaetigt", [None, "", "cloud-user:3", "cloud-session:Beispiel2"])
+def test_ohne_bestaetigte_bindung_kein_erfolg(welt, bestaetigt):
+    welt["ablage"] = _abgelegt(bestaetigt)
+    with pytest.raises(RuntimeError, match="storage_bindung_fehlt, Datei 4711"):
+        asyncio.run(server.business_documents_pdf(7))
 
 
 def test_pdf_nimmt_den_schluessel_des_eigenen_mandanten(welt, monkeypatch):
@@ -108,19 +132,42 @@ def test_pdf_nur_fuer_agenten(welt, monkeypatch):
     assert welt["business"] == welt["storage"] == []
 
 
+GEHEIM = "Honorar Frau Test, https://business.test/intern"
+
+
 @pytest.mark.parametrize("antwort, grund", [
-    (httpx.Response(404, json={"detail": "Document not found"}), "Upstream 404 .*Document not found"),
-    (httpx.Response(404, json={"detail": {"error": "pdf_fehlt", "message": "neu erzeugen"}}), "pdf_fehlt: neu erzeugen"),
-    (httpx.Response(500, text="Traceback /var/www/geheim"), "Upstream 500 .*no detail"),
-    (httpx.Response(422, json={"detail": [{"loc": ["path"]}]}), "no detail"),
-    (httpx.Response(200, json={"ok": True}), "kein PDF in der Antwort"),
+    (httpx.Response(404, json={"detail": "Document not found"}), "documents_pdf: beleg_nicht_gefunden (404)"),
+    (httpx.Response(404, json={"detail": {"error": "pdf_fehlt", "message": GEHEIM}}),
+     "documents_pdf: pdf_fehlt (404), zuerst documents_regenerate_pdf aufrufen"),
+    (httpx.Response(404, json={"detail": GEHEIM}), "documents_pdf: business-api antwortet mit HTTP 404"),
+    (httpx.Response(503, json={"detail": GEHEIM}), "documents_pdf: business-api antwortet mit HTTP 503"),
+    (httpx.Response(503, json={"detail": {"error": GEHEIM, "message": GEHEIM}}),
+     "documents_pdf: business-api antwortet mit HTTP 503"),
+    (httpx.Response(500, text=GEHEIM), "documents_pdf: business-api antwortet mit HTTP 500"),
+    (httpx.Response(200, json={"ok": GEHEIM}), "documents_pdf: kein PDF in der Antwort der business-api"),
+    (httpx.ConnectError(GEHEIM), "documents_pdf: business-api nicht erreichbar (ConnectError)"),
+    (httpx.ReadTimeout(GEHEIM), "documents_pdf: business-api nicht erreichbar (ReadTimeout)"),
 ])
-def test_absage_legt_nichts_ab(welt, antwort, grund):
+def test_absage_hat_festen_text_und_legt_nichts_ab(welt, caplog, antwort, grund):
     welt["antwort"] = antwort
-    with pytest.raises(RuntimeError) as exc:
-        asyncio.run(server.business_documents_pdf(7))
-    assert re.search(grund, str(exc.value)) and "/var/www" not in str(exc.value)
-    assert welt["storage"] == []
+    with pytest.raises(Exception) as exc:
+        _rufe("documents_pdf", {"doc_id": 7})
+    assert str(exc.value) == f"Error executing tool documents_pdf: {grund}"
+    assert welt["storage"] == [] and "Frau Test" not in caplog.text
+
+
+@pytest.mark.parametrize("ablage, grund", [
+    (httpx.Response(503, text=GEHEIM), "documents_pdf: Ablage im Storage gescheitert (HTTP 503)"),
+    (httpx.Response(422, json={"detail": GEHEIM}), "documents_pdf: Ablage im Storage gescheitert (HTTP 422)"),
+    (httpx.ConnectError(GEHEIM), "documents_pdf: Storage nicht erreichbar (ConnectError)"),
+])
+def test_fehler_der_ablage_nennt_weder_adresse_noch_text(welt, caplog, ablage, grund):
+    welt["ablage"] = ablage
+    with pytest.raises(Exception) as exc:
+        _rufe("documents_pdf", {"doc_id": 7})
+    assert str(exc.value) == f"Error executing tool documents_pdf: {grund}"
+    fehler = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert fehler and "Frau Test" not in caplog.text and "://" not in " ".join(fehler)
 
 
 # --- Buchungen, Entwurf, Kategorien ---

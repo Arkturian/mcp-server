@@ -778,9 +778,10 @@ async def call_storage_upload(
     form_fields: Optional[Dict[str, str]] = None,
     share_scopes: Optional[List[str]] = None,
     nur_aufrufer: bool = False,
+    vertraulich: bool = False,
 ) -> Any:
-    """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
-    steht weder Name noch Antworttext im Log.
+    """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234) und
+    `vertraulich` (#8154) steht weder Name noch Antworttext im Log, nur Status oder Fehlerklasse.
 
     `nur_aufrufer` (#7784): bindet die Datei nur an den aufrufenden Agenten, nicht auch
     an seinen Besitzer (#6052). Sonst koennten andere Agenten desselben Besitzers sie
@@ -808,13 +809,14 @@ async def call_storage_upload(
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as exc:
-            if verschl:
-                logger.error("Upload error (verschluesselt): HTTP %s", exc.response.status_code)
+            if verschl or vertraulich:
+                logger.error("Upload error (%s): HTTP %s", "verschluesselt" if verschl else "vertraulich",
+                             exc.response.status_code)
             else:
                 logger.error("Upload error: %s", exc.response.text)
             raise
         except httpx.HTTPError as exc:
-            logger.error("Upload request failed: %s", type(exc).__name__ if verschl else exc)
+            logger.error("Upload request failed: %s", type(exc).__name__ if verschl or vertraulich else exc)
             raise
 
 
@@ -1458,39 +1460,59 @@ def _business_schluessel() -> str:
 async def business_pdf_to_storage(doc_id: int) -> Dict[str, Any]:
     """PDF eines Belegs holen und privat im Storage ablegen (#8154).
 
-    Der Schluessel des Mandanten entscheidet, welche Belege sichtbar sind (#5046). Die Datei gehoert
-    danach dem aufrufenden Agenten und seinem Besitzer, wie jeder eigene Upload. Ihr Inhalt geht nie
-    durch die Antwort, zurueck kommt nur die Nummer. Vorbild: tree_file_to_storage (#7784).
+    Der Schluessel des Mandanten entscheidet, welche Belege sichtbar sind (#5046). Zurueck kommen Nummer,
+    Dateiname, Groesse, Pruefsumme und an wen der Storage die Datei wirklich gebunden hat, nie der Inhalt.
+    Den Besitzer bindet er nur, wenn die auth-api ihn nennt (#6052); ohne ihn bleibt die Datei beim Agenten.
+    Fehler nennen nur Status oder Fehlerklasse: Adresse und Antworttext koennen Daten des Belegs tragen.
+    Vorbild: tree_file_to_storage (#7784).
     """
     endpunkt = f"/api/v1/documents/{int(doc_id)}/pdf"
     schluessel = _business_schluessel()
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        antwort = await client.get(f"{BUSINESS_API_BASE}{endpunkt}", headers={"X-API-Key": schluessel})
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            antwort = await client.get(f"{BUSINESS_API_BASE}{endpunkt}", headers={"X-API-Key": schluessel})
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"documents_pdf: business-api nicht erreichbar ({type(exc).__name__})") from None
     if antwort.status_code != 200:
-        raise RuntimeError(f"Upstream {antwort.status_code} from GET {endpunkt}: {_business_grund(antwort)}")
+        raise RuntimeError(f"documents_pdf: {_business_pdf_grund(antwort)}")
     if not antwort.content.startswith(b"%PDF"):
-        raise RuntimeError(f"GET {endpunkt}: kein PDF in der Antwort")
+        raise RuntimeError("documents_pdf: kein PDF in der Antwort der business-api")
     disposition = antwort.headers.get("content-disposition", "")
     dateiname = disposition.split("filename=", 1)[1].strip('"; ') if "filename=" in disposition else ""
     dateiname = dateiname or f"beleg-{int(doc_id)}.pdf"
-    objekt = await call_storage_upload(antwort.content, dateiname, form_fields={
-        "ai_mode": "none", "is_public": "false", "private": "true", "reuse_existing": "false",
-        "context": f"business beleg {int(doc_id)}"})
+    try:
+        objekt = await call_storage_upload(antwort.content, dateiname, vertraulich=True, form_fields={
+            "ai_mode": "none", "is_public": "false", "private": "true", "reuse_existing": "false",
+            "context": f"business beleg {int(doc_id)}"})
+    except httpx.HTTPStatusError as exc:
+        raise RuntimeError(f"documents_pdf: Ablage im Storage gescheitert (HTTP {exc.response.status_code})") from None
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"documents_pdf: Storage nicht erreichbar ({type(exc).__name__})") from None
+    bindungen = str(objekt.get("grant_scope") or "").split(",")
+    if _storage_grant_scope() not in bindungen:
+        raise RuntimeError(f"documents_pdf: storage_bindung_fehlt, Datei {objekt.get('id')} ist abgelegt, "
+                           "aber nicht an dich gebunden")
+    besitzer = any(b.startswith("cloud-user:") for b in bindungen)
     return {"storage_id": objekt["id"], "dateiname": dateiname, "groesse_bytes": len(antwort.content),
             "sha256": hashlib.sha256(antwort.content).hexdigest(),
-            "hinweis": "Private Datei fuer dich und deinen Besitzer. Lesen mit assets_download, an einen "
-                       "Mail-Entwurf haengen mit media_add(post_id, storage_id, role=\"attachment\")."}
+            "gebunden_an": ["agent", "besitzer"] if besitzer else ["agent"],
+            "hinweis": "Private Datei. Lesen mit assets_download, an einen Mail-Entwurf haengen mit "
+                       "media_add(post_id, storage_id, role=\"attachment\")."
+                       + ("" if besitzer else " Dein Besitzer sieht sie nicht von selbst.")}
 
 
-def _business_grund(antwort: httpx.Response) -> str:
-    """Grund einer Absage: Text oder {"error", "message"} aus business-api, sonst nichts."""
+def _business_pdf_grund(antwort: httpx.Response) -> str:
+    """Fester Text zu einer Absage der business-api. Ihr eigener Text geht nie weiter."""
     try:
         detail = antwort.json().get("detail")
     except (ValueError, AttributeError):
-        return "no detail"
-    if isinstance(detail, dict):
-        detail = ": ".join(str(detail[k]) for k in ("error", "message") if detail.get(k))
-    return detail[:300] if isinstance(detail, str) and detail else "no detail"
+        detail = None
+    fehler = detail.get("error") if isinstance(detail, dict) else detail
+    if antwort.status_code == 404 and fehler in ("pdf_fehlt", "PDF not generated yet"):
+        return "pdf_fehlt (404), zuerst documents_regenerate_pdf aufrufen"
+    if antwort.status_code == 404 and fehler == "Document not found":
+        return "beleg_nicht_gefunden (404)"
+    return f"business-api antwortet mit HTTP {antwort.status_code}"
 
 
 def _business_agent_token_header() -> Dict[str, str]:
@@ -9736,7 +9758,7 @@ Amounts cannot be changed. The payment of a document cannot be deleted (409 buch
 
 ### 3c. Get the PDF of a document
 ```
-documents_pdf(doc_id)                    → {storage_id, dateiname}, a private file for you and your owner
+documents_pdf(doc_id)                    → {storage_id, dateiname, gebunden_an}, a private file
 ```
 
 ### 4. Financial Overview (business only, private rows are left out)
@@ -10107,9 +10129,9 @@ async def business_documents_get(doc_id: int) -> Dict[str, Any]:
     name="documents_pdf",
     description=(
         "Get the PDF of a document as a private file in the storage: returns {storage_id, dateiname, "
-        "groesse_bytes, sha256}, never the content. The file belongs to you and your owner. Read it with "
-        "assets_download, attach it to an e-mail draft with media_add(post_id, storage_id, "
-        "role='attachment'). Every call makes a new file. 404 pdf_fehlt: run documents_regenerate_pdf first."
+        "groesse_bytes, sha256, gebunden_an}, never the content. gebunden_an says who can read the file: you, "
+        "and your owner if he is known. Read it with assets_download, attach it to an e-mail draft with media_add(post_id, storage_id, "
+        "role='attachment'). Every call makes a new file. pdf_fehlt: run documents_regenerate_pdf first."
     ),
 )
 async def business_documents_pdf(doc_id: int) -> Dict[str, Any]:
@@ -10457,7 +10479,9 @@ async def business_transactions_update(
     description=(
         "Mark MANY transactions as business (true) or private (false) at once: all rows of a category (exact "
         "name) and/or of an import batch. At least one filter is required, both together narrow it down. "
-        "A category without batch reaches every year. Look first with transactions_list. Returns {updated}."
+        "A category without batch reaches every year. The old values are not kept: if the rows are mixed, note "
+        "id and is_business from transactions_list first, that is the only way back. Mind that its category "
+        "filter also matches part of a name, this one does not. Returns {updated}."
     ),
 )
 async def business_transactions_set_scope(

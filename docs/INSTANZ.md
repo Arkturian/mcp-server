@@ -458,11 +458,17 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
   „Entwurf prüfen“ mit PDF gehen und falsch eingeordnete Buchungen selbst berichtigen.
 - **Werkzeuge:**
   - `business.documents_pdf` holt `GET /documents/{id}/pdf` mit dem Schlüssel des Mandanten und legt die Datei privat
-    im Storage ab, gebunden an den Agenten und seinen Besitzer. Zurück kommt nur die `storage_id`. Jeder Aufruf legt
-    eine neue Datei an. Nur für Agenten, sonst wäre die Datei an niemanden gebunden.
+    im Storage ab. Zurück kommen Nummer, Dateiname, Größe, Prüfsumme, ein Hinweis und `gebunden_an`, nie der Inhalt.
+    `gebunden_an` nennt, was der Storage bestätigt: den Agenten immer (sonst Fehler `storage_bindung_fehlt`), den
+    Besitzer nur, wenn die auth-api ihn nennt. Jeder Aufruf legt eine neue Datei an. Nur für Agenten.
+  - Fehler von `documents_pdf` nennen nur Status oder Fehlerklasse, im Werkzeug wie im Protokoll. Adresse und
+    Antworttext können Daten des Belegs tragen.
   - `business.transactions_update`, `business.transactions_set_scope`, `business.documents_update_draft` (nur die
     Notiz), `business.categories_create`, `business.categories_seed`. `business.transactions_list` kennt jetzt
     `month`, `is_business` und `offset`.
+  - `transactions_set_scope` hebt keine alten Werte auf, das `audit_log` nennt nur Filter, neuen Wert und Zahl. Bei
+    einer gemischten Auswahl vorher `id` und `is_business` aus `transactions_list` festhalten und einzeln
+    zurückstellen. Der Kategoriefilter der Liste sucht Teiltext, die Sammeländerung vergleicht genau.
 - **Bewusst nicht dabei:** Betrag einer Buchung und Bankverbindung eines einzelnen Belegs. Die Bankverbindung bestimmt,
   wohin der Kunde zahlt, dafür gilt `tenant_update` mit seinem ausdrücklichen Recht.
 - **Konfiguration:** nichts Neues. Die Marken nennt der Text nicht mehr, sie stehen in der Markendatei der business-api.

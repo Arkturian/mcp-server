@@ -23,14 +23,17 @@ def register_selbstversand_tools(mcp, transport: Transport) -> None:
 
     @mcp.tool(name="mail_ohne_karte", description="""Eine Mail ohne Entwurfskarte senden, nur aus einem Postfach, dessen
         Besitzer das für genau dich freigegeben hat (sonst 403 `kein_selbstversand`, dann gilt die Karte). Genau eins von:
-        `an`: Erstmail oder Nachfassen an eine Adresse. Zählt zur Tagesmenge, nur Montag bis Freitag beim Empfänger,
-        je Adresse mit Abstand. Bei einer neuen Adresse `fundstelle` angeben (wo sie veröffentlicht ist).
+        `an`: Erstmail oder Nachfassen an eine Adresse. Zählt zur Tagesmenge, nur Montag bis Freitag in der
+        Zeitzone der Postfachregel, je Adresse mit Abstand. Bei einer neuen Adresse `fundstelle` angeben (wo sie veröffentlicht ist).
         `antwort_auf`: Message-ID (`<…@…>`) einer Mail in INBOX. Empfänger ist ihr Absender, der Faden bleibt erhalten.
         Reiner Text, keine Anhänge, keine Storage-Links. Die Antwort nennt `code` und `hint`: 409 `adresse_gesperrt`,
         `angehalten`, `kein_werktag`, `zu_frueh` (mit `fruehestens`); 429 Menge erreicht; 409 `reply_to_abweichend`,
-        `automatische_mail`, `absender_nicht_bestaetigt` u. a.: Antwort nur über die Karte. 504 `ausgang_unklar`: Die
-        Mail kann angekommen sein, nicht mit anderem Text erneut senden. Läuft dieser Aufruf ab, wiederhole ihn wörtlich:
-        Derselbe Auftrag geht nie zweimal hinaus, du bekommst seinen Stand (`wiederholt: true` oder 409 `auftrag_offen`).
+        `automatische_mail`, `absender_nicht_bestaetigt` u. a.: Antwort nur über die Karte. 504 `ausgang_unklar` oder ein
+        verlorenes Ergebnis: Die Mail kann angekommen sein. Kläre zuerst den Ausgang: `mail_ohne_karte_regel` (Stand),
+        Ordner Gesendet, oder derselbe Aufruf wörtlich noch einmal. Eine Antwort (`antwort_auf`) geht wörtlich gleich nie
+        zweimal hinaus, du bekommst ihren Stand (`wiederholt: true` oder 409 `auftrag_offen`). Ein Anschreiben (`an`) nur
+        bis zum Ende des Mindestabstands (Vorgabe der Postfachregel, etwa 3 Tage). Danach sendet derselbe Aufruf wirklich
+        noch einmal: nur, wenn du bewusst nachfassen willst.
         Umgeh keine Absage.
         Geld, Verträge, verbindliche Zusagen und Presse gehören immer auf die Karte; das prüft niemand für dich.""")
     async def mail_ohne_karte(quelle: str, betreff: str, text: str, an: Optional[str] = None,

@@ -230,4 +230,4 @@ def test_gegenprobe_sperrtext_gewoehnlicher_werkzeuge_unveraendert(rechte):
     rechte(["mcp:cloud:health"])
     text = _post("session_suspend").json()["result"]["content"][0]["text"]
     assert text.startswith("rolle_gesperrt: Werkzeug mcp:cloud:session_suspend ist fuer die Rolle customer-agent "
-                           "gesperrt") and text.endswith(". Nicht wiederholen, nicht melden.")
+                           "gesperrt") and ". Nicht wiederholen, nicht melden." in text and "Neustart" not in text

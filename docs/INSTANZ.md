@@ -452,6 +452,27 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 - Zwei Mandanten mit demselben Schlüssel teilen sich eine Buchhaltung. Der Gateway warnt davor nicht.
 - Eine Änderung an `BUSINESS_API_KEYS` wirkt erst nach einem Neustart.
 
+### PDF holen und Buchungen korrigieren (#8154)
+
+- **Zweck:** Agenten einer Instanz erreichen die business-api nur über das Gateway. Damit können sie den Weg
+  „Entwurf prüfen“ mit PDF gehen und falsch eingeordnete Buchungen selbst berichtigen.
+- **Werkzeuge:**
+  - `business.documents_pdf` holt `GET /documents/{id}/pdf` mit dem Schlüssel des Mandanten und legt die Datei privat
+    im Storage ab, gebunden an den Agenten und seinen Besitzer. Zurück kommt nur die `storage_id`. Jeder Aufruf legt
+    eine neue Datei an. Nur für Agenten, sonst wäre die Datei an niemanden gebunden.
+  - `business.transactions_update`, `business.transactions_set_scope`, `business.documents_update_draft` (nur die
+    Notiz), `business.categories_create`, `business.categories_seed`. `business.transactions_list` kennt jetzt
+    `month`, `is_business` und `offset`.
+- **Bewusst nicht dabei:** Betrag einer Buchung und Bankverbindung eines einzelnen Belegs. Die Bankverbindung bestimmt,
+  wohin der Kunde zahlt, dafür gilt `tenant_update` mit seinem ausdrücklichen Recht.
+- **Konfiguration:** nichts Neues. Die Marken nennt der Text nicht mehr, sie stehen in der Markendatei der business-api.
+- **Reihenfolge:** Der Schutz für Zahlungen zu Belegen (409 `buchung_mit_beleg`, Feld `behalten`) und die Auswertungen
+  ohne Privates kommen aus der business-api mit #8154. Mit einer älteren business-api laufen die Werkzeuge auch, aber
+  ohne diesen Schutz.
+- **Prüfen:** `tests/test_business_werkzeuge_8154.py`. Am Kern: `documents_pdf` für einen eigenen Beleg, danach
+  `assets_download`, die Prüfsumme ist gleich.
+- **Rückweg:** `git revert` des Commits, dann `./devops release`. Abgelegte Dateien bleiben im Storage.
+
 ### Firmendaten des Mandanten (#5095)
 
 - **Zweck:** Eine Instanz mit eigener business-api pflegt ihre Firmendaten selbst: Firmenwortlaut, Anschrift,

@@ -11130,7 +11130,7 @@ async def comm_kanal_antworten(
     return await call_comm_api("POST", "/api/v1/kanal/antworten", json_body=json_body)
 
 
-_RFC_MESSAGE_ID = re.compile(r"<?([^\s<>@]+@[^\s<>@]+)>?")
+_RFC_MESSAGE_ID = re.compile(r"<([^\s<>@]+@[^\s<>@]+)>|([^\s<>@]+@[^\s<>@]+)")
 _GMAIL_MESSAGE_ID = re.compile(r"[0-9a-f]{10,32}")
 
 
@@ -11139,10 +11139,11 @@ def _mail_bezug(channel: str, antwort_auf: str) -> Dict[str, Any]:
     Versand, damit keine Mail ohne den gewollten Faden hinausgeht."""
     if channel != "email":
         raise ValueError("antwort_auf_nur_email: antwort_auf gilt nur für channel='email'")
-    wert = antwort_auf.strip()
+    # Steuerzeichen vor `strip` ablehnen, sonst ginge ein Zeilenumbruch am Rand unbemerkt durch.
+    wert = "" if any(ord(z) < 32 or ord(z) == 127 for z in antwort_auf) else antwort_auf.strip()
     rfc = _RFC_MESSAGE_ID.fullmatch(wert)
     if rfc:
-        msgid = f"<{rfc.group(1)}>"
+        msgid = f"<{rfc.group(1) or rfc.group(2)}>"
         return {"in_reply_to_message_id": msgid, "references": [msgid]}
     if _GMAIL_MESSAGE_ID.fullmatch(wert):
         return {"reply_to_gmail_message_id": wert, "inherit_cc": False}
@@ -11253,7 +11254,7 @@ async def comm_send_message(
         json_body["attachments"] = attachments
     if meldungsart:
         json_body["meldungsart"] = meldungsart
-    if antwort_auf:
+    if antwort_auf is not None:      # auch ein Leerstring ist ein gewollter, unlesbarer Bezug
         json_body.update(_mail_bezug(channel, antwort_auf))
     return await call_comm_api("POST", "/api/v1/send", json_body=json_body)
 

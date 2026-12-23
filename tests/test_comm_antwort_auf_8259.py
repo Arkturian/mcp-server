@@ -35,11 +35,34 @@ class AntwortAufTests(unittest.TestCase):
 
     def test_ungueltig_sendet_nicht(self):
         for kanal, wert in (("whatsapp", "<a@x.at>"), ("email", "irgendwas"), ("email", "<a@x.at>\r\nBcc: b@x.at"),
-                            ("email", "<a@x.at> <b@x.at>")):
+                            ("email", "<a@x.at> <b@x.at>"), ("email", ""), ("email", "   "), ("whatsapp", ""),
+                            ("email", "<a@x.at>\n"), ("email", "\r\n<a@x.at>"), ("email", "a@x.at\t"),
+                            ("email", "19b0c1d2e3f4a5b6\n"), ("email", "<a@x.at"), ("email", "a@x.at>"),
+                            ("email", "<<a@x.at>>"), ("email", "<>")):
             with patch.object(server, "call_comm_api", new=AsyncMock(return_value={})) as call:
                 with self.assertRaises(ValueError):
                     asyncio.run(server.comm_send_message(kanal, "k@x.at", "B", antwort_auf=wert))
                 call.assert_not_called()
+
+
+class RegistriertesWerkzeugTests(unittest.TestCase):
+    """Derselbe Weg wie ein Agent: über das registrierte Werkzeug, nicht über die Funktion."""
+
+    def test_leerer_oder_unlesbarer_bezug_sendet_nicht(self):
+        for wert in ("", "<a@x.at>\n", "<a@x.at"):
+            with patch.object(server, "call_comm_api", new=AsyncMock(return_value={})) as call:
+                with self.assertRaises(Exception) as f:
+                    asyncio.run(server.comm_mcp.call_tool("send_message", {
+                        "channel": "email", "to": "k@x.at", "body": "B", "antwort_auf": wert}))
+                self.assertIn("antwort_auf_ungueltig", str(f.exception))
+                call.assert_not_called()
+
+    def test_ohne_angabe_und_null_senden_ohne_bezug(self):
+        for extra in ({}, {"antwort_auf": None}):
+            with patch.object(server, "call_comm_api", new=AsyncMock(return_value={})) as call:
+                asyncio.run(server.comm_mcp.call_tool("send_message", {
+                    "channel": "email", "to": "k@x.at", "body": "B", **extra}))
+                self.assertFalse(FELDER & set(call.call_args.kwargs["json_body"]))
 
 
 if __name__ == "__main__":

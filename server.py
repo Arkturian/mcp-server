@@ -1978,8 +1978,8 @@ def _jpeg_masse(data: bytes) -> Optional[tuple]:
     return None
 
 
-async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id: str):
-    """Fuer kanal_anhang (#5428): Quelle ist der Link der content-api fuer `chat:<kanal_id>`.
+async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, ort: str):
+    """Fuer kanal_anhang (#5428) und kanal_text_bild (#8350): Quelle ist der Link der content-api, `ort` nennt die Herkunft.
 
     Kanal-Anhaenge sind an den Kanal gebunden, nicht an den Agenten: Metadaten unter /storage/objects
     bekommt er nicht (404). Geholt wird deshalb nur ueber die Signatur, als JPEG mit begrenzter Hoehe;
@@ -2017,7 +2017,7 @@ async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id
     data, ctype, name = geholt
     groesse = f"{masse[0]}×{masse[1]}"
     return [_McpImage(data=data, format=_bild_format(ctype)),
-            f"id {storage_id} · {name or ''} · {ctype} · geliefert {groesse} · Anhang im Kanal {kanal_id}"]
+            f"id {storage_id} · {name or ''} · {ctype} · geliefert {groesse} · {ort}"]
 
 
 @storage_mcp.tool(

@@ -1,5 +1,9 @@
 name: Build & Deploy
 
+# #5382 (Bezug #5376): Ausgeliefert wird ohne Docker-Action, ohne SSH-Schlüssel und ohne Secrets. agentos-deploy-hub am
+# Kern gibt nur Dienst und Commit an den Hub weiter. Dort holt agentos-deploy die Spitze von main selbst, baut das Release
+# und prüft `GET /` auf genau diesen Commit, danach die öffentliche Adresse wie ein Agent (#5168). Ist eines davon rot,
+# geht es zum vorigen Stand zurück und der Lauf bleibt rot (#5177). Ablauf: docs/INSTANZ.md und agentos-betrieb.
 on:
   push:
     branches:
@@ -11,185 +15,32 @@ on:
       - '**.md'
       - 'docs/**'
   workflow_dispatch:
-    inputs:
-      target:
-        description: Deployment target
-        type: choice
-        options: [arkturian]
-        default: arkturian
-        required: true
-      revision:
-        description: Expected full commit SHA (abort if the selected ref moved)
-        type: string
-        required: true
+
+concurrency:
+  group: deploy-mcp-server
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  # ─────────────────────────────────────────
-  # Production: arkturian — full MCP stack (CI runner: arkserver)
-  # ─────────────────────────────────────────
-  build-and-deploy:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'arkturian' || inputs.target == 'all'
+  build:
     runs-on: [self-hosted, linux, arkserver]
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Verify requested revision
-        env:
-          REQUESTED_REVISION: ${{ inputs.revision }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            test "$REQUESTED_REVISION" = "$GITHUB_SHA"
-          fi
-
-      # Self-hosted arkserver-Runner (Debian 12, Python 3.11 im System): kein
-      # setup-python (laedt fuer Debian nichts herunter) — Abhaengigkeiten in
-      # ein lokales venv, damit der Runner-Host sauber bleibt.
+      # Python 3.11 vom System des Runners. Die ganze Suite lief schon auf dev (dev.yml).
       - name: Build-Probe (venv + Compile)
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -q -r requirements.txt -c constraints.txt   # #5140: Fassungen wie am Kern
+          .venv/bin/pip install -q --only-binary :all: -r requirements.txt -c requirements.lock
           .venv/bin/python -m py_compile auth.py server.py
 
-      - name: Guard - private DEPLOY_HOST braucht self-hosted Runner
-        run: |
-          case "${{ secrets.DEPLOY_HOST }}" in
-            10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
-              if [ -z "${{ vars.RUNNER_LABEL }}" ]; then
-                echo "::error::DEPLOY_HOST ist privat (${{ secrets.DEPLOY_HOST }}), RUNNER_LABEL aber leer - SSH wuerde in einen NAT-Timeout laufen."
-                exit 1
-              fi ;;
-          esac
-
-      - name: Deploy to server
-        uses: appleboy/ssh-action@v1.0.3
-        env:
-          MCP_DEPLOY_SHA: ${{ github.sha }}
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          port: ${{ secrets.DEPLOY_PORT || 22 }}
-          envs: MCP_DEPLOY_SHA
-          script: |
-            set -e
-
-            DEPLOY_PATH="/var/www/mcp.arkturian.com"
-            REPO_URL="https://github.com/Arkturian/mcp-server.git"
-            SERVICE_NAME="mcp-server"
-
-            # Init git repo if needed (migrating from scp-based deploy)
-            if [ ! -d "$DEPLOY_PATH/.git" ]; then
-              echo "Initializing git repo in deploy path..."
-              cd "$DEPLOY_PATH"
-              git init
-              git remote add origin "$REPO_URL" || git remote set-url origin "$REPO_URL"
-            fi
-
-            cd "$DEPLOY_PATH"
-
-            # #5177: der Stand, auf den der Rueckweg zurueckgeht, wenn der neue rot ist (erster Deploy: leer).
-            vorher="$(git rev-parse --verify -q HEAD)" || vorher=""
-
-            # Deploy exactly the revision checked by this workflow.
-            test "${#MCP_DEPLOY_SHA}" -eq 40
-            case "$MCP_DEPLOY_SHA" in *[!0-9a-f]*) exit 1;; esac
-            git fetch origin "$MCP_DEPLOY_SHA"
-            git reset --hard "$MCP_DEPLOY_SHA"
-
-            # #5140 (Cloud-worker2 H1): zuerst .venv -- daraus startet mcp-server.service. Am Kern liegt daneben ein
-            # leerer Ordner venv/; bekaeme er je ein bin/activate, installierte der Deploy sonst am Dienst vorbei.
-            if [ -f ".venv/bin/activate" ]; then
-              source .venv/bin/activate
-            elif [ -f "venv/bin/activate" ]; then
-              source venv/bin/activate
-            else
-              echo "No virtualenv found, creating one..."
-              python3 -m venv venv
-              source venv/bin/activate
-            fi
-
-            # #5140: dieselben Fassungen, die die CI geprueft hat (constraints.txt). Ein Stand vor #5140 hat die
-            # Datei nicht; der Rueckweg dorthin installiert dann ohne -c (#5177).
-            installieren() {
-              echo "Installing dependencies..."
-              pip install --upgrade pip --quiet || return 1
-              if [ -f constraints.txt ]; then
-                pip install -r requirements.txt -c constraints.txt --quiet
-              else
-                pip install -r requirements.txt --quiet
-              fi
-            }
-
-            # Health with retry -- the service listens on 8004 (uvicorn server:app --port 8004); the old check
-            # probed 8080 and failed every deploy despite a healthy service (false-red 2026-07-23).
-            # #5168: danach dieselbe Anfrage wie ein Agent, ueber nginx und den oeffentlichen Namen. Health fragt
-            # localhost und sieht die Host-Pruefung von mcp >= 1.24 nicht (05.12.2026: 421 fuer jeden Aufruf bei
-            # Health 200, am Hub fehlte MCP_ALLOWED_HOSTS).
-            pruefen() {
-              echo "Running health check..."
-              for i in 1 2 3 4 5 6 7 8 9 10; do
-                if curl -sf http://localhost:8004/health > /dev/null; then
-                  echo "Health check passed (attempt $i)!"
-                  if [ -f "$DEPLOY_PATH/scripts/oeffentlich_pruefen.sh" ]; then
-                    bash "$DEPLOY_PATH/scripts/oeffentlich_pruefen.sh" "https://mcp.arkturian.com/cloud/"
-                    return
-                  fi
-                  echo "::warning::Stand ohne scripts/oeffentlich_pruefen.sh (vor #5168): nur Health geprueft"
-                  return 0
-                fi
-                sleep 3
-              done
-              echo "Health check failed after 10 attempts"
-              return 1
-            }
-
-            # #5177 (Cloud-worker2 S1 zu #5168): der Hub bleibt nicht auf dem kaputten Stand. Derselbe Rueckweg, der am
-            # 05.12.2026 von Hand gefahren wurde (17:13:57Z, im Probe-Paar 22:34:24Z). Endet immer: Exit 1, wenn der
-            # Hub wieder laeuft (der Lauf bleibt rot), Exit 2, wenn ein Schritt des Rueckwegs scheitert.
-            rueckweg() {
-              if [ -z "$vorher" ]; then
-                echo "::error::$1, kein frueherer Stand fuer den Rueckweg"
-                exit 1
-              fi
-              echo "::error::$1, Rueckweg auf $vorher"
-              git reset --hard "$vorher" || {
-                echo "::error::RUECKWEG ROT: git reset auf $vorher gescheitert, Hub von Hand pruefen"; exit 2; }
-              installieren || {
-                echo "::error::RUECKWEG ROT: Installation von $vorher gescheitert, Hub von Hand pruefen"; exit 2; }
-              sudo systemctl restart $SERVICE_NAME || {
-                echo "::error::RUECKWEG ROT: Neustart auf $vorher gescheitert, Hub von Hand pruefen"; exit 2; }
-              if pruefen; then
-                echo "::error::$1; Hub laeuft wieder auf $vorher (Health und oeffentliche Probe gruen)"
-                exit 1
-              fi
-              sudo systemctl status $SERVICE_NAME --no-pager -l || true
-              echo "::error::RUECKWEG ROT: auch $vorher ist rot, Hub von Hand pruefen"
-              exit 2
-            }
-
-            # Cloud-worker2 S1 zu #5177: auch eine gescheiterte Installation oder ein gescheiterter Neustart des neuen
-            # Stands faehrt zurueck. Sonst laege der neue Stand mit halben Abhaengigkeiten auf der Platte, und der
-            # naechste Neustart startete ihn.
-            installieren || rueckweg "Installation von $MCP_DEPLOY_SHA gescheitert"
-            echo "Restarting $SERVICE_NAME service..."
-            sudo systemctl restart $SERVICE_NAME || rueckweg "Neustart auf $MCP_DEPLOY_SHA gescheitert"
-
-            if ! pruefen; then
-              sudo systemctl status $SERVICE_NAME --no-pager -l || true
-              rueckweg "Neuer Stand $MCP_DEPLOY_SHA rot"
-            fi
-
-            echo "Deployment completed!"
-
-      - name: Notify on success
-        if: success()
-        run: echo "Deployment successful for commit ${{ github.sha }}"
-
-      - name: Notify on failure
-        if: failure()
-        run: echo "Deployment failed for commit ${{ github.sha }}"
-
-  # pdrei ist abgemeldet (28.10.2026), seine IP ist fremd vergeben (#2595):
-  # kein Deploy dorthin. P3 bekommt das Gateway ueber tenant-update.
+  deploy:
+    needs: build
+    # Kein Checkout: Aus dem Runner-Baum geht nichts in den Dienst.
+    # pdrei ist abgebaut (#2595), Kundeninstanzen bekommen das Gateway ueber den Kundenlauf.
+    runs-on: [self-hosted, linux, arkserver]
+    steps:
+      - name: Ausliefern auf dem Hub
+        run: sudo -n /usr/local/sbin/agentos-deploy-hub mcp-server "$GITHUB_SHA"

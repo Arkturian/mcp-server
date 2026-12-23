@@ -34,6 +34,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 import aufgaben_uebergang
+import laufstand
 from agent_identity_header import set_agent_name
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -16515,13 +16516,14 @@ async def shutdown() -> None:
 async def root_route() -> Dict[str, Any]:
     """Oeffentlich nur Name, Fassung und die eingehaengten Server (#2893): die
     volle Beschreibung mit internen Upstream-Adressen und Werkzeuglisten bleibt
-    in root() fuer den internen Gebrauch.
+    in root() fuer den internen Gebrauch. `commit` ist der Stand dieses Prozesses (laufstand, #5382): Daran erkennt der
+    Deploy einen gelungenen Start. /health taugt dafuer nicht, es wird 207, sobald ein anderer Dienst klemmt.
 
     Aus dieser Liste baut jeder Knoten den Katalog seiner Agenten (cloud-api mcp_katalog, #3714). `assistent` nimmt nie
     einen Agenten an (auth.assistent_trennung, #7512) und fehlt deshalb hier (#7567): Agenten mit Platzhalterrecht
     bekamen ihn sonst in ihre Liste, und jeder Start gab 403."""
     import auth as _auth
-    return {"name": "arkturian-mcp", "version": "3.0.0",
+    return {"name": "arkturian-mcp", "version": "3.0.0", "commit": laufstand.COMMIT,
             "servers": sorted(_ALLE_GEMOUNTETEN - {_auth.ASSISTENT_SERVER})}
 
 

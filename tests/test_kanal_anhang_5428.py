@@ -26,6 +26,7 @@ from kanal_tools import register_kanal_tools  # noqa: E402
 
 K = "01M8VJ36F4A6Y3Y441EDX0ZWF4"
 SID = 139310
+ORT = f"Anhang im Kanal {K}"
 JPEG = b"\xff\xd8\xff\xe0" + b"y" * 64
 
 
@@ -68,7 +69,7 @@ class KanalAnhangWerkzeug(unittest.IsolatedAsyncioTestCase):
         await self.rufe({"kanal_id": K, "storage_id": SID, "max_px": 1200})
         self.assertEqual(self.calls, [("POST", f"/api/v1/kanaele/{K}/anhaenge/links",
                                        {"json_body": {"storage_ids": [SID]}})])
-        self.assertEqual(self.gesehen, [(SID, _link(), 1200, K)])
+        self.assertEqual(self.gesehen, [(SID, _link(), 1200, ORT)])
 
     async def test_beschreibung_nennt_mitgliedschaft_und_daten(self):
         tool = {t.name: t for t in await self.mcp.list_tools()}["kanal_anhang"]
@@ -152,7 +153,7 @@ def test_bild_ohne_metadaten_nur_ueber_signatur(monkeypatch):
     """CloudV2 21512/21813: Der Bildweg las /storage/objects mit dem Agentenausweis und bekam 404."""
     hoch = _jpeg(722, 1568)
     server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[(200, "image/jpeg", hoch)])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(host="fremd.example"), 1568, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(host="fremd.example"), 1568, ORT))
     assert isinstance(r[0], Image) and r[0].data == hoch
     assert "722×1568" in r[1] and f"Anhang im Kanal {K}" in r[1]
     assert json_aufrufe == [], "keine Metadaten mit dem Agentenausweis"
@@ -169,7 +170,7 @@ def test_bild_ohne_metadaten_nur_ueber_signatur(monkeypatch):
 def test_breites_bild_zweiter_abruf_mit_breite(monkeypatch):
     server, geholt, _ = _storage(monkeypatch, antworten=[(200, "image/jpeg", _jpeg(2509, 1568)),
                                                          (200, "image/jpeg", _jpeg(1200, 750))])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, ORT))
     assert "1200×750" in r[1]
     assert len(geholt) == 2
     q1, q2 = dict(geholt[0].url.params), dict(geholt[1].url.params)
@@ -181,7 +182,7 @@ def test_hochkant_videobild_proportional_ueber_breite(monkeypatch):
     """ReviewCodex 116fc7c9: Fuer Videobilder uebergeht Storage `height`; beide Kanten werden geprueft."""
     server, geholt, _ = _storage(monkeypatch, antworten=[(200, "image/jpeg", _jpeg(1080, 1920)),
                                                          (200, "image/jpeg", _jpeg(675, 1200))])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, ORT))
     assert "675×1200" in r[1]
     q2 = dict(geholt[1].url.params)
     assert q2["width"] == "675" and "height" not in q2 and q2["sig"] == "abc"
@@ -190,7 +191,7 @@ def test_hochkant_videobild_proportional_ueber_breite(monkeypatch):
 def test_bleibt_zu_gross_kein_bild(monkeypatch):
     server, geholt, _ = _storage(monkeypatch, antworten=[(200, "image/jpeg", _jpeg(1080, 1920)),
                                                          (200, "image/jpeg", _jpeg(1080, 1920))])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, ORT))
     assert r["error"] == "too_large" and len(geholt) == 2
 
 
@@ -204,20 +205,20 @@ def test_unbestimmte_masse_kein_bild(monkeypatch, erste, zweite):
     """ReviewCodex 3cf413cb: nur positive, bestimmbare Masse; sonst Vorschaufehler statt Bild."""
     antworten = [(200, "image/jpeg", erste)] + ([(200, "image/jpeg", zweite)] if zweite is not None else [])
     server, geholt, _ = _storage(monkeypatch, antworten=antworten)
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1200, ORT))
     assert isinstance(r, dict) and r["error"] == "image_size_unknown"
     assert len(geholt) == len(antworten)
 
 
 def test_verschluesselt_laut_storage_keine_variante(monkeypatch):
     server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[(409, "application/json", b"{}")])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, ORT))
     assert r["error"] == "storage_409" and len(geholt) == 1 and not json_aufrufe
 
 
 def test_link_fuer_anderes_objekt_abgelehnt(monkeypatch):
     server, geholt, json_aufrufe = _storage(monkeypatch, antworten=[])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(sid=7), 1568, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(sid=7), 1568, ORT))
     assert r["error"] == "unexpected_media_url" and not geholt and not json_aufrufe
 
 
@@ -226,7 +227,7 @@ def test_link_fuer_anderes_objekt_abgelehnt(monkeypatch):
                                           ("application/pdf", "pdf_preview_unavailable")])
 def test_kein_bild_geliefert(monkeypatch, ctype, fehler):
     server, geholt, _ = _storage(monkeypatch, antworten=[(200, ctype, b"x" * 64)])
-    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, K))
+    r = asyncio.run(server._kanal_anhang_ansehen(SID, _link(), 1568, ORT))
     assert r["error"] == fehler and r["mime_type"] == ctype and len(geholt) == 1
 
 

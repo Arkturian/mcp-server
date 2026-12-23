@@ -23,7 +23,7 @@ N = "01JCHAT0000000000000000001"
 NAMEN = {"kanal_liste", "kanal_lesen", "kanal_posten", "thread_antworten", "faden_lesen", "reaktion_setzen",
          "kanal_suchen", "erwaehnungen", "kanal_stufe", "kanal_kontext", "akte_abschnitt_anlegen",
          "nachricht_loeschen", "kanal_anlegen", "kanal_mitglieder", "kanal_text_anlegen", "kanal_texte",
-         "kanal_benennen", "besprechung_frage", "besprechung_antworten", "besprechung_nachlesen"}
+         "kanal_benennen", "besprechung_frage", "besprechung_antworten", "besprechung_nachlesen", "besprechung_stand"}
 
 
 def _ergebnis(antwort):
@@ -183,6 +183,21 @@ class KanalWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         text = tools["kanal_benennen"].description
         for teil in ("höchstens drei Wörter", "name_vom_menschen", "nur_agent_des_gespraechs", "kein Satz"):
             self.assertIn(teil, text)
+
+    async def test_zuhoerer_liest_und_schreibt_mit_hinweis_8278(self):
+        H = "01JHINWEIS0000000000000001"
+        await self.rufe("besprechung_stand", {"hinweis_id": H})
+        await self.rufe("besprechung_stand", {"hinweis_id": "x/../../posts/1"})
+        await self.rufe("kanal_posten", {"kanal_id": K, "text": "Die Druckerei schließt um 16 Uhr.", "hinweis_id": f" {H} "})
+        await self.rufe("kanal_posten", {"kanal_id": K, "text": "Ohne Hinweis."})
+        self.assertEqual(self.calls[0][:2], ("GET", f"/api/v1/chat/hinweise/{H}"))
+        self.assertEqual(self.calls[1][1], "/api/v1/chat/hinweise/x%2F..%2F..%2Fposts%2F1")
+        self.assertEqual(self.calls[2][2]["json_body"], {"text": "Die Druckerei schließt um 16 Uhr.", "hinweis_id": H})
+        self.assertEqual(self.calls[3][2]["json_body"], {"text": "Ohne Hinweis."})
+        text = {t.name: t.description for t in await self.mcp.list_tools()}
+        for teil in ("kein Auftrag", "schreib nichts", "genau eine", "hinweis_verbraucht"):
+            self.assertIn(teil, text["besprechung_stand"])
+        self.assertIn("besprechung_stand", text["kanal_posten"])
 
     async def test_besprechung_werkzeuge_7283(self):
         F = "01JFRAGE000000000000000001"

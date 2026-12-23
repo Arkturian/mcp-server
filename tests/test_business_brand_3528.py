@@ -42,11 +42,11 @@ def test_brand_wird_durchgereicht_und_sonst_weggelassen(anfragen, name, args):
     _rufe(name, args)
     mit, ohne = (a["json_body"] for a in anfragen)
     assert mit["brand"] == "arkturian"
-    assert "brand" not in ohne  # ohne Angabe entscheidet business-api (Spread Your Wings)
+    assert "brand" not in ohne  # ohne Angabe entscheidet business-api
 
 
 def test_brand_steht_im_schema():
     ws = {t.name: t for t in asyncio.run(server.business_mcp.list_tools())}
     for n in ("create_angebot", "create_invoice", "create_honorarnote"):
         assert "brand" in ws[n].inputSchema["properties"], n
-        assert "arkturian" in ws[n].description
+        assert "brand: key of a brand set up on this instance" in ws[n].description  # Namen: business-api (#8154)

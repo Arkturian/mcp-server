@@ -778,9 +778,10 @@ async def call_storage_upload(
     form_fields: Optional[Dict[str, str]] = None,
     share_scopes: Optional[List[str]] = None,
     nur_aufrufer: bool = False,
+    vertraulich: bool = False,
 ) -> Any:
-    """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
-    steht weder Name noch Antworttext im Log.
+    """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234) und
+    `vertraulich` (#8154) steht weder Name noch Antworttext im Log, nur Status oder Fehlerklasse.
 
     `nur_aufrufer` (#7784): bindet die Datei nur an den aufrufenden Agenten, nicht auch
     an seinen Besitzer (#6052). Sonst koennten andere Agenten desselben Besitzers sie
@@ -808,13 +809,14 @@ async def call_storage_upload(
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as exc:
-            if verschl:
-                logger.error("Upload error (verschluesselt): HTTP %s", exc.response.status_code)
+            if verschl or vertraulich:
+                logger.error("Upload error (%s): HTTP %s", "verschluesselt" if verschl else "vertraulich",
+                             exc.response.status_code)
             else:
                 logger.error("Upload error: %s", exc.response.text)
             raise
         except httpx.HTTPError as exc:
-            logger.error("Upload request failed: %s", type(exc).__name__ if verschl else exc)
+            logger.error("Upload request failed: %s", type(exc).__name__ if verschl or vertraulich else exc)
             raise
 
 
@@ -1453,6 +1455,64 @@ def _business_schluessel() -> str:
             f"'{mandant or '-'}' ist keine Buchhaltung eingerichtet."
         )
     return schluessel
+
+
+async def business_pdf_to_storage(doc_id: int) -> Dict[str, Any]:
+    """PDF eines Belegs holen und privat im Storage ablegen (#8154).
+
+    Der Schluessel des Mandanten entscheidet, welche Belege sichtbar sind (#5046). Zurueck kommen Nummer,
+    Dateiname, Groesse, Pruefsumme und an wen der Storage die Datei wirklich gebunden hat, nie der Inhalt.
+    Den Besitzer bindet er nur, wenn die auth-api ihn nennt (#6052); ohne ihn bleibt die Datei beim Agenten.
+    Fehler nennen nur Status oder Fehlerklasse: Adresse und Antworttext koennen Daten des Belegs tragen.
+    Vorbild: tree_file_to_storage (#7784).
+    """
+    endpunkt = f"/api/v1/documents/{int(doc_id)}/pdf"
+    schluessel = _business_schluessel()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            antwort = await client.get(f"{BUSINESS_API_BASE}{endpunkt}", headers={"X-API-Key": schluessel})
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"documents_pdf: business-api nicht erreichbar ({type(exc).__name__})") from None
+    if antwort.status_code != 200:
+        raise RuntimeError(f"documents_pdf: {_business_pdf_grund(antwort)}")
+    if not antwort.content.startswith(b"%PDF"):
+        raise RuntimeError("documents_pdf: kein PDF in der Antwort der business-api")
+    disposition = antwort.headers.get("content-disposition", "")
+    dateiname = disposition.split("filename=", 1)[1].strip('"; ') if "filename=" in disposition else ""
+    dateiname = dateiname or f"beleg-{int(doc_id)}.pdf"
+    try:
+        objekt = await call_storage_upload(antwort.content, dateiname, vertraulich=True, form_fields={
+            "ai_mode": "none", "is_public": "false", "private": "true", "reuse_existing": "false",
+            "context": f"business beleg {int(doc_id)}"})
+    except httpx.HTTPStatusError as exc:
+        raise RuntimeError(f"documents_pdf: Ablage im Storage gescheitert (HTTP {exc.response.status_code})") from None
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"documents_pdf: Storage nicht erreichbar ({type(exc).__name__})") from None
+    bindungen = str(objekt.get("grant_scope") or "").split(",")
+    if _storage_grant_scope() not in bindungen:
+        raise RuntimeError(f"documents_pdf: storage_bindung_fehlt, Datei {objekt.get('id')} ist abgelegt, "
+                           "aber nicht an dich gebunden")
+    besitzer = any(b.startswith("cloud-user:") for b in bindungen)
+    return {"storage_id": objekt["id"], "dateiname": dateiname, "groesse_bytes": len(antwort.content),
+            "sha256": hashlib.sha256(antwort.content).hexdigest(),
+            "gebunden_an": ["agent", "besitzer"] if besitzer else ["agent"],
+            "hinweis": "Private Datei. Lesen mit assets_download, an einen Mail-Entwurf haengen mit "
+                       "media_add(post_id, storage_id, role=\"attachment\")."
+                       + ("" if besitzer else " Dein Besitzer sieht sie nicht von selbst.")}
+
+
+def _business_pdf_grund(antwort: httpx.Response) -> str:
+    """Fester Text zu einer Absage der business-api. Ihr eigener Text geht nie weiter."""
+    try:
+        detail = antwort.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    fehler = detail.get("error") if isinstance(detail, dict) else detail
+    if antwort.status_code == 404 and fehler in ("pdf_fehlt", "PDF not generated yet"):
+        return "pdf_fehlt (404), zuerst documents_regenerate_pdf aufrufen"
+    if antwort.status_code == 404 and fehler == "Document not found":
+        return "beleg_nicht_gefunden (404)"
+    return f"business-api antwortet mit HTTP {antwort.status_code}"
 
 
 def _business_agent_token_header() -> Dict[str, str]:
@@ -9652,9 +9712,8 @@ async def business_guide() -> str:
     return """# Business API — AI Quick Reference
 
 ## Overview
-Multi-tenant business management for Alex Popovic (Arkturian).
-Handles Honorarnoten (fee notes), Rechnungen (invoices), clients, transactions, and EUeR.
-Austrian tax rules apply (Kleinunternehmerregelung, 0% VAT default).
+Bookkeeping of your own company: Honorarnoten (fee notes), Rechnungen (invoices), Angebote,
+clients, transactions and EUeR. tenant_get() shows whose books these are and which VAT rate applies.
 
 ## Key Workflows
 
@@ -9689,9 +9748,22 @@ Austrian tax rules apply (Kleinunternehmerregelung, 0% VAT default).
 transactions_create(tx_type="expense", amount=X, category="...", description="...")
 ```
 
-### 4. Financial Overview
+### 3b. Correct a transaction (e.g. after a bank import)
 ```
-dashboard_summary()                      → YTD/MTD income, expenses, profit
+transactions_list(year=2026, month=11, is_business=True, limit=100, offset=0)   → find the id
+transactions_update(tx_id, category="Software / Lizenzen", is_business=True)
+transactions_set_scope(is_business=False, category="Lebensmittel")              → many rows at once
+```
+Amounts cannot be changed. The payment of a document cannot be deleted (409 buchung_mit_beleg).
+
+### 3c. Get the PDF of a document
+```
+documents_pdf(doc_id)                    → {storage_id, dateiname, gebunden_an}, a private file
+```
+
+### 4. Financial Overview (business only, private rows are left out)
+```
+dashboard_summary()                      → YTD/MTD income, expenses, profit; invoiced and open amounts
 dashboard_cashflow(year=2026)            → monthly breakdown
 ```
 
@@ -9735,6 +9807,7 @@ Activity view are not visible until they clear (1-3 business days).
 ### Categories
 - Used for transaction categorization
 - cat_type: "income" or "expense"
+- Empty list on a new instance? categories_seed() adds the usual ones, categories_create() a single one
 
 ## Important Defaults
 - VAT rate: the tenant's own (Kleinunternehmer → 0 %, VAT exempt). Pass vat_rate only to override it.
@@ -9750,8 +9823,8 @@ cancelled                              creates income transaction
 ```
 External recipients from the operator's own mailboxes (#3983): agents may not use
 documents_send there, Comm answers 403 entwurf_noetig. The document goes out as an e-mail draft
-instead: documents_regenerate_pdf, upload the PDF privately, a restricted post with
-draft_reviewer, media_add(role="attachment"), send_draft_for_review, and after the human's
+instead: documents_pdf(doc_id), a restricted post with draft_reviewer,
+media_add(post_id, storage_id, role="attachment"), send_draft_for_review, and after the human's
 click send_email_from_draft. Then book it with
 documents_mark_sent(doc_id, channel="email", comm_message_id=<id from send_email_from_draft>).
 Sent another way (WhatsApp/Telegram via Comm, in person, by post)? Record it with
@@ -9848,7 +9921,10 @@ async def business_tenant_update(
 
 @business_mcp.tool(
     name="dashboard_summary",
-    description="Get dashboard summary: income/expense YTD and MTD, profit, open documents.",
+    description=(
+        "Get dashboard summary: income/expense YTD and MTD, profit (business transactions only), invoiced "
+        "and open amounts (invoices and Honorarnoten incl. drafts, no Angebote)."
+    ),
 )
 async def business_dashboard_summary() -> Dict[str, Any]:
     return await call_business_api("GET", "/api/v1/dashboard/summary")
@@ -9856,7 +9932,7 @@ async def business_dashboard_summary() -> Dict[str, Any]:
 
 @business_mcp.tool(
     name="dashboard_cashflow",
-    description="Get monthly cashflow data (income, expense, profit per month) for a given year.",
+    description="Get monthly cashflow (income, expense, profit per month) for a year, business transactions only.",
 )
 async def business_dashboard_cashflow(year: Optional[int] = None) -> List[Dict[str, Any]]:
     params = _clean_params(year=year)
@@ -10021,6 +10097,10 @@ async def business_clients_set_followup(
 
 # --- Documents ---
 
+# Marken stehen in der Markendatei der Instanz, nicht im Gateway (#4323, #8154).
+_MARKE_TEXT = ("brand: key of a brand set up on this instance, empty = its default brand. "
+               "An unknown key is rejected with 422 and the list of allowed keys.")
+
 
 @business_mcp.tool(
     name="documents_list",
@@ -10045,6 +10125,32 @@ async def business_documents_get(doc_id: int) -> Dict[str, Any]:
     return await call_business_api("GET", f"/api/v1/documents/{doc_id}")
 
 
+@business_mcp.tool(
+    name="documents_pdf",
+    description=(
+        "Get the PDF of a document as a private file in the storage: returns {storage_id, dateiname, "
+        "groesse_bytes, sha256, gebunden_an}, never the content. gebunden_an says who can read the file: you, "
+        "and your owner if he is known. Read it with assets_download, attach it to an e-mail draft with media_add(post_id, storage_id, "
+        "role='attachment'). Every call makes a new file. pdf_fehlt: run documents_regenerate_pdf first."
+    ),
+)
+async def business_documents_pdf(doc_id: int) -> Dict[str, Any]:
+    _require_agent("documents_pdf")
+    return await business_pdf_to_storage(doc_id)
+
+
+@business_mcp.tool(
+    name="documents_update_draft",
+    description=(
+        "Change the notes printed on a DRAFT and regenerate its PDF. Sent or paid documents never change "
+        "(409 not_a_draft). An empty text removes the notes. Bank data of a single document is not "
+        "offered here, because it decides where the customer pays."
+    ),
+)
+async def business_documents_update_draft(doc_id: int, notes: str) -> Dict[str, Any]:
+    return await call_business_api("PATCH", f"/api/v1/documents/{int(doc_id)}", json_body={"notes": notes})
+
+
 def _ust_wenn_gesetzt(body: Dict[str, Any], vat_rate: Optional[float]) -> None:
     """USt-Satz nur mitschicken, wenn der Aufrufer ihn ausdruecklich setzt (#3197).
 
@@ -10062,7 +10168,7 @@ def _ust_wenn_gesetzt(body: Dict[str, Any], vat_rate: Optional[float]) -> None:
         "Create a new Honorarnote. Required: client_id, hours, rate, description. vat_rate: leave empty "
         "to use the tenant default (Kleinunternehmer → 0 %), set it only to override. Auto-generates PDF. "
         "Returns document with items."
-        " brand: arkturian (AgentOS, Arkturian-Logo) or spreadyourwings (Werbeagentur, Vogel); empty = Spread Your Wings (#3528)."
+        " " + _MARKE_TEXT
     ),
 )
 async def business_create_honorarnote(
@@ -10099,7 +10205,7 @@ async def business_create_honorarnote(
         "Create a new invoice with line items. Required: client_id, items (list of {description, quantity, "
         "unit_price}). vat_rate: leave empty to use the tenant default (Kleinunternehmer → 0 %), set it only "
         "to override. Auto-generates PDF."
-        " brand: arkturian (AgentOS, Arkturian-Logo) or spreadyourwings (Werbeagentur, Vogel); empty = Spread Your Wings (#3528)."
+        " " + _MARKE_TEXT
     ),
 )
 async def business_create_invoice(
@@ -10139,7 +10245,7 @@ async def business_create_invoice(
         "+ valid_days. vat_rate: leave empty to use the tenant default (Kleinunternehmer → 0 %). "
         "Optional content_post_id links a Content post. Auto-generates PDF. Lifecycle: "
         "angebot_accept / angebot_decline, then angebot_convert to an invoice or Honorarnote."
-        " brand: arkturian (AgentOS, Arkturian-Logo) or spreadyourwings (Werbeagentur, Vogel); empty = Spread Your Wings (#3528)."
+        " " + _MARKE_TEXT
     ),
 )
 async def business_create_angebot(
@@ -10288,15 +10394,25 @@ async def business_documents_cancel(doc_id: int) -> Dict[str, Any]:
 
 @business_mcp.tool(
     name="transactions_list",
-    description="List transactions. Filter by tx_type (income/expense), year, category. Returns date, amount, category, description.",
+    description=(
+        "List transactions, newest first. Filter by tx_type (income/expense), year, month (1-12, only "
+        "together with year), category (part of the name), is_business (true = business, false = private, "
+        "empty = both). limit up to 500, next page with offset."
+    ),
 )
 async def business_transactions_list(
     tx_type: Optional[str] = None,
     year: Optional[int] = None,
     category: Optional[str] = None,
     limit: int = 100,
+    month: Optional[int] = None,
+    is_business: Optional[bool] = None,
+    offset: int = 0,
 ) -> List[Dict[str, Any]]:
-    params = _clean_params(tx_type=tx_type, year=year, category=category, limit=limit)
+    if month is not None and year is None:
+        raise ValueError("transactions_list: month geht nur zusammen mit year")
+    params = _clean_params(tx_type=tx_type, year=year, month=month, category=category,
+                           is_business=is_business, limit=limit, offset=offset)
     return await call_business_api("GET", "/api/v1/transactions", params=params)
 
 
@@ -10323,14 +10439,80 @@ async def business_transactions_create(
 
 @business_mcp.tool(
     name="transactions_delete",
-    description="Delete a transaction by ID. Only works for transactions not linked to documents.",
+    description=(
+        "Delete a transaction by ID. The payment of a document is refused (409 buchung_mit_beleg), otherwise "
+        "the document would stay paid with no income behind it. Wrong category or scope? Use transactions_update."
+    ),
 )
 async def business_transactions_delete(tx_id: int) -> Dict[str, str]:
     await call_business_api("DELETE", f"/api/v1/transactions/{tx_id}")
     return {"status": "deleted", "id": str(tx_id)}
 
 
+@business_mcp.tool(
+    name="transactions_update",
+    description=(
+        "Correct a transaction, e.g. after a bank import. Pass only the fields to change: category (a name "
+        "from categories_list), is_business (true = business, false = private), description, tx_date "
+        "(YYYY-MM-DD), vat_rate, receipt_url. The amount cannot be changed here: for a bank row the bank is "
+        "the proof, a wrong manual entry is deleted and created again."
+    ),
+)
+async def business_transactions_update(
+    tx_id: int,
+    category: Optional[str] = None,
+    is_business: Optional[bool] = None,
+    description: Optional[str] = None,
+    tx_date: Optional[str] = None,
+    vat_rate: Optional[float] = None,
+    receipt_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    body = _clean_params(category=category, is_business=is_business, description=description,
+                         tx_date=tx_date, vat_rate=vat_rate, receipt_url=receipt_url)
+    if not body:
+        raise ValueError("transactions_update: kein Feld angegeben")
+    return await call_business_api("PATCH", f"/api/v1/transactions/{int(tx_id)}", json_body=body)
+
+
+@business_mcp.tool(
+    name="transactions_set_scope",
+    description=(
+        "Mark MANY transactions as business (true) or private (false) at once: all rows of a category (exact "
+        "name) and/or of an import batch. At least one filter is required, both together narrow it down. "
+        "A category without batch reaches every year. The old values are not kept: if the rows are mixed, note "
+        "id and is_business from transactions_list first, that is the only way back. Mind that its category "
+        "filter also matches part of a name, this one does not. Returns {updated}."
+    ),
+)
+async def business_transactions_set_scope(
+    is_business: bool,
+    category: Optional[str] = None,
+    import_batch_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    if not category and not import_batch_id:
+        raise ValueError("transactions_set_scope: category oder import_batch_id angeben")
+    params = _clean_params(is_business=is_business, category=category or None,
+                           import_batch_id=import_batch_id or None)
+    return await call_business_api("POST", "/api/v1/transactions/bulk-set-scope", params=params)
+
+
 # --- Categories ---
+
+
+@business_mcp.tool(
+    name="categories_create",
+    description="Create a transaction category. cat_type: income or expense. Check categories_list first.",
+)
+async def business_categories_create(name: str, cat_type: Literal["income", "expense"]) -> Dict[str, Any]:
+    return await call_business_api("POST", "/api/v1/categories", json_body={"name": name, "cat_type": cat_type})
+
+
+@business_mcp.tool(
+    name="categories_seed",
+    description="Add the usual default categories that are still missing, e.g. on a new instance. Returns {seeded}.",
+)
+async def business_categories_seed() -> Dict[str, Any]:
+    return await call_business_api("POST", "/api/v1/categories/seed")
 
 
 @business_mcp.tool(
@@ -10405,8 +10587,8 @@ async def business_transactions_import_batches(
 @business_mcp.tool(
     name="transactions_import_delete_batch",
     description=(
-        "Roll back a bank import: delete all transactions belonging to a specific "
-        "batch_id. Returns the count of deleted rows."
+        "Roll back a bank import: delete the transactions of a specific batch_id. Returns "
+        "{deleted, behalten}: behalten lists the ids that stay because they are the payment of a document."
     ),
 )
 async def business_transactions_import_delete_batch(
@@ -10529,7 +10711,7 @@ async def business_paypal_balance() -> Dict[str, Any]:
         "next_fire_at. Supports recurrence (none/daily/weekly/monthly/yearly). "
         "For MONTHLY use recurrence_day (1-28) to pin to a specific day-of-month. "
         "reminder_type: subscription_renewal | payment_due | tax_deadline | followup | generic. "
-        "channel: telegram | email | both. recipient: Telegram contact name (e.g. 'alex') or email. "
+        "channel: telegram | email | both. recipient: name of a Telegram contact or an email. "
         "ALWAYS send next_fire_at with a UTC offset, e.g. '2026-08-25T16:00:00+02:00'. "
         "It is stored as naive UTC and fired against utcnow(), so a value WITHOUT an "
         "offset is read as UTC: '2026-08-25T16:00:00' fires at 18:00 Vienna time, "

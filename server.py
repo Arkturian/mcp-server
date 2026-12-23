@@ -11130,6 +11130,26 @@ async def comm_kanal_antworten(
     return await call_comm_api("POST", "/api/v1/kanal/antworten", json_body=json_body)
 
 
+_RFC_MESSAGE_ID = re.compile(r"<([^\s<>@]+@[^\s<>@]+)>|([^\s<>@]+@[^\s<>@]+)")
+_GMAIL_MESSAGE_ID = re.compile(r"[0-9a-f]{10,32}")
+
+
+def _mail_bezug(channel: str, antwort_auf: str) -> Dict[str, Any]:
+    """#8259: Bezug auf die Ursprungsmail als Felder von `POST /api/v1/send`. Ein unlesbarer Bezug ist ein Fehler vor dem
+    Versand, damit keine Mail ohne den gewollten Faden hinausgeht."""
+    if channel != "email":
+        raise ValueError("antwort_auf_nur_email: antwort_auf gilt nur für channel='email'")
+    # Steuerzeichen vor `strip` ablehnen, sonst ginge ein Zeilenumbruch am Rand unbemerkt durch.
+    wert = "" if any(ord(z) < 32 or ord(z) == 127 for z in antwort_auf) else antwort_auf.strip()
+    rfc = _RFC_MESSAGE_ID.fullmatch(wert)
+    if rfc:
+        msgid = f"<{rfc.group(1) or rfc.group(2)}>"
+        return {"in_reply_to_message_id": msgid, "references": [msgid]}
+    if _GMAIL_MESSAGE_ID.fullmatch(wert):
+        return {"reply_to_gmail_message_id": wert, "inherit_cc": False}
+    raise ValueError("antwort_auf_ungueltig: Message-ID der Ursprungsmail (<…@…>) oder ihre Gmail-Message-ID angeben")
+
+
 @comm_mcp.tool(
     name="send_message",
     description="""Send a message via any channel (unified endpoint).
@@ -11190,6 +11210,11 @@ async def comm_kanal_antworten(
             comm-api ab (403 kundenmeldung_freigabe_noetig), über WhatsApp, Telegram
             und Discord ohne Ausnahme; nur eine vom Betreiber freigegebene
             Entwurfskarte (E-Mail) öffnet sie (Projekt 36, I5).
+        antwort_auf: Nur email: Message-ID der Mail, auf die du antwortest
+            (`<…@…>`, bei Kundenanfragen die `nachricht_id` aus dem Auftrag)
+            oder ihre Gmail-Message-ID (nur bei Gmail-Quellen). Damit steht die
+            Antwort beim Empfänger im selben Faden (#8259). Empfänger und
+            Betreff gibst du trotzdem selbst an, ein Cc wird nicht übernommen.
     """,
 )
 async def comm_send_message(
@@ -11204,6 +11229,7 @@ async def comm_send_message(
     attachments: Optional[List[Dict[str, Any]]] = None,
     not_before: Optional[str] = None,
     meldungsart: Optional[str] = None,
+    antwort_auf: Optional[str] = None,
 ) -> Dict[str, Any]:
     json_body: Dict[str, Any] = {
         "channel": channel,
@@ -11228,6 +11254,8 @@ async def comm_send_message(
         json_body["attachments"] = attachments
     if meldungsart:
         json_body["meldungsart"] = meldungsart
+    if antwort_auf is not None:      # auch ein Leerstring ist ein gewollter, unlesbarer Bezug
+        json_body.update(_mail_bezug(channel, antwort_auf))
     return await call_comm_api("POST", "/api/v1/send", json_body=json_body)
 
 

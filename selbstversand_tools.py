@@ -28,8 +28,10 @@ def register_selbstversand_tools(mcp, transport: Transport) -> None:
         `antwort_auf`: Message-ID (`<…@…>`) einer Mail in INBOX. Empfänger ist ihr Absender, der Faden bleibt erhalten.
         Reiner Text, keine Anhänge, keine Storage-Links. Die Antwort nennt `code` und `hint`: 409 `adresse_gesperrt`,
         `angehalten`, `kein_werktag`, `zu_frueh` (mit `fruehestens`); 429 Menge erreicht; 409 `reply_to_abweichend`,
-        `automatische_mail`, `absender_nicht_bestaetigt` u. a.: Antwort nur über die Karte. 504 `ausgang_unklar`, auch
-        ein Zeitablauf dieses Aufrufs: Die Mail kann angekommen sein, nicht erneut senden. Umgeh keine Absage.
+        `automatische_mail`, `absender_nicht_bestaetigt` u. a.: Antwort nur über die Karte. 504 `ausgang_unklar`: Die
+        Mail kann angekommen sein, nicht mit anderem Text erneut senden. Läuft dieser Aufruf ab, wiederhole ihn wörtlich:
+        Derselbe Auftrag geht nie zweimal hinaus, du bekommst seinen Stand (`wiederholt: true` oder 409 `auftrag_offen`).
+        Umgeh keine Absage.
         Geld, Verträge, verbindliche Zusagen und Presse gehören immer auf die Karte; das prüft niemand für dich.""")
     async def mail_ohne_karte(quelle: str, betreff: str, text: str, an: Optional[str] = None,
                               antwort_auf: Optional[str] = None, fundstelle: Optional[str] = None) -> Dict[str, Any]:

@@ -11554,6 +11554,9 @@ async def call_comm_api_als_aufrufer(method: str, endpoint: str, **kwargs: Any) 
 from postfach_tools import register_postfach_tools  # noqa: E402
 register_postfach_tools(comm_mcp, call_comm_api_als_aufrufer)
 
+from selbstversand_tools import register_selbstversand_tools  # noqa: E402
+register_selbstversand_tools(comm_mcp, call_comm_api_als_aufrufer)  # #8322
+
 from google_drive_tools import register_google_drive_tools  # noqa: E402
 register_google_drive_tools(comm_mcp, call_comm_api_als_aufrufer)  # #5803
 

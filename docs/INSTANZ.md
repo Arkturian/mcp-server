@@ -232,7 +232,7 @@ ln -s releases/<commit> /opt/mcp-server/.n && mv -T /opt/mcp-server/.n /opt/mcp-
 
 Dauerhaft zurück: den Commit auf dev zurücknehmen und nach main bringen. Einen anderen Zweig oder einen alten Commit rollt der Deploy nicht aus, er nimmt nur die Spitze von main. Deshalb gibt es `release.sh --target` nicht mehr.
 
-Zuletzt geprobt am 24.12.2026 beim Umzug (#5382): Release `9ba4df4d` aktiv 09:37:00Z, zurück auf alte Unit und alten Ordner 09:43:00Z, gesund 09:43:05Z, wieder vor 09:49:01Z, gesund 09:49:05Z. Der Wechsel zwischen zwei Releases mit dem Befehl oben ist noch nicht geprobt, das geht ab dem zweiten Release. Über den alten Workflow zuletzt: 06.12.2026, Release `c40b217`: vor 08:20:02Z, zurück auf `dce1636` 08:22:06Z, wieder vor 08:23:39Z.
+Zuletzt geprobt am 24.12.2026 beim Umzug (#5382): Release `9ba4df4d` aktiv 09:37:00Z, zurück auf alte Unit und alten Ordner 09:43:00Z, gesund 09:43:05Z, wieder vor 09:49:01Z, gesund 09:49:05Z. Der Wechsel zwischen zwei Releases mit dem Befehl oben ist am selben Tag geprobt: Release `9ff13bde` aktiv 10:11:28Z (Lauf 51562687874), zurück auf `9ba4df4d` 10:17:02Z, wieder vor 10:22:28Z. Je Schritt nannte `GET /` nach höchstens 6 s den richtigen Commit, Health und öffentlicher `ping` 200, danach am Kern 118 geprüft, 0 ohne Werkzeuge. Über den alten Workflow zuletzt: 06.12.2026, Release `c40b217`: vor 08:20:02Z, zurück auf `dce1636` 08:22:06Z, wieder vor 08:23:39Z.
 
 ### Bekannte Grenzen
 

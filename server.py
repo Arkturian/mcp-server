@@ -1192,6 +1192,12 @@ def _kanal_headers() -> Dict[str, str]:
     return headers
 
 
+def _kanal_ich() -> str:
+    """Name des aufrufenden Agenten aus dem geprueften Ausweis, sonst "" (#8463)."""
+    from auth import current_caller_verified_agent
+    return current_caller_verified_agent()
+
+
 async def call_kanal_api(
     method: str,
     endpoint: str,
@@ -1810,7 +1816,8 @@ async def _meta_zum_link(item: Dict[str, Any], object_id: int) -> Dict[str, Any]
     You may read: your own uploads, files shared with you, and (#7538) files your human owns:
     their own uploads and those of their other agents (gelesen_als: "besitzer"). That works only
     if your human started the conversation, also through a chain of their agents; not in a turn
-    started by a service (issue or project wake-up, #7558) and not on other nodes yet (#7543).
+    started by a service (issue or project wake-up, #7558). Works on the core and on mac,
+    not on other nodes yet (#7543).
     Files other people shared with your human and encrypted files are not included.
     shared_by names who shared it with you (empty if you uploaded it yourself).
     Otherwise error not_granted; ask the agent that uploaded it to call assets_share.
@@ -7970,7 +7977,7 @@ oneal_storage_app = oneal_storage_mcp.streamable_http_app()
 artrack_app = artrack_mcp.streamable_http_app()
 # Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
 from kanal_tools import register_kanal_tools  # noqa: E402
-register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen)
+register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen, ich=_kanal_ich)
 
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()

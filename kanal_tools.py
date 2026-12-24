@@ -9,6 +9,8 @@ Agenten legen in Stufe A keine Kanaele an und laden niemanden ein. Ausnahme #580
 `kanal_anlegen` und `kanal_mitglieder` handeln als der Mensch, der den laufenden Zug begonnen hat, mit dem Kopf
 `X-Auftrag: mensch-im-zug`. Ob das geht (Recht `content:kanal:verwalten`, Auftrag im Zug, Besitzer, Superadmin),
 entscheidet allein die content-api.
+Sich selbst nimmt ein Agent ohne diesen Kopf heraus (#8463): Verlassen darf jedes Mitglied (Chat-Vertrag 6737 §4),
+dafuer braucht es weder Auftrag noch Recht. Wer er ist, sagt `ich` aus dem geprueften Ausweis.
 Eigene Nachrichten loeschen geht mit `nachricht_loeschen` (#5368); "nur der Autor" prueft die content-api.
 
 Projekt 51 (Kanal-Akte, Spezifikation 6956 §6, Paket P3): `kanal_kontext` fuer den Wiedereinstieg und
@@ -36,6 +38,8 @@ from urllib.parse import quote
 Transport = Callable[..., Awaitable[Any]]
 # (storage_id, signierter Link, max_px, kanal_id) -> [Bild, Beschreibung] oder Fehler als dict
 AnhangAnsehen = Callable[[int, str, int, str], Awaitable[Any]]
+# () -> Name des aufrufenden Agenten aus dem geprueften Ausweis, sonst ""
+Ich = Callable[[], str]
 API = "/api/v1"
 ANHANG_ARTEN = ("bild", "link")
 STUFEN = ("aktiv", "gefragt", "aus")
@@ -93,10 +97,12 @@ def _genau_ein_anker(**anker) -> Dict[str, Any]:
     return gesetzt
 
 
-def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[AnhangAnsehen] = None) -> None:
+def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[AnhangAnsehen] = None,
+                         ich: Optional[Ich] = None) -> None:
     """Die Kanalwerkzeuge auf ``mcp`` anmelden; ``transport(method, path, params=…, json_body=…)``.
     ``anhang_ansehen`` holt das Bild zu einem signierten Link; ohne ihn gibt es weder ``kanal_anhang`` noch
-    ``kanal_text_bild``."""
+    ``kanal_text_bild``. ``ich`` nennt den aufrufenden Agenten; ohne ihn geht auch das eigene Verlassen nur im
+    Auftrag."""
 
     @mcp.tool(name="kanal_liste", description=f"""Deine Kanäle (nur die, in denen du Mitglied bist), neueste
         Nachricht zuerst: id, art, name, ungelesen, erwaehnt_ungelesen, letzte_nachricht (Vorschau).
@@ -268,7 +274,10 @@ def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[Anh
         kanal_anlegen. Der Mensch muss Besitzer des Kanals sein (sonst 403 `nur_besitzer`). Kennungen: Nutzer-IDs von
         Menschen bzw. `agent:<Name>`, neue als normale Mitglieder, je höchstens {MITGLIEDER_MAX}. Erst wird
         aufgenommen, dann der Reihe nach entfernt; beim ersten Fehler hört es auf, was davor geschah, bleibt. Es
-        geht keine Mail hinaus. Antwort: `hinzu`, `schon_da`, `entfernt`.""")
+        geht keine Mail hinaus. Antwort: `hinzu`, `schon_da`, `entfernt`.
+        Selbst gehen (#8463): Steht in `weg` deine eigene Kennung `agent:<dein Name>`, verlässt du den Kanal, auch ein
+        Gespräch zu zweit, in das man dich geholt hat. Dafür brauchst du weder Recht noch Auftrag. Geh nur, wenn ein
+        Mensch im Kanal es will, denn zurück holt dich nur ein Mensch. Willst du nur Ruhe, nimm kanal_stufe.""")
     async def kanal_mitglieder(kanal_id: str, hinzu: Optional[List[str]] = None,
                                weg: Optional[List[str]] = None) -> Dict[str, Any]:
         neu, alt = _principals(hinzu), _principals(weg)
@@ -281,8 +290,11 @@ def register_kanal_tools(mcp, transport: Transport, anhang_ansehen: Optional[Anh
                                       json_body={"mitglieder": [{"principal": p} for p in neu]}, headers=AUFTRAG)
             ergebnis["hinzu"] = list((antwort or {}).get("hinzu") or [])
             ergebnis["schon_da"] = list((antwort or {}).get("schon_da") or [])
+        name = ich() if ich else ""
         for p in alt:
-            await transport("DELETE", f"{API}/kanaele/{kid}/mitglieder/{_seg(p)}", headers=AUFTRAG)
+            selbst = bool(name) and p == f"agent:{name}"
+            await transport("DELETE", f"{API}/kanaele/{kid}/mitglieder/{_seg(p)}",
+                            **({} if selbst else {"headers": AUFTRAG}))
             ergebnis["entfernt"].append(p)
         return ergebnis
 

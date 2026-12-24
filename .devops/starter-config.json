@@ -1,7 +1,7 @@
 {
   "BACKUP_PREFIX": "mcp-server",
   "BUILD_COMMAND": "npm run build",
-  "DEPLOY_PATH": "/var/www/mcp.arkturian.com",
+  "DEPLOY_PATH": "/opt/mcp-server/aktuell",
   "DEV_BRANCH": "dev",
   "INSTALL_DEPS_COMMAND": "npm ci --production=false",
   "MAIN_BRANCH": "main",

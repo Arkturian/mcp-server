@@ -101,6 +101,18 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 **Rückweg:** Revert, keine Daten. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück (#5177).
 
+## Eigene Karten schließen (#8418)
+
+**Zweck:** Hat ein Mensch eine Frage schon anders beantwortet, schließt der Agent seine Karte selbst. Werkzeug `karte_erledigt(id, grund)` am Server `cloud`, in `server.py` neben `send_to_human`.
+
+**Abhängigkeiten:** cloud-api `POST /api/user-messages/{id}/erledigt` (#3997). Das Werkzeug reicht nur den Ausweis des Aufrufers durch. Ob die Karte ihm gehört und ob ihre Art sich schließen lässt, prüft die cloud-api. Kein Schalter, keine Konfiguration.
+
+**Prüfen:** `tools/list` am Server `cloud` nennt `karte_erledigt`. Eine erfundene Kennung ergibt 404, eine eigene Karte `erledigt`, dieselbe noch einmal `wiederholung: true`.
+
+**Rückweg:** ein Commit zurück. Geschlossene Karten bleiben geschlossen.
+
+**Bekannte Grenze:** Macht die cloud-api aus der Schlussfrage eines Agenten selbst eine Karte (`agent_question`), erfährt er deren Kennung nicht. Seine nächste Rückfrage löst sie ab.
+
 ## Zeitaufträge am Server cloud (#7078)
 
 **Zweck:** Agenten legen Zeitaufträge der eigenen swfme-api an, ändern und schalten sie ab (ein Agent wird zu festen Zeiten mit einem festen Text geweckt). Werkzeuge `zeitauftraege`, `zeitauftrag_anlegen`, `zeitauftrag_aendern`, `zeitauftrag_abschalten` am Server `cloud`, Modul `zeitauftrag_tools.py`. Owner der Engine: SWFME.
@@ -220,7 +232,7 @@ ln -s releases/<commit> /opt/mcp-server/.n && mv -T /opt/mcp-server/.n /opt/mcp-
 
 Dauerhaft zurück: den Commit auf dev zurücknehmen und nach main bringen. Einen anderen Zweig oder einen alten Commit rollt der Deploy nicht aus, er nimmt nur die Spitze von main. Deshalb gibt es `release.sh --target` nicht mehr.
 
-Noch nicht geprobt mit dem neuen Weg. Zuletzt über den alten Workflow: 06.12.2026, Release `c40b217`: vor 08:20:02Z, zurück auf `dce1636` 08:22:06Z, wieder vor 08:23:39Z.
+Zuletzt geprobt am 24.12.2026 beim Umzug (#5382): Release `9ba4df4d` aktiv 09:37:00Z, zurück auf alte Unit und alten Ordner 09:43:00Z, gesund 09:43:05Z, wieder vor 09:49:01Z, gesund 09:49:05Z. Der Wechsel zwischen zwei Releases mit dem Befehl oben ist noch nicht geprobt, das geht ab dem zweiten Release. Über den alten Workflow zuletzt: 06.12.2026, Release `c40b217`: vor 08:20:02Z, zurück auf `dce1636` 08:22:06Z, wieder vor 08:23:39Z.
 
 ### Bekannte Grenzen
 
@@ -798,6 +810,14 @@ sie nicht mit dem Server `drive` (AgentOS Drive) verwechselt werden:
 Abhängigkeiten: comm-api mit #5803. Ältere Stände antworten 404. Konfiguration: keine eigene. Transport
 `call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Rechte prüft comm-api: Schalter `drive_lesen` an der Quelle und Zugriff
 auf die Quelle wie beim Mail-Lesen. Prüfen: `tests/test_google_drive_tools_5803.py`. Rückweg: `git revert` und Release.
+
+## Mails ohne Entwurfskarte (#8322)
+
+`mail_ohne_karte` und `mail_ohne_karte_regel` auf dem Server `comm` (`selbstversand_tools.py`) rufen
+`/api/v1/selbstversand/<quelle>` von comm-api auf. Regel, Mengen, Sperrliste und Halt prüft comm-api; ohne Regel am
+Postfach antwortet es 403 `kein_selbstversand`. Abhängigkeit: comm-api mit #8322, ältere Stände antworten 404.
+Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Prüfen:
+`tests/test_selbstversand_tools_8322.py`. Rückweg: `git revert` und Release.
 
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 

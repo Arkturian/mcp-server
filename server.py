@@ -13530,7 +13530,8 @@ async def cloud_send_message(
         "claiming it was read. Not for other agents (use send_message). `text` holds at most 2000 "
         "characters; a longer text is rejected with 422 text_zu_lang (laenge, grenze) and nothing is "
         "sent: shorten it, split it into several messages, or put the long part in a Content post "
-        "and send the link."
+        "and send the link. Keep the returned id: if the person answers elsewhere or the question "
+        "falls away, close your card with karte_erledigt(id, grund)."
     ),
 )
 async def cloud_send_to_human(to: str, text: str, message_id: Optional[str] = None) -> Dict[str, Any]:
@@ -13538,6 +13539,29 @@ async def cloud_send_to_human(to: str, text: str, message_id: Optional[str] = No
     if message_id:
         body["message_id"] = message_id
     return await call_cloud_api("POST", "/api/user-messages", json_body=body)
+
+
+@cloud_mcp.tool(
+    name="karte_erledigt",
+    description=(
+        "Eine eigene Karte bei einem Menschen schliessen (#8418), damit sie nicht ein zweites Mal fragt. "
+        "Nur wenn er schon anders geantwortet hat (Portal, Kanal, Gespraech) oder die Frage entfallen ist, "
+        "nie, um eine offene Entscheidung zu uebergehen: Schliessen ist kein Ja. `id` ist die Kennung, die "
+        "send_to_human zurueckgab, `grund` ein Satz (1 bis 300 Zeichen, eine Zeile), den der Mensch an der "
+        "Karte liest. Die Karte schliesst in allen Fenstern des Menschen, er bekommt keine neue Mitteilung. "
+        "Antwort {id, erledigt {grund, von, at}, wiederholung?}. 404: unbekannt oder nicht deine Karte. 409 "
+        "bereits_beantwortet: der Mensch hat auf der Karte geantwortet, lies seine Antwort. 409 "
+        "art_nicht_moeglich: die Karte hat einen eigenen Ablauf, etwa Mail-Entwurf, Browser-Freigabe oder "
+        "Schluesseleingabe. Beides nicht umgehen."
+    ),
+)
+async def cloud_karte_erledigt(id: str, grund: str) -> Dict[str, Any]:
+    kennung = (id or "").strip()
+    # Die Kennung steht im Pfad: nur das Alphabet der cloud-api (uuid4 hex), nie "/", "." oder "?".
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kennung):
+        raise ValueError("karte_erledigt: ungueltige Kennung (erwartet die id aus send_to_human)")
+    # Wer der Absender ist und ob die Karte ihm gehoert, prueft die cloud-api am Ausweis des Aufrufers.
+    return await call_cloud_api("POST", f"/api/user-messages/{kennung}/erledigt", json_body={"grund": grund})
 
 
 @cloud_mcp.tool(

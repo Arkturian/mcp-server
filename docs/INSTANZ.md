@@ -123,7 +123,7 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 ### Zweck
 
-`constraints.txt` nennt die Fassungen, die am Kern laufen (`/var/www/mcp.arkturian.com/.venv`, Python 3.11.9, `pip freeze` vom 05.12.2026). Dev-CI (`dev.yml`), Build-Probe und Deploy (`deploy.yml`) installieren mit `-r requirements.txt -c constraints.txt`. Die CI prüft damit genau den Stand, der ausgerollt wird. Vorher zog jeder CI-Lauf die neuesten Fassungen; seit `opentelemetry-api` 1.46.0 warf fastapi 0.165.1 beim Anfragen `TypeError`, und die CI war rot, unabhängig vom Code.
+`constraints.txt` nennt die Fassungen, die am Kern laufen (Python 3.11.9, `pip freeze` vom 05.12.2026; `requirements.lock` ist ein Verweis auf dieselbe Datei, unter diesem Namen liest sie der Deploy, #5382). Dev-CI (`dev.yml`), Build-Probe und Deploy (`deploy.yml`) installieren mit `-r requirements.txt -c constraints.txt`. Die CI prüft damit genau den Stand, der ausgerollt wird. Vorher zog jeder CI-Lauf die neuesten Fassungen; seit `opentelemetry-api` 1.46.0 warf fastapi 0.165.1 beim Anfragen `TypeError`, und die CI war rot, unabhängig vom Code.
 
 ### Konfiguration
 
@@ -131,8 +131,8 @@ Keine Werte. Die Datei liegt im Repo.
 
 ### Einrichten und Anheben
 
-- Am Kern ändert der Deploy nichts, solange `.venv` die Fassungen schon hat.
-- Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben, im selben Commit. Nie die Datei allein anheben.
+- Am Kern baut jedes Release ein eigenes venv mit genau diesen Fassungen (#5382). Kundeninstanzen installieren weiter mit `constraints.txt`.
+- Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben (`/opt/mcp-server/aktuell/venv`), im selben Commit. Nie die Datei allein anheben.
 - mcp: 1.27.1 auf Kern und Kundeninstanzen (#5165). Am Kern braucht 1.27.1 `MCP_ALLOWED_HOSTS` (#5168, Abschnitt unten). Die übrigen Fassungen erfüllen alle Untergrenzen von mcp 1.27.1 schon. Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway mit dieser Datei; der Kundenlauf zieht weiter `mcp==1.27.1` nach, passend dazu.
 
 ### Prüfen
@@ -162,7 +162,7 @@ Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt
 ### Einrichten
 
 - Neuer öffentlicher Name für das Gateway: zuerst in `MCP_ALLOWED_HOSTS` (Komma-Liste), Dienst neu starten, dann den vhost umstellen.
-- Der Deploy (`deploy.yml`) ruft nach dem Health-Check `scripts/oeffentlich_pruefen.sh https://mcp.arkturian.com/cloud/`: ein anonymer JSON-RPC-`ping`, nur 2xx gilt. Bei 421 oder bei „Invalid Host/Origin header“ wird der Deploy rot.
+- Der Deploy schickt nach der lokalen Prüfung selbst einen anonymen JSON-RPC-`ping` an `https://mcp.arkturian.com/cloud/` (`MCP_PROBE`, Abschnitt „Ausliefern am Hub ohne Docker“). Nur 2xx gilt, sonst stellt er zurück und der Lauf wird rot. `scripts/oeffentlich_pruefen.sh` macht dieselbe Prüfung von Hand und nennt bei 421 den Grund.
 
 ### Prüfen
 
@@ -172,48 +172,61 @@ Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt
 ### Rückweg
 
 - Wert: Zeile aus der Env-Datei entfernen (Backup `mcp-server.env.vor-5168-20261205T171719Z`), Dienst neu starten.
-- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 09.12.2026, Paar für das Release `d684b85` (#5605 `posts_export_themes`, PR #151):** vor 08:51:03Z (Lauf 48264640322, push nach PR #155), zurück auf `b8a7e36` 09:04:33Z (Lauf 48266836337, Zweig `rueckweg/mcp-5605`, danach gelöscht), wieder vor 09:05:58Z (Lauf 48267070093). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `posts_export_themes` in `server.py` 4/0/4. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. Davor: **08.12.2026, Paar für das Release `b8a7e36` (#5620 `agentos_jwt` 1.1.1, #5602 `neu_zustellen`):** vor 22:10:52Z (Lauf 48172735303, push nach PR #153), zurück auf `9c2f779` 22:15:12Z (Lauf 48174102765, Zweig `rueckweg/mcp-5620`, danach gelöscht), wieder vor 22:17:49Z (Lauf 48174610358). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `neu_zustellen` in `server.py` 4/0/4 und `agentos_jwt.__version__` 1.1.1/1.0.1/1.1.1. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. `revocation.json` im `state_dir` `/var/lib/mcp-server/agentos_jwt` trägt danach `sids`. Davor: **07.12.2026, Paar für das Release `6554075` (#5428, `kanal_anhang`):** vor 22:55:20Z (Lauf 47938582327, push), zurück auf `9ea4ab3` 22:57:09Z (Lauf 47939274709, Zweig `rueckweg/mcp-5428`, danach gelöscht), wieder vor 22:58:40Z (Lauf 47939487228). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200; `kanal_anhang` im Code des Hubs vorhanden bzw. beim Zurück weg. Release über den PR #141 (`cw/mcp-rel-5428`), weil main die Merge-Commits der Release-PRs trägt und `./devops release` nicht vorspulen kann. Davor: 05.12.2026, Paar für das Release `dce1636`: vor 22:32:45Z (Lauf 47577403018), zurück auf `a77430c` 22:34:24Z (Lauf 47577573649, mcp 1.21.0), wieder vor 22:36:03Z (Lauf 47577701085, mcp 1.27.1). Je Schritt Health ok, öffentlicher POST 200 und `mcp-werkzeuge-zaehlen` ohne Sitzung ohne Werkzeuge (mac 5, arkserver 137). Davor: 17:13:57Z (eccf0df → a77430c, Lauf 47546530437).
+- Release: voriges Release umschalten, Abschnitt „Ausliefern am Hub ohne Docker“. Bis #5382 ging das mit einem Deploy-Auftrag auf einen Zweig. **Zuletzt so gefahren: 09.12.2026, Paar für das Release `d684b85` (#5605 `posts_export_themes`, PR #151):** vor 08:51:03Z (Lauf 48264640322, push nach PR #155), zurück auf `b8a7e36` 09:04:33Z (Lauf 48266836337, Zweig `rueckweg/mcp-5605`, danach gelöscht), wieder vor 09:05:58Z (Lauf 48267070093). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `posts_export_themes` in `server.py` 4/0/4. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. Davor: **08.12.2026, Paar für das Release `b8a7e36` (#5620 `agentos_jwt` 1.1.1, #5602 `neu_zustellen`):** vor 22:10:52Z (Lauf 48172735303, push nach PR #153), zurück auf `9c2f779` 22:15:12Z (Lauf 48174102765, Zweig `rueckweg/mcp-5620`, danach gelöscht), wieder vor 22:17:49Z (Lauf 48174610358). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `neu_zustellen` in `server.py` 4/0/4 und `agentos_jwt.__version__` 1.1.1/1.0.1/1.1.1. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. `revocation.json` im `state_dir` `/var/lib/mcp-server/agentos_jwt` trägt danach `sids`. Davor: **07.12.2026, Paar für das Release `6554075` (#5428, `kanal_anhang`):** vor 22:55:20Z (Lauf 47938582327, push), zurück auf `9ea4ab3` 22:57:09Z (Lauf 47939274709, Zweig `rueckweg/mcp-5428`, danach gelöscht), wieder vor 22:58:40Z (Lauf 47939487228). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200; `kanal_anhang` im Code des Hubs vorhanden bzw. beim Zurück weg. Release über den PR #141 (`cw/mcp-rel-5428`), weil main die Merge-Commits der Release-PRs trägt und `./devops release` nicht vorspulen kann. Davor: 05.12.2026, Paar für das Release `dce1636`: vor 22:32:45Z (Lauf 47577403018), zurück auf `a77430c` 22:34:24Z (Lauf 47577573649, mcp 1.21.0), wieder vor 22:36:03Z (Lauf 47577701085, mcp 1.27.1). Je Schritt Health ok, öffentlicher POST 200 und `mcp-werkzeuge-zaehlen` ohne Sitzung ohne Werkzeuge (mac 5, arkserver 137). Davor: 17:13:57Z (eccf0df → a77430c, Lauf 47546530437).
 
 ### Bekannte Grenzen
 
 - Mit dem Schutz bekommen Anfragen mit einem `Origin`-Kopf, der nicht in der Liste steht, 403 „Invalid Origin header“, also Aufrufe direkt aus einem Browser. Erlaubt sind `https://<name>` und localhost.
-- Seit #5177 geht ein roter Deploy selbst zurück (Abschnitt „Deploy geht bei Rot selbst zurück“). Von Hand bleibt der Rückweg nur nötig, wenn auch der vorige Stand rot ist (Exit 2).
+- Seit #5177 geht ein roter Deploy selbst zurück (Abschnitt „Ausliefern am Hub ohne Docker“). Von Hand bleibt der Rückweg nur nötig, wenn auch der vorige Stand rot ist.
 
-## Deploy geht bei Rot selbst zurück (#5177)
+## Ausliefern am Hub ohne Docker (#5382, #5177)
 
 ### Zweck
 
-Am 05.12.2026 lief der Hub zweimal auf einem Stand, dessen öffentliche Probe rot war (421 für jeden MCP-Aufruf über `mcp.arkturian.com`). Das dauerte etwa 2 und 4,5 min, bis jemand von Hand zurückging. Jetzt fährt das Deploy-Skript (`deploy.yml`, Schritt „Deploy to server“) diesen Rückweg selbst (Cloud-worker2, S1 zu #5168).
+Am Kern (Hub arkturian) rollt der Push auf main aus, ohne Docker-Action, ohne SSH-Schlüssel und ohne Secrets in GitHub. Der Workflow ruft nur `sudo agentos-deploy-hub mcp-server <commit>`. Der Hub holt die Spitze von main selbst und baut daneben ein eigenes Release. Ein gescheiterter Bau trifft den laufenden Dienst deshalb nicht mehr. Kundeninstanzen bekommen das Gateway unverändert über den Kundenlauf.
 
 ### Ablauf
 
-- Vor `git fetch`/`reset` merkt es sich den laufenden Stand (`vorher`).
-- Nach Installation und Neustart prüft `pruefen`: Health `localhost:8004/health` (10 Versuche), danach `scripts/oeffentlich_pruefen.sh`. Hat ein alter Stand das Skript nicht, gilt nur Health, mit Warnung.
-- **Rot**, auch wenn schon die Installation oder der Neustart des neuen Stands scheitert (Cloud-worker2 S1): `git reset --hard "$vorher"`, dann `pip install -r requirements.txt`. `-c constraints.txt` kommt nur dazu, wenn der Stand die Datei hat (ab #5140). Danach Neustart und noch einmal `pruefen`.
-  - Ist der Rückweg grün, endet der Lauf mit Exit 1 und der Zeile „<Grund>; Hub läuft wieder auf <vorher>“.
-  - Scheitert ein Schritt des Rückwegs (reset, Installation, Neustart) oder ist auch der alte Stand rot, endet der Lauf mit Exit 2 („RÜCKWEG ROT“), nie mit 1. Dann den Hub von Hand prüfen.
-  - Ohne `vorher` (erster Deploy) endet der Lauf mit Exit 1, ohne Rückweg.
-- Grün: wie bisher, kein Rückweg.
+1. **Bauen** in `/opt/mcp-server/releases/<commit>`: Code root-eigen, venv mit Python 3.11 aus `requirements.txt` und `requirements.lock`.
+2. **Umschalten:** `/opt/mcp-server/aktuell` zeigt auf das Release, `mcp-server.service` startet neu. Der Socket bleibt stehen, neue Verbindungen warten darin.
+3. **Lokal prüfen:** `GET http://127.0.0.1:8004/` muss im Feld `commit` genau diesen Commit nennen (`laufstand.py`, einmal beim Start gelesen). `/health` ist dafür nicht geeignet: Es fragt acht andere Dienste ab und wird 207, sobald einer klemmt.
+4. **Öffentlich prüfen:** ein anonymer `ping` an `https://mcp.arkturian.com/cloud/`, nur 2xx gilt.
+5. **Rot** bei 3 oder 4: Das vorige Release wird wieder umgeschaltet und genauso geprüft, der Lauf bleibt rot (#5177). Anlass war der 05.12.2026: Der Hub lief zweimal minutenlang auf einem Stand, der für jeden Agenten 421 antwortete, während Health grün war.
+
+Ohne `.deployed-commit` (Entwicklung, ältere Kundeninstanz) steht `commit: null` in der Antwort, der Dienst läuft normal.
+
+### Konfiguration
+
+| Wert | Quelle |
+|---|---|
+| Unit, Socket, Benutzer, sudoers, `mcp-server.conf` mit `MCP_PROBE` | `agentos-betrieb`, `arkturian/README.md` |
+| Umgebung | `/etc/mcp-server/mcp-server.env` (root 0600, nur Namen im Protokoll) |
+| Daten | `/var/lib/mcp-server`, vom Release unabhängig |
 
 ### Prüfen
 
-`tests/test_deploy_rueckweg_5177.py` fährt genau den Text aus `deploy.yml` mit bash und Attrappen für git, pip, sudo/systemctl, curl und sleep. Die öffentliche Probe ist das echte Skript. Geprüft werden Grün, Probe rot, Health rot, eine gescheiterte Installation bzw. ein gescheiterter Neustart des neuen Stands, ein roter Rückweg, ein gescheiterter reset, eine gescheiterte Installation bzw. ein gescheiterter Neustart im Rückweg, ein alter Stand ohne `constraints.txt` bzw. ohne Probe-Skript und der erste Deploy.
+- `curl -s http://127.0.0.1:8004/` am Hub: `commit` ist der Commit auf main.
+- `bash scripts/oeffentlich_pruefen.sh https://mcp.arkturian.com/cloud/` endet mit 0.
+- Am Kern `/usr/local/sbin/mcp-werkzeuge-zaehlen`: keine Sitzung neu ohne Werkzeuge.
+- `tests/test_laufstand_5382.py` hält Commit-Angabe, Workflow und Fassungen fest. Bau, Umschalten, beide Prüfungen und den Rückweg testet `agentos-betrieb`, `tests/test_python_release_5382.py`.
 
 ### Rückweg
 
-Revert per PR vor dem nächsten Release. Daten sind nicht betroffen. Den Rückweg im Deploy selbst (roter neuer Stand) zeigt nur der Test, einen kaputten Stand spielt niemand absichtlich ein.
+Als root am Hub, das vorige gesunde Release liegt fertig dort:
 
-**Zuletzt gefahren: 06.12.2026, Release `c40b217` mit Probe-Paar:**
-- vor 08:20:02Z (Lauf 47627262965, erster Lauf des neuen Ablaufs, grüner Weg ohne Rückweg);
-- zurück auf `dce1636` 08:22:06Z (Lauf 47627449090, alter Ablauf);
-- wieder vor 08:23:39Z (Lauf 47627583786).
+```bash
+ln -s releases/<commit> /opt/mcp-server/.n && mv -T /opt/mcp-server/.n /opt/mcp-server/aktuell && systemctl restart mcp-server
+```
 
-Je Schritt Health beim ersten Versuch, öffentliche Probe 200, `mcp-werkzeuge-zaehlen` am Kern 137 geprüft, 0 ohne Werkzeuge.
+Dauerhaft zurück: den Commit auf dev zurücknehmen und nach main bringen. Einen anderen Zweig oder einen alten Commit rollt der Deploy nicht aus, er nimmt nur die Spitze von main. Deshalb gibt es `release.sh --target` nicht mehr.
+
+Noch nicht geprobt mit dem neuen Weg. Zuletzt über den alten Workflow: 06.12.2026, Release `c40b217`: vor 08:20:02Z, zurück auf `dce1636` 08:22:06Z, wieder vor 08:23:39Z.
 
 ### Bekannte Grenzen
 
-- Der Rückweg setzt das Arbeitsverzeichnis zurück und installiert neu. Er stellt keine Umgebungsdatei und kein Drop-in wieder her: Hat jemand zwischen zwei Deploys `mcp-server.env` geändert, bleibt das.
-- Der Lauf bleibt auch nach einem grünen Rückweg rot. Eine eigene Nachricht an Menschen gibt es nicht, es gilt die Meldung des fehlgeschlagenen Laufs.
+- Der Rückweg stellt keine Umgebungsdatei und keine Unit wieder her: Hat jemand zwischen zwei Releases `mcp-server.env` geändert, bleibt das.
+- Reine Doku-Änderungen lösen keinen Deploy aus. `commit` nennt dann einen älteren Stand als die Spitze von main.
+- Zwischen zwei Neustarts mindestens fünf Minuten lassen (#4646).
 
 ## Abweisungen ohne Token protokollieren (#5871)
 
@@ -409,7 +422,7 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 
 | Wert | Quelle | Vorgabe |
 |---|---|---|
-| `BUSINESS_API_KEYS` | Umgebung des Prozesses, am Kern `/etc/mcp-server/mcp-server.env` (systemd) und `/var/www/mcp.arkturian.com/.env`; Geheimnis | leer: business ist nicht eingerichtet |
+| `BUSINESS_API_KEYS` | Umgebung des Prozesses, am Kern `/etc/mcp-server/mcp-server.env` (systemd); Geheimnis | leer: business ist nicht eingerichtet |
 | `BUSINESS_API_BASE` | Umgebung, dienstlokal | `https://business-api.arkturian.com` |
 
 - **Form:** JSON-Objekt `{"<AgentOS-Mandant>": "<business-Schlüssel>"}`. Mandanten wie `[a-z0-9_-]{1,64}`, Schlüssel
@@ -645,7 +658,7 @@ Jeder Rollout startet den Gateway mit `systemctl restart mcp-server` neu (`deplo
 - **Zustandslose Server bieten keinen GET-Strom.** `server.FastMCP` legt um die App jedes Servers mit `stateless_http=True` die Hülle `strom_sperre.OhneGetStrom`. GET bekommt sofort 405 mit `Allow: POST, DELETE`. Nach der MCP-Spezifikation heißt das „kein Strom“, der Client arbeitet ohne weiter: Claude Code (TS-SDK) und rmcp (`ServerDoesNotSupportSse`) übergehen es. So antworten schon die Durchreiche über ihrer Stromgrenze (#4180) und das Auth-Tor bei einem GET ohne Token. POST und DELETE gehen unverändert durch.
 - Die Durchreiche (`passthrough.py`) bleibt, wie sie ist. Ihre Ziele können Sitzungen führen und brauchen ihren Strom.
 - **Stopp mit Frist.** `shutdown()` schließt die Sitzungsverwalter nacheinander in der Lifespan-Aufgabe. Anders geht es nicht: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie geöffnet hat. Zusammen dauert das höchstens `BEENDEN_FRIST_S = 5` s (dienstlokal). Was dann noch offen ist, steht in einer WARNING „MCP-Sitzungen nach … nicht geschlossen“. Die Frist passt in `TimeoutStopSec=10` nach `--timeout-graceful-shutdown 3`.
-- Die Unit, die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) und `deploy.yml` bleiben unverändert.
+- Die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) bleibt, auch mit den Releases aus #5382: Neu gestartet wird nur `mcp-server.service`.
 
 ### Prüfen
 - `tests/test_ohne_get_strom_4646.py`: Die GET-Fälle laufen am echten App-Pfad, einmal mit einem eigenen zustandslosen Server, einmal durch `server.app` samt JWT-Tor und echtem Start für `cloud`. Ergebnis 405 mit `Allow`, am alten Stand 200 `text/event-stream`. POST (`initialize`, `tools/list`) geht unverändert. Alle eingehängten FastMCP-Server tragen die Hülle. Der Stopp schließt in umgekehrter Reihenfolge in derselben Aufgabe und hängt nie über die Frist.
@@ -661,7 +674,7 @@ Zuletzt geprobt am 03.12.2026 mit dem Release main 6467d08 (#4646, Kommentar 176
 - **Vor** 06:20:54Z, Health 200 06:21:12Z. Der Stopp des alten Prozesses lief ein letztes Mal in `Cancel 1990 running task(s)` und SIGKILL (06:21:04Z). `ss :8004` 1990 → 0. In den 2 min danach 1990 `GET 200` (alte Ströme, beim Ende protokolliert) und 1955 `GET 405` (Wiederaufbau gegen #74), kein Go-Client mit GET.
 - **Zurück** auf main 80859f9 (Release 1, ohne `strom_sperre.py`) 06:24:26Z: Stopp 0,16 s, kein Cancel, kein SIGKILL. Health 200 06:24:31Z.
 - **Wieder vor** auf 6467d08 06:25:43Z: Stopp 0,16 s, Health 200 06:25:48Z, `strom_sperre.py` da, `ss :8004` 0.
-- Der Rückweg wird per Deploy-Auftrag gefahren (`gh workflow run deploy.yml --ref <zweig> -f target=arkturian -f revision=<sha>`, wie `release.sh --target`). main bleibt dabei stehen.
+- Diese Proben liefen noch über einen Deploy-Auftrag auf einen Zweig. Seit #5382 schaltet der Rückweg das vorige Release um, main bleibt auch dabei stehen.
 
 Client-Test mit echten Clients gegen einen lokalen Gateway (02./03.12.2026, #4646 Kommentare 17033 und 17614): Claude Code 2.1.334, agy 1.5.21 und Codex 0.173.0. Im Fall #74 → #74 bricht keiner. Im Übergang alt → #74 schließt agy die Verbindung einmal (`standalone SSE stream: Method Not Allowed`) und baut sie beim nächsten Aufruf neu auf. Codex öffnet bei zustandslosen Servern gar keinen GET-Strom.
 

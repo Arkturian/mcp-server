@@ -4,7 +4,7 @@
 ueber mcp.arkturian.com bekam 421 "Invalid Host header": am Hub fehlte MCP_ALLOWED_HOSTS, nginx reicht
 `Host $host` durch. Health und Zaehlung fragen localhost und sahen das nicht.
 
-- `scripts/oeffentlich_pruefen.sh` (der Deploy ruft es nach dem Health-Check) muss eine solche Antwort rot melden.
+- `scripts/oeffentlich_pruefen.sh` (Pruefung von Hand; der Deploy macht dieselbe selbst, MCP_PROBE, #5382) muss eine solche Antwort rot melden.
   Die Tests laufen gegen einen lokalen Stellvertreter, der wie das Gateway antwortet.
 - Die ASGI-Tests halten am echten Wrapper (`server.FastMCP`) fest, was die Bibliothek tut: ohne Variable 421 fuer
   den oeffentlichen Host, mit Variable durch, fremder Origin 403.

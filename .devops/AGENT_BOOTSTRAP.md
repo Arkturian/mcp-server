@@ -16,11 +16,10 @@
 3. **Deployment pipeline**
    - GitHub Actions workflows are in `.github/workflows/`.
    - `dev.yml` runs on pushes to `dev` or PRs targeting `main`; it builds but does *not* deploy.
-   - `deploy.yml` runs on pushes to `main`; it builds and deploys via SSH using repo secrets (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PORT`).
+   - `deploy.yml` runs on pushes to `main`; it builds and calls `agentos-deploy-hub mcp-server <commit>` on the runner, without secrets (#5382).
 
 4. **Deployment target**
-   - Built files go to `/var/www/mcp.arkturian.com`.
-   - Backups are stored with prefix `mcp-server` under `/var/backups/` (configurable via templates).
+   - Releases live on the hub in `/opt/mcp-server/releases/<commit>`, `/opt/mcp-server/aktuell` points to the running one (#5382).
 
 5. **Startup checklist for new session**
    - `cd /Volumes/DatenAP/Code/mcp-server`.

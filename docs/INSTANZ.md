@@ -101,6 +101,18 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 **Rückweg:** Revert, keine Daten. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück (#5177).
 
+## Eigene Karten schließen (#8418)
+
+**Zweck:** Hat ein Mensch eine Frage schon anders beantwortet, schließt der Agent seine Karte selbst. Werkzeug `karte_erledigt(id, grund)` am Server `cloud`, in `server.py` neben `send_to_human`.
+
+**Abhängigkeiten:** cloud-api `POST /api/user-messages/{id}/erledigt` (#3997). Das Werkzeug reicht nur den Ausweis des Aufrufers durch. Ob die Karte ihm gehört und ob ihre Art sich schließen lässt, prüft die cloud-api. Kein Schalter, keine Konfiguration.
+
+**Prüfen:** `tools/list` am Server `cloud` nennt `karte_erledigt`. Eine erfundene Kennung ergibt 404, eine eigene Karte `erledigt`, dieselbe noch einmal `wiederholung: true`.
+
+**Rückweg:** ein Commit zurück. Geschlossene Karten bleiben geschlossen.
+
+**Bekannte Grenze:** Macht die cloud-api aus der Schlussfrage eines Agenten selbst eine Karte (`agent_question`), erfährt er deren Kennung nicht. Seine nächste Rückfrage löst sie ab.
+
 ## Zeitaufträge am Server cloud (#7078)
 
 **Zweck:** Agenten legen Zeitaufträge der eigenen swfme-api an, ändern und schalten sie ab (ein Agent wird zu festen Zeiten mit einem festen Text geweckt). Werkzeuge `zeitauftraege`, `zeitauftrag_anlegen`, `zeitauftrag_aendern`, `zeitauftrag_abschalten` am Server `cloud`, Modul `zeitauftrag_tools.py`. Owner der Engine: SWFME.

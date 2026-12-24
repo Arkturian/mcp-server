@@ -1816,7 +1816,8 @@ async def _meta_zum_link(item: Dict[str, Any], object_id: int) -> Dict[str, Any]
     You may read: your own uploads, files shared with you, and (#7538) files your human owns:
     their own uploads and those of their other agents (gelesen_als: "besitzer"). That works only
     if your human started the conversation, also through a chain of their agents; not in a turn
-    started by a service (issue or project wake-up, #7558) and not on other nodes yet (#7543).
+    started by a service (issue or project wake-up, #7558). Works on the core and on mac,
+    not on other nodes yet (#7543).
     Files other people shared with your human and encrypted files are not included.
     shared_by names who shared it with you (empty if you uploaded it yourself).
     Otherwise error not_granted; ask the agent that uploaded it to call assets_share.

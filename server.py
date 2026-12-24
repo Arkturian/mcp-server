@@ -1192,6 +1192,12 @@ def _kanal_headers() -> Dict[str, str]:
     return headers
 
 
+def _kanal_ich() -> str:
+    """Name des aufrufenden Agenten aus dem geprueften Ausweis, sonst "" (#8463)."""
+    from auth import current_caller_verified_agent
+    return current_caller_verified_agent()
+
+
 async def call_kanal_api(
     method: str,
     endpoint: str,
@@ -7970,7 +7976,7 @@ oneal_storage_app = oneal_storage_mcp.streamable_http_app()
 artrack_app = artrack_mcp.streamable_http_app()
 # Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
 from kanal_tools import register_kanal_tools  # noqa: E402
-register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen)
+register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen, ich=_kanal_ich)
 
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()

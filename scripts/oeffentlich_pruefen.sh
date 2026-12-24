@@ -7,8 +7,8 @@
 #
 # Aufruf:  oeffentlich_pruefen.sh <URL eines MCP-Servers, z. B. https://mcp.arkturian.com/cloud/>
 # Schickt einen anonymen JSON-RPC-ping. Exit 0 nur bei 2xx. Exit 1 bei 421, bei abgewiesenem Host oder
-# Origin, bei jeder anderen Antwort und wenn der Name nicht erreichbar ist. Kein Wiederholen: der
-# Deploy ruft das erst nach dem gruenen Health-Check.
+# Origin, bei jeder anderen Antwort und wenn der Name nicht erreichbar ist. Kein Wiederholen.
+# Fuer die Pruefung von Hand. Der Deploy am Hub macht dieselbe selbst (MCP_PROBE in agentos-betrieb, #5382).
 set -u
 url="${1:?Aufruf: oeffentlich_pruefen.sh <URL>}"
 

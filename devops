@@ -16,7 +16,6 @@ Commands:
   build [--clean]       Run build-local.sh
   release [options]     Run release.sh
   update [options]      Sync DevOps templates (update-devops.sh)
-  rollback              Launch rollback.sh (interactive)
   syncdev               Sync dev branch with main
 
 Pass additional arguments after the command.
@@ -53,9 +52,6 @@ case "$cmd" in
     ;;
   update)
     "$SCRIPTS_DIR/update-devops.sh" "$@"
-    ;;
-  rollback)
-    "$REPO_ROOT/.devops/rollback.sh" "$@"
     ;;
   -h|--help|help)
     usage

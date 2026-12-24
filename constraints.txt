@@ -1,4 +1,4 @@
-# Fassungen, die am Kern laufen (mcp.arkturian.com, /var/www/mcp.arkturian.com/.venv, Python 3.11.9),
+# Fassungen, die am Kern laufen (mcp.arkturian.com, /opt/mcp-server/aktuell/venv, Python 3.11.9),
 # gelesen mit `pip freeze` am 05.12.2026 (#5140). #5165: mcp 1.27.1 wie auf den Kundeninstanzen; der Kern hebt mit
 # dem Release dieses Stands von 1.21.0 auf 1.27.1 an (Probe-Paar), alle uebrigen Fassungen bleiben. CI, Build-Probe und Deploy installieren mit
 # `pip install -r requirements.txt -c constraints.txt`. So prueft die CI genau den Stand, der ausgerollt wird.

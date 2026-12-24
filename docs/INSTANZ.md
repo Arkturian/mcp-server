@@ -799,6 +799,14 @@ Abhängigkeiten: comm-api mit #5803. Ältere Stände antworten 404. Konfiguratio
 `call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Rechte prüft comm-api: Schalter `drive_lesen` an der Quelle und Zugriff
 auf die Quelle wie beim Mail-Lesen. Prüfen: `tests/test_google_drive_tools_5803.py`. Rückweg: `git revert` und Release.
 
+## Mails ohne Entwurfskarte (#8322)
+
+`mail_ohne_karte` und `mail_ohne_karte_regel` auf dem Server `comm` (`selbstversand_tools.py`) rufen
+`/api/v1/selbstversand/<quelle>` von comm-api auf. Regel, Mengen, Sperrliste und Halt prüft comm-api; ohne Regel am
+Postfach antwortet es 403 `kein_selbstversand`. Abhängigkeit: comm-api mit #8322, ältere Stände antworten 404.
+Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Prüfen:
+`tests/test_selbstversand_tools_8322.py`. Rückweg: `git revert` und Release.
+
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 
 Agenten richten Postfächer über den bestehenden Schreibweg von comm-api ein (`/api/v1/postfaecher`). Die Werkzeuge liegen auf dem Server `comm` (`postfach_tools.py`):

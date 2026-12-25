@@ -36,7 +36,7 @@ def test_wurzel_nennt_den_commit_ohne_ausweis(monkeypatch, commit):
     assert antwort.status_code == 200
     d = antwort.json()
     assert d["commit"] == commit and d["name"] == "arkturian-mcp" and isinstance(d["servers"], list)
-    assert set(d) == {"name", "version", "commit", "servers"}      # nichts Internes dazu (#2893)
+    assert set(d) == {"name", "version", "commit", "nachweis", "servers"}      # nichts Internes dazu (#2893)
 
 
 def test_workflow_ohne_docker_secrets_und_fremden_zweig():

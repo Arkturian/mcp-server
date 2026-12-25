@@ -26,7 +26,7 @@ import os
 import time
 import base64
 from contextlib import AsyncExitStack
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Union
 
 import httpx
 import uvicorn
@@ -35,6 +35,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 import aufgaben_uebergang
 import laufstand
+from gateway_nachweis import GatewayNachweis
+from rollen_absage import fester_text
 from agent_identity_header import set_agent_name
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -304,6 +306,9 @@ SWFME_API_BASE = os.getenv("SWFME_API_BASE", "").strip().rstrip("/")
 # Shared secret for cross-node IACP role addressing. Must match IACP_TOKEN
 # env on every cloud-api in the federation. Used by send_to_role().
 IACP_TOKEN = os.getenv("IACP_TOKEN", "").strip()
+# #8460: Erkennt die cloud-api diesen Nachweis? Gefragt beim Start und von GET /health, gezeigt in GET /.
+_nachweis = GatewayNachweis(lambda: CLOUD_API_BASE, lambda: IACP_TOKEN)
+_nachweis_aufgabe = None                # laufende Pruefung vom Start; festgehalten, damit sie nicht verfaellt
 
 # --------------------------------------------------------------------------- #
 # MCP server filtering — selective deployment
@@ -385,7 +390,10 @@ async def _fetch_json(
     content: Optional[str] = None,
     form: Optional[Dict[str, str]] = None,
     timeout: Optional[float] = None,
+    fester_text: Optional[Callable[[int, Any], str]] = None,
 ) -> Any:
+    """`fester_text(status, rumpf)` (#8460): Bei einem Fehler stehen nur dieser Text und die Fehlerklasse im Journal und in
+    der Ausnahme, nie die Antwort. Fuer Aufrufe, deren Antwort den Ausweis dieses Gateways wiederholen koennte."""
     _pfad_sicher(url)
     async with httpx.AsyncClient(timeout=timeout or HTTP_TIMEOUT) as client:
         try:
@@ -440,12 +448,19 @@ async def _fetch_json(
                     if not isinstance(detail, str):
                         detail = json.dumps(detail)
             except Exception:
-                pass
+                body_json = None
+            if fester_text is not None:
+                grund = fester_text(exc.response.status_code, body_json)
+                logger.error("HTTP error %s %s: %s", method, url, grund)
+                raise RuntimeError(grund) from None
             logger.error("HTTP error %s %s: %s", method, url, body_text)
             raise RuntimeError(
                 f"Upstream {exc.response.status_code} from {method} {url}: {detail or 'no detail'}"
             ) from exc
         except httpx.HTTPError as exc:
+            if fester_text is not None:
+                logger.error("Request to %s failed: %s", url, type(exc).__name__)
+                raise RuntimeError(f"nicht_erreichbar: Die Gegenstelle antwortet nicht ({type(exc).__name__}).") from None
             logger.error("Request to %s failed: %s", url, exc)
             raise
 
@@ -14630,23 +14645,28 @@ async def cloud_send_to_role(
     # cloud-api mit dem Foederationsschluessel. Jetzt: nur gepruefte Agenten,
     # Rolle nach Muster, als ein Segment; Absender ist der Agent aus dem
     # Token (from_session -> can_contact), `user_id` aus dem Argument zaehlt nicht.
+    # #8460: Eine Absage ist ein Werkzeugfehler (isError), nie ein gewoehnliches Ergebnis mit `error` darin.
     from auth import current_caller_verified_agent
     if not IACP_TOKEN:
-        return {"error": "IACP_TOKEN env not configured on this MCP server"}
+        raise RuntimeError("send_to_role: IACP_TOKEN env not configured on this MCP server")
     absender = current_caller_verified_agent()
     if not absender:
-        return {"error": "send_to_role_nur_fuer_agenten",
-                "hint": "send_to_role braucht ein Agenten-Token; Menschen erreichen Agenten ueber send_message."}
+        raise RuntimeError("send_to_role_nur_fuer_agenten: send_to_role braucht ein Agenten-Token; "
+                           "Menschen erreichen Agenten ueber send_message.")
     rolle = (role or "").strip()
     if not _ROLLE_RE.fullmatch(rolle):
-        return {"error": "role_invalid", "hint": "Rolle: Buchstaben, Ziffern, '-' und '_', hoechstens 64 Zeichen"}
-    return await _fetch_json(
+        raise RuntimeError("role_invalid: Rolle: Buchstaben, Ziffern, '-' und '_', hoechstens 64 Zeichen")
+    antwort = await _fetch_json(
         "POST",
         f"{CLOUD_API_BASE}/api/iacp/send/{_seg(rolle)}",
         headers=_cloud_request_headers(),
         json_body={"text": text, "user_id": absender, "from_session": absender},
         timeout=30.0,
+        fester_text=fester_text,
     )
+    if isinstance(antwort, dict) and antwort.get("error"):       # die Route antwortet auch bei einer Absage mit HTTP 200
+        raise RuntimeError(fester_text(200, antwort))
+    return antwort
 
 
 _ROLLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -16680,6 +16700,9 @@ async def startup() -> None:
         _asyncio.get_event_loop().create_task(_ap.protokoll().schreib_schleife())
     except Exception as _e:
         logger.warning("aufruf-protokoll: Schreiber nicht gestartet: %s", _e)
+    # #8460: im Hintergrund, der Start wartet nicht auf die cloud-api.
+    global _nachweis_aufgabe
+    _nachweis_aufgabe = _asyncio.get_running_loop().create_task(_nachweis.beim_start())
     for name, stack, mcp in _all_mcps():
         if ENABLED_MCPS is not None and name not in ENABLED_MCPS:
             continue
@@ -16737,9 +16760,11 @@ async def root_route() -> Dict[str, Any]:
 
     Aus dieser Liste baut jeder Knoten den Katalog seiner Agenten (cloud-api mcp_katalog, #3714). `assistent` nimmt nie
     einen Agenten an (auth.assistent_trennung, #7512) und fehlt deshalb hier (#7567): Agenten mit Platzhalterrecht
-    bekamen ihn sonst in ihre Liste, und jeder Start gab 403."""
+    bekamen ihn sonst in ihre Liste, und jeder Start gab 403.
+
+    `nachweis`: gilt | ungueltig | nicht_geprueft, ob die cloud-api dieses Gateway erkennt (#8460), nie der Wert."""
     import auth as _auth
-    return {"name": "arkturian-mcp", "version": "3.0.0", "commit": laufstand.COMMIT,
+    return {"name": "arkturian-mcp", "version": "3.0.0", "commit": laufstand.COMMIT, "nachweis": _nachweis.stand,
             "servers": sorted(_ALLE_GEMOUNTETEN - {_auth.ASSISTENT_SERVER})}
 
 
@@ -16891,6 +16916,7 @@ def _health_probes() -> List[tuple]:
         probes.append(("business", "business", business_service_health))
     if COMM_API_KEY:
         probes.append(("comm", "comm", comm_service_health))
+    probes.append(("cloud_nachweis", "cloud", _nachweis.probe))      # #8460
     return [p for p in probes if ENABLED_MCPS is None or p[1] in ENABLED_MCPS]
 
 

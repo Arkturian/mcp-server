@@ -117,7 +117,8 @@ def test_tools_list_wird_nicht_als_aufruf_gezaehlt(gw, monkeypatch):
 
 def test_root_nennt_keine_internen_adressen():
     out = asyncio.run(server.root_route())
-    assert set(out) == {"name", "version", "commit", "servers"}
+    assert set(out) == {"name", "version", "commit", "nachweis", "servers"}
+    assert out["nachweis"] in {"gilt", "ungueltig", "nicht_geprueft"}      # #8460: nur das Urteil, nie Wert oder Adresse
     assert "http" not in json.dumps(out)
 
 

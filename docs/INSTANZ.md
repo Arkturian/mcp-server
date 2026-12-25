@@ -1165,6 +1165,33 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
 - Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.
 
+## Nachweis des Gateways selbst prüfen (#8460, 25.12.2026)
+
+### Zweck
+Das Gateway weist sich bei der cloud-api mit `IACP_TOKEN` aus. Vom 18. bis 24.12.2026 stand am Hub nach einem Umzug ein überholter Wert (#8458). `send_to_role` scheiterte, und niemand merkte es, weil die Absage wie ein gewöhnliches Ergebnis aussah.
+
+### Regeln
+- **Gefragt wird** `GET {CLOUD_API_BASE}/api/sendetor/stand` nur mit diesem Kopf (`gateway_nachweis.py`). Die Route liest nur und antwortet 200 oder 401. 200 heißt `gilt`, 401 und 403 heißen `ungueltig`, alles andere heißt `nicht_geprueft`: kein Wert gesetzt, cloud-api nicht erreichbar oder älter als die Route (#4882).
+- **Wann:** beim Start im Hintergrund, bis es ein Urteil gibt (höchstens zehnmal, alle 30 s), danach bei jeder Probe von `/health`. Der Start wartet nicht darauf.
+- **Wo es steht:** `GET /` im Feld `nachweis`. In `/health` als `cloud_nachweis`: `ok`, bei `ungueltig` `fehler` und 207, ohne Urteil fehlt der Eintrag. Beim Wechsel auf `ungueltig` steht eine Fehlerzeile im Journal (`gateway_nachweis`).
+- **Der Wert steht nirgends,** weder in einer Antwort noch im Journal.
+- **Kein Rückweg deswegen:** Der Deploy prüft weiter nur `commit` und den öffentlichen Aufruf. Der vorige Stand hätte denselben falschen Wert.
+- **`send_to_role`:** Jede Absage ist ein Werkzeugfehler (`isError`), auch die der cloud-api mit HTTP 200 und `error`. Weitergegeben wird nie der Wortlaut der Antwort, nur ein bekannter Grund mit festem Text (`rollen_absage.py`), sonst der HTTP-Status oder die Fehlerklasse. Das gilt schon für die Zeile im Journal (`_fetch_json(…, fester_text=…)`), denn der Aufruf trägt den Nachweis des Gateways. Einen neuen Grund trägt man dort ein.
+
+### Konfiguration
+`IACP_TOKEN` und `CLOUD_API_BASE` wie bisher, am Hub aus `/etc/mcp-server/mcp-server.env`, auf Kundeninstanzen aus der `.env` des Dienstes. Kein neuer Wert.
+
+### Prüfen
+- `curl -s 127.0.0.1:8004/` (Kundeninstanz: Port 8080) zeigt `"nachweis":"gilt"`.
+- `tests/test_gateway_nachweis_8460.py`: `GET /`, `GET /health` und `tools/call` am echten Weg, cloud-api nachgebaut.
+
+### Rückweg
+Revert und Release, keine Daten. Zuletzt geprobt: noch nicht, folgt beim Ausrollen.
+
+### Bekannte Grenzen
+- Wird der Wert im Betrieb falsch, etwa weil die cloud-api einen neuen bekommt, fällt es erst beim nächsten Abruf von `/health` oder beim nächsten Start auf.
+- Geprüft wird nur der Ausweis gegenüber der cloud-api, nicht die Schlüssel anderer Dienste.
+
 ## Drive: Dateien im eigenen Bereich verwalten (#5614)
 
 Alex, 13.12.2026: Im eigenen Bereich darf ein Agent im Auftrag des Besitzers alles, was der Besitzer darf. Der Server `drive` (`drive_tools.py`) hat dafür zusätzlich:

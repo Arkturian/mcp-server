@@ -168,20 +168,22 @@ def gesendet(monkeypatch):
 def test_send_to_role_nur_fuer_agenten(gesendet):
     t = _kontext(name="mensch@example.test", agent=False)
     try:
-        r = asyncio.run(server.cloud_send_to_role("finance", "hallo"))
+        with pytest.raises(RuntimeError, match="send_to_role_nur_fuer_agenten"):        # #8460: Werkzeugfehler
+            asyncio.run(server.cloud_send_to_role("finance", "hallo"))
     finally:
         _zurueck(t)
-    assert r["error"] == "send_to_role_nur_fuer_agenten" and gesendet == []
+    assert gesendet == []
 
 
 @pytest.mark.parametrize("rolle", ["../../api/sessions/X/restart", "a/b", "fin?x=1", "", "a b", "x" * 65, "..", "%2e%2e"])
 def test_send_to_role_rolle_nach_muster(gesendet, rolle):
     t = _kontext(name="AppDev", agent=True)
     try:
-        r = asyncio.run(server.cloud_send_to_role(rolle, "hallo"))
+        with pytest.raises(RuntimeError, match="role_invalid"):
+            asyncio.run(server.cloud_send_to_role(rolle, "hallo"))
     finally:
         _zurueck(t)
-    assert r["error"] == "role_invalid" and gesendet == []
+    assert gesendet == []
 
 
 def test_send_to_role_mit_absender_aus_dem_token(gesendet):

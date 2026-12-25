@@ -33,6 +33,8 @@ def cloud(monkeypatch):
         stand["rufe"].append((r.method, r.url.path, r.headers.get("x-iacp-token")))
         if isinstance(stand["antwort"], Exception):
             raise stand["antwort"]
+        if isinstance(stand["antwort"], httpx.Response):
+            return stand["antwort"]
         if stand["antwort"]:
             return httpx.Response(stand["antwort"], json={"detail": "x"})
         gilt = r.headers.get("x-iacp-token") == RICHTIG
@@ -142,15 +144,35 @@ def rolle_rufen(rolle="finance", agent=True):
 
 
 @pytest.mark.parametrize("token, rolle, agent, rolle_antwort, text", [
-    (FALSCH, "finance", True, None, "invalid or missing X-IACP-Token"), ("", "finance", True, None, "IACP_TOKEN env not configured"),
+    (FALSCH, "finance", True, None, "nachweis_ungueltig"), ("", "finance", True, None, "IACP_TOKEN env not configured"),
     (RICHTIG, "a/b", True, None, "role_invalid"), (RICHTIG, "finance", False, None, "send_to_role_nur_fuer_agenten"),
-    (RICHTIG, "finance", True, {"error": "no session owns role 'finance'"}, "no session owns role")])
+    (RICHTIG, "finance", True, {"error": "no session found for role 'finance' on any node"}, "rolle_ohne_sitzung"),
+    (RICHTIG, "finance", True, {"error": "RBAC: 'AppDev' is not permitted to contact 'X' (role 'finance')"}, "kontakt_nicht_erlaubt"),
+    (RICHTIG, "finance", True, {"error": "Absender passt nicht", "code": "absender_nicht_gedeckt"}, "absender_nicht_gedeckt")])
 def test_absage_ist_ein_werkzeugfehler(cloud, token, rolle, agent, rolle_antwort, text):
     cloud["token"](token)
     if rolle_antwort:
         cloud["rolle"] = rolle_antwort
     fehler, inhalt = rolle_rufen(rolle, agent)
     assert fehler and text in inhalt and FALSCH not in inhalt and RICHTIG not in inhalt
+
+
+@pytest.mark.parametrize("antwort, text", [
+    (httpx.Response(200, json={"error": f"kaputt {RICHTIG}"}), "abgelehnt: Die cloud-api hat die Nachricht nicht angenommen (HTTP 200)"),
+    (httpx.Response(200, json={"error": {"wert": RICHTIG}}), "HTTP 200"),
+    (httpx.Response(200, json={"error": f"no session found for role '{RICHTIG}'"}), "rolle_ohne_sitzung"),
+    (httpx.Response(503, json={"detail": f"weg {RICHTIG}"}), "HTTP 503"), (httpx.Response(500, text=f"<html>{RICHTIG}"), "HTTP 500"),
+    (httpx.Response(422, json={"detail": {"error": "geheimnis_im_text", "art": "x", "message": RICHTIG}}), "geheimnis_im_text"),
+    (httpx.ReadTimeout(f"zu lang {RICHTIG}"), "nicht_erreichbar: Die Gegenstelle antwortet nicht (ReadTimeout)"),
+    (httpx.ConnectError(f"weg {RICHTIG}"), "ConnectError")])
+def test_wiederholter_nachweis_steht_weder_im_ergebnis_noch_im_journal(cloud, caplog, antwort, text):
+    """46297 M1: Eine Gegenstelle, die den Ausweis im Fehlertext wiederholt."""
+    caplog.set_level(logging.DEBUG)
+    cloud["token"](RICHTIG)
+    cloud["antwort"] = antwort
+    fehler, inhalt = rolle_rufen()
+    protokoll = "\n".join(logging.Formatter().format(r) for r in caplog.records)           # samt Ausnahmetexten
+    assert fehler and text in inhalt and RICHTIG not in inhalt and RICHTIG not in protokoll
 
 
 def test_zustellung_bleibt_ein_ergebnis(cloud):

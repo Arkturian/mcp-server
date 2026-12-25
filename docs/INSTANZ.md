@@ -1176,7 +1176,7 @@ Das Gateway weist sich bei der cloud-api mit `IACP_TOKEN` aus. Vom 18. bis 24.12
 - **Wo es steht:** `GET /` im Feld `nachweis`. In `/health` als `cloud_nachweis`: `ok`, bei `ungueltig` `fehler` und 207, ohne Urteil fehlt der Eintrag. Beim Wechsel auf `ungueltig` steht eine Fehlerzeile im Journal (`gateway_nachweis`).
 - **Der Wert steht nirgends,** weder in einer Antwort noch im Journal.
 - **Kein Rückweg deswegen:** Der Deploy prüft weiter nur `commit` und den öffentlichen Aufruf. Der vorige Stand hätte denselben falschen Wert.
-- **`send_to_role`:** Jede Absage ist ein Werkzeugfehler (`isError`), auch die der cloud-api mit HTTP 200 und `error`.
+- **`send_to_role`:** Jede Absage ist ein Werkzeugfehler (`isError`), auch die der cloud-api mit HTTP 200 und `error`. Weitergegeben wird nie der Wortlaut der Antwort, nur ein bekannter Grund mit festem Text (`rollen_absage.py`), sonst der HTTP-Status oder die Fehlerklasse. Das gilt schon für die Zeile im Journal (`_fetch_json(…, fester_text=…)`), denn der Aufruf trägt den Nachweis des Gateways. Einen neuen Grund trägt man dort ein.
 
 ### Konfiguration
 `IACP_TOKEN` und `CLOUD_API_BASE` wie bisher, am Hub aus `/etc/mcp-server/mcp-server.env`, auf Kundeninstanzen aus der `.env` des Dienstes. Kein neuer Wert.

@@ -26,7 +26,7 @@ import os
 import time
 import base64
 from contextlib import AsyncExitStack
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Union
 
 import httpx
 import uvicorn
@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 import aufgaben_uebergang
 import laufstand
 from gateway_nachweis import GatewayNachweis
+from rollen_absage import fester_text
 from agent_identity_header import set_agent_name
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -389,7 +390,10 @@ async def _fetch_json(
     content: Optional[str] = None,
     form: Optional[Dict[str, str]] = None,
     timeout: Optional[float] = None,
+    fester_text: Optional[Callable[[int, Any], str]] = None,
 ) -> Any:
+    """`fester_text(status, rumpf)` (#8460): Bei einem Fehler stehen nur dieser Text und die Fehlerklasse im Journal und in
+    der Ausnahme, nie die Antwort. Fuer Aufrufe, deren Antwort den Ausweis dieses Gateways wiederholen koennte."""
     _pfad_sicher(url)
     async with httpx.AsyncClient(timeout=timeout or HTTP_TIMEOUT) as client:
         try:
@@ -444,12 +448,19 @@ async def _fetch_json(
                     if not isinstance(detail, str):
                         detail = json.dumps(detail)
             except Exception:
-                pass
+                body_json = None
+            if fester_text is not None:
+                grund = fester_text(exc.response.status_code, body_json)
+                logger.error("HTTP error %s %s: %s", method, url, grund)
+                raise RuntimeError(grund) from None
             logger.error("HTTP error %s %s: %s", method, url, body_text)
             raise RuntimeError(
                 f"Upstream {exc.response.status_code} from {method} {url}: {detail or 'no detail'}"
             ) from exc
         except httpx.HTTPError as exc:
+            if fester_text is not None:
+                logger.error("Request to %s failed: %s", url, type(exc).__name__)
+                raise RuntimeError(f"nicht_erreichbar: Die Gegenstelle antwortet nicht ({type(exc).__name__}).") from None
             logger.error("Request to %s failed: %s", url, exc)
             raise
 
@@ -14651,9 +14662,10 @@ async def cloud_send_to_role(
         headers=_cloud_request_headers(),
         json_body={"text": text, "user_id": absender, "from_session": absender},
         timeout=30.0,
+        fester_text=fester_text,
     )
     if isinstance(antwort, dict) and antwort.get("error"):       # die Route antwortet auch bei einer Absage mit HTTP 200
-        raise RuntimeError(f"send_to_role: {antwort['error']}")
+        raise RuntimeError(fester_text(200, antwort))
     return antwort
 
 

@@ -1186,7 +1186,7 @@ Das Gateway weist sich bei der cloud-api mit `IACP_TOKEN` aus. Vom 18. bis 24.12
 - `tests/test_gateway_nachweis_8460.py`: `GET /`, `GET /health` und `tools/call` am echten Weg, cloud-api nachgebaut.
 
 ### Rückweg
-Revert und Release, keine Daten. Zuletzt geprobt: noch nicht, folgt beim Ausrollen.
+Revert und Release, keine Daten. Zuletzt geprobt am 26.12.2026 am Hub, Umschalten von `aktuell` wie unter „Ausrollen“: zurück auf f8529a0a (vor #298) 00:05:59Z, wieder vor auf d440fea0 00:11:29Z. Health und öffentlicher Aufruf je 200, danach `"nachweis":"gilt"`. Fehlerzeilen gab es nur beim Abschalten selbst (eine laufende Aufgabe abgebrochen).
 
 ### Bekannte Grenzen
 - Wird der Wert im Betrieb falsch, etwa weil die cloud-api einen neuen bekommt, fällt es erst beim nächsten Abruf von `/health` oder beim nächsten Start auf.

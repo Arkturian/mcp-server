@@ -2008,6 +2008,34 @@ async def _signiert_ansehen(object_id: int, item: Dict[str, Any], max_px: int):
     return _McpImage(data=data, format=_bild_format(ctype)), meta, (name if verschl else None), verschl
 
 
+async def storage_datei_lesen(object_id: int, hoechstens: int):
+    """Inhalt einer Datei, die der aufrufende Agent lesen darf, hoechstens `hoechstens` Bytes (#8643).
+
+    Gleiches Tor wie assets_download und media_view: cloud-api signiert nur, was der Agent lesen darf, geholt wird
+    beim eigenen Storage ueber die Signatur, ohne Dienstschluessel. Oeffentliche Dateien haben keine Signatur.
+    Rueckgabe: die Bytes oder ein Fehler als dict mit `id` und `error`."""
+    _require_agent("board_schaubild_setzen")
+    res = await call_cloud_api("POST", "/api/agents/self/media-urls", json_body={"ids": [object_id]})
+    item = next((i for i in (res or {}).get("items", []) if i.get("id") == object_id), None)
+    if not item or not item.get("url"):
+        return {"id": object_id, "error": (item or {}).get("error") or "not_granted"}
+    if (await _meta_zum_link(item, object_id)).get("encrypted"):
+        return {"id": object_id, "error": "encrypted_not_supported"}
+    abruf = _eigener_storage_abruf(item["url"], object_id)
+    if abruf is None:                                            # oeffentlich: ohne Signatur, Privates gaebe hier 403
+        abruf = httpx.URL(f"{STORAGE_API_BASE.rstrip('/')}/storage/media/{int(object_id)}")
+    data = bytearray()
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        async with client.stream("GET", abruf) as r:
+            if r.status_code != 200:
+                return {"id": object_id, "error": f"storage_{r.status_code}"}
+            async for chunk in r.aiter_bytes():
+                data += chunk
+                if len(data) > hoechstens:
+                    return {"id": object_id, "error": "too_large", "max_bytes": hoechstens}
+    return bytes(data)
+
+
 def _bild_format(ctype: str) -> str:
     return {"image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(ctype, "jpeg")
 
@@ -5755,15 +5783,19 @@ async def content_sections_patch(
     vorgabe_id (statement), von/nach (pfeil), storage_id (bild), form
     (rechteck | ellipse | raute), punkte (strich: "dx,dy dx,dy ..." relative
     to x, y), x2/y2 (end of a linie), breite (strich, linie), spitze (linie:
-    keine | ende | beide), plus the board's text form and doc_version.
+    keine | ende | beide), plus the board's text form, doc_version and the
+    named drawings (schaubilder, see board_schaubild_setzen).
     Sorted by position (y, then x).
 
     Args:
         post_id: the board post id
+        detail: "voll" (default) or "knapp": only ids, kinds, positions, sizes
+            and arrow ends, no texts. Use it on boards with many objects.
     """,
 )
-async def content_board_get(post_id: int) -> Any:
-    return await call_content_api("GET", f"/api/v1/posts/{post_id}/board")
+async def content_board_get(post_id: int, detail: str = "voll") -> Any:
+    return await call_content_api("GET", f"/api/v1/posts/{post_id}/board",
+                                  params={"detail": detail} if detail != "voll" else None)
 
 
 @content_mcp.tool(
@@ -5782,12 +5814,17 @@ async def content_board_get(post_id: int) -> Any:
       "breite" 1-40 and "spitze" = "keine" | "ende" | "beide".
     - rahmen (frame): optional "text" as title.
     - bild (image): "storage_id" of a storage file.
-    - strich (freehand stroke) is drawn by people only: agents get 403
-      board_art_nicht_fuer_agenten; you may move one with board_objekt_aendern
-      but not change its "punkte".
+    - strich (curve): "punkte" = 2 to 200 points "dx,dy dx,dy ..." relative to
+      x, y; w and h are the bounding box of the points. Optional "breite" 1-40,
+      "rund": true (smooth through every point, else straight segments),
+      "strichart": "gestrichelt". Example: {"art": "strich", "x": 100, "y": 200,
+      "w": 80, "h": 40, "punkte": "0,40 0,0 40,0 40,30 80,30", "breite": 3,
+      "farbe": "#d9480f"}. Otherwise 422 board_kurve_zu_wenige_punkte or
+      board_kurve_zu_viele_punkte.
     Optional "farbe" ("#rrggbb"), "z", and up to 16 own simple fields.
     Up to 200 objects per call. Invalid objects: 422 with the error code
-    and index; an existing id: 409.
+    and index; an existing id: 409. For a whole drawing, or one you want to
+    update later, use board_schaubild_setzen with a file.
 
     Args:
         post_id: the board post id
@@ -5810,7 +5847,10 @@ async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, An
     `felder` sets values, e.g. {"x": 120, "y": 80} to move,
     {"text": "new wording"} to rewrite the text (only the changed part is
     replaced, a person typing in the same text at the same time keeps
-    their input), {"von": "a", "nach": "b"} to reconnect an arrow.
+    their input), {"von": "a", "nach": "b"} to reconnect an arrow,
+    {"punkte": "0,0 40,25 80,0", "w": 80, "h": 25} to reshape a curve (strich,
+    2 to 200 points relative to x, y; w and h are their bounding box).
+    Drawings with more points were made by hand: you may move those, not redraw them.
     `entfernen` removes optional fields, e.g. ["vorgabe_id", "farbe"].
     "art" cannot change (delete and recreate instead).
 
@@ -7993,6 +8033,10 @@ artrack_app = artrack_mcp.streamable_http_app()
 # Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
 from kanal_tools import register_kanal_tools  # noqa: E402
 register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen, ich=_kanal_ich)
+# Ganze Schaubilder aufs Board (#8643). Die Lambdas halten call_content_api in den Tests austauschbar.
+from board_tools import register_board_tools  # noqa: E402
+register_board_tools(content_mcp, lambda *a, **kw: call_content_api(*a, **kw),
+                     lambda nr, hoechstens: storage_datei_lesen(nr, hoechstens))
 
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()

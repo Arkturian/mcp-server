@@ -525,6 +525,27 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 - **Rückweg:** `git revert` des Commits, dann `./devops release`. Daten sind nicht betroffen. Zuletzt geprobt am:
   noch nicht.
 
+## Schaubilder aufs Board (#8643)
+
+### Zweck
+`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder darin bindet der Agent mit `media_bind`. `board_get(detail="knapp")` lässt Texte weg.
+
+### Abhängigkeiten
+- content-api ab dem Merge von #8643 (`PUT /api/v1/posts/{id}/board/schaubilder/{name}`, `GET /board?detail=`). Davor kommt 404 bzw. bleibt `detail` ohne Wirkung.
+- cloud-api der Instanz (`POST /api/agents/self/media-urls`) und storage-api unter `STORAGE_API_BASE`: Die Datei holt das Gateway wie `assets_download` nur mit dem, was der Agent lesen darf, beim eigenen Storage und ohne Dienstschlüssel. Höchstens 1 MB, nichts Verschlüsseltes.
+
+### Konfiguration und Einrichten
+Keine eigene Konfiguration, nichts von Hand.
+
+### Prüfen
+Tests in `tests/test_board_schaubild_8643.py`. Am Board: eine Datei zweimal setzen, die zweite Antwort nennt nur `unveraendert`. Mit einer fremden privaten Datei kommt `not_granted`, und das Board bleibt, wie es ist.
+
+### Rückweg
+Revert über das Release des mcp-server, keine Daten. Schon gelegte Schaubilder bleiben gewöhnliche Objekte. Zuletzt geprobt am: noch nicht.
+
+### Bekannte Grenzen
+Eine Datei des Menschen liest der Agent nur, wenn dieser das Gespräch begonnen hat (wie bei `assets_download`). Schreiben zwei Agenten dasselbe Schaubild im selben Augenblick, gilt je Feld der letzte.
+
 ## Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12)
 
 ### Zweck

@@ -5789,16 +5789,21 @@ def _binden_grund(status: int, rumpf: Any) -> str:
 
 
 async def bild_ans_board_binden(post_id: int, storage_id: int) -> Optional[str]:
-    """Derselbe Aufruf wie media_bind, nur mit dem Ausweis des Aufrufers. None, wenn gebunden, sonst der Grund."""
+    """Derselbe Aufruf wie media_bind, nur mit dem Ausweis des Aufrufers. None, wenn gebunden, sonst der Grund.
+
+    Gebunden heisst: Die content-api bestaetigt genau dieses Bild an genau diesem Beitrag. `created: false` ist auch
+    eine Bestaetigung (schon gebunden). Eine leere oder andere Antwort mit 2xx ist keine."""
     try:
-        await _fetch_json("POST", f"{CONTENT_API_BASE}/api/v1/posts/{int(post_id)}/media-grants",
+        antwort = await _fetch_json("POST", f"{CONTENT_API_BASE}/api/v1/posts/{int(post_id)}/media-grants",
                           headers=_caller_auth_headers(), json_body={"storage_id": int(storage_id)},
                           fester_text=_binden_grund)
-    except ValueError:                                           # 2xx ohne JSON: nicht bestaetigt
+    except ValueError:                                           # 2xx ohne JSON
         return "unerwartete_antwort"
     except RuntimeError as e:                                    # fester Text aus _binden_grund oder nicht_erreichbar
         return str(e).split(":", 1)[0]
-    return None
+    bestaetigt = (isinstance(antwort, dict) and antwort.get("storage_id") == int(storage_id)
+                  and antwort.get("scope") == f"content-post:{int(post_id)}" and isinstance(antwort.get("created"), bool))
+    return None if bestaetigt else "unerwartete_antwort"
 
 
 @content_mcp.tool(

@@ -26,6 +26,11 @@ def _rufe(name, argumente):
     return json.loads(teile[0].text)
 
 
+def _zusage(nr, **anders):
+    """Antwort der content-api auf eine Bindung (post_media.bind_media)."""
+    return {"storage_id": nr, "scope": "content-post:7", "created": True, **anders}
+
+
 @pytest.fixture
 def netz(monkeypatch):
     """content-api, cloud-api und Storage als Attrappen. `n.datei`: Inhalt, den Storage liefert."""
@@ -52,7 +57,7 @@ def netz(monkeypatch):
         if request.url.path.endswith("/media-grants"):
             nr = json.loads(request.content)["storage_id"]
             n.gebunden.append((str(request.url), nr, dict(request.headers)))
-            antwort = n.absagen.get(nr, httpx.Response(201, json={"storage_id": nr, "created": True}))
+            antwort = n.absagen.get(nr, httpx.Response(201, json=_zusage(nr)))
             if isinstance(antwort, Exception):
                 raise antwort
             return antwort
@@ -202,6 +207,24 @@ def test_gruende_sind_bekannte_codes_und_kein_dienstwort_steht_im_protokoll(netz
     assert "not_own_file" in caplog.text, "der Code steht im Journal"
     for wort in (geheim, "unbekannterwert", "ausweis-des-agenten"):
         assert wort not in caplog.text and wort not in json.dumps(aus), wort
+
+
+@pytest.mark.parametrize("antwort", [
+    httpx.Response(201), httpx.Response(204), httpx.Response(201, json={}), httpx.Response(201, json=[]),
+    httpx.Response(201, json=None), httpx.Response(201, json=_zusage(12)),
+    httpx.Response(201, json=_zusage(11, scope="content-post:8")), httpx.Response(201, json=_zusage(11, scope=None)),
+    httpx.Response(201, json=_zusage(11, created=None)), httpx.Response(201, json=_zusage(11, created="ja"))])
+def test_erfolg_ohne_bestaetigung_zaehlt_nicht_als_gebunden(netz, antwort):
+    """ReviewCodex 46378: Nur die Zusage fuer genau dieses Bild an genau diesem Board zaehlt."""
+    netz.absagen, netz.am_board = {11: antwort}, [11]
+    offen = {"gebunden": 0, "nicht_gebunden": {"anzahl": 1, "gruende": {"11": "unerwartete_antwort"}}}
+    assert _schaubild(netz, [11], bilder_binden=[11])["bindung"] == offen
+    assert _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [_bild("b1", 11)]})["bindung"] == offen
+
+
+def test_schon_gebunden_zaehlt_als_gebunden(netz):
+    netz.absagen, netz.am_board = {11: httpx.Response(201, json=_zusage(11, created=False))}, [11]
+    assert _schaubild(netz, [11], bilder_binden=[11])["bindung"] == {"gebunden": 1}
 
 
 def test_viele_absagen_nennen_die_gesamtzahl(netz):

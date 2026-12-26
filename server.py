@@ -14860,6 +14860,9 @@ async def cloud_profilbild_setzen(session_name: str, storage_id: int | None) -> 
         "max_idle_minutes (int, 0=never), auto_restart (bool), "
         "effort (str: low/medium/high/xhigh/max/auto), model (str), "
         "parent (str: name of the parent agent, one level only; \"\" removes it), "
+        "priority (int, default 0) and pin (bool): who is put to sleep when the node runs out of memory or slots. "
+        "Each priority level makes it less likely, pin=true never. Pin only agents that must stay awake, e.g. with "
+        "watchers of their own; the more are pinned, the less the memory guard can do. "
         "pinned_resume_session_id (str: conversation the agent resumes at its next start; "
         "\"\" clears the pin, e.g. when it points to a blocked Codex thread; the answer names "
         "the old and new value, effective at the next start), "
@@ -14891,6 +14894,8 @@ async def cloud_session_config(
     codex_laufart: str | None = None,
     neu_starten: bool | None = None,
     claude_laufart: str | None = None,
+    priority: int | None = None,
+    pin: bool | None = None,
 ) -> Dict[str, Any]:
     if neu_starten and (codex_laufart is None or claude_laufart is not None):
         # #4421: neu_starten gilt nur fuer den Wechsel der Laufart. Als `restart` an cloud-api wuerde es auch einen
@@ -14913,6 +14918,10 @@ async def cloud_session_config(
         body["model"] = model
     if parent is not None:
         body["parent"] = parent   # cloud-api prueft: eine Ebene, keine Zyklen, Eltern existiert
+    if priority is not None:
+        body["priority"] = priority
+    if pin is not None:
+        body["pin"] = pin         # #8548: Recht wie bei den uebrigen Feldern, geprueft in der cloud-api
     if pinned_resume_session_id is not None:
         # #3786: "" leert den Pin (das Werkzeug kann null nicht von "nicht angegeben" trennen).
         # cloud-api prueft die Faden-ID (422 invalid_resume_id) und das Recht (Besitzer, Admin,

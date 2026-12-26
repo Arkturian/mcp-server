@@ -68,6 +68,9 @@ Das Werkzeug `session_config` des Cloud-Gateways reicht das optionale Feld `clau
 `knoten` übernimmt die Vorgabe aus der Config-API, `tmux` und `stream-json` wählen den Weg ausdrücklich.
 Das Gateway braucht keine neue Einstellung. Voraussetzung ist die cloud-api mit dem Feld aus #5883.
 
+Ebenso `priority` und `pin` (#8548): Sie schützen einen Agenten davor, bei knappem Speicher schlafen gelegt zu werden. Recht und
+Wert prüft die cloud-api. Rückweg: Revert, keine Daten. Test: `tests/test_session_config_parent.py`.
+
 Der Aufruf meldet `claude_laufart.alt`, `claude_laufart.neu` und `laufart_wirkt`. Die cloud-api prüft
 Berechtigung und Ziel. Bei 403 oder 422 den zurückgegebenen Grund beachten. Fehlen die Antwortfelder,
 vor einem Neustart die Fassung der cloud-api prüfen. `neu_starten=true` ist weiterhin Codex vorbehalten.

@@ -51,6 +51,15 @@ def test_beschreibung_nennt_parent():
     assert 'parent (str: name of the parent agent' in QUELLE.read_text()
 
 
+def test_8548_schutz_vor_dem_schlafenlegen():
+    """Vorher empfahl die cloud-api `pin`, und kein Werkzeug konnte ihn setzen. `False` und 0 heissen zuruecknehmen."""
+    f, rufe = _werkzeug()
+    asyncio.run(f("Login", pin=True, priority=2))
+    asyncio.run(f("Login", pin=False, priority=0))
+    asyncio.run(f("Login", auto_restart=True))
+    assert [r[2] for r in rufe] == [{"priority": 2, "pin": True}, {"priority": 0, "pin": False}, {"auto_restart": True}]
+
+
 def _sammel():
     baum = ast.parse(QUELLE.read_text())
     # #4712: session_config_bulk ruft _cloud_antwort; sie wird mit herausgeloest.

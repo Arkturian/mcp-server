@@ -676,6 +676,9 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
           Ruf es als Erstes in diesem Zug auf, danach zeichnest du mit `board_objekte_anlegen` und
           `board_objekt_aendern`. Es gilt bis auf Widerruf, auch in späteren Zügen. 403 heißt: nicht umgehen, sondern
           deinen Menschen bitten, es dir selbst zu schreiben.
+          `beleg` ist dabei Pflicht: wo und wann er es beauftragt hat und wenige Worte daraus, 10 bis 300 Zeichen, etwa
+          `26.12. im Portal, „zeichne das auf das Board“` oder `Beitrag 7776, 25.12.`. Steht der Auftrag in einem
+          früheren Zug, nenn diesen. Der Text steht im Rechtebericht, also keine ganzen Nachrichten und nichts Privates.
         - **Als Schritt eines Projekts:** `paket` als `<Beitrag>/<Planschlüssel>`, etwa `6465/I7`. Es ist in der
           Ausführung, sein Tor ist offen, und du bist der Zuständige oder ein Freigeber hat deinen Zug begonnen.
         - `recht`: `read` oder `write`. `space`: Name oder id.
@@ -684,7 +687,7 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - Wer gerade darf: `board_agenten`.""",
     )
     async def board_freigabe(space: Union[int, str], agent: str, paket: Optional[str] = None, recht: str = "write",
-                             entziehen: bool = False) -> Any:
+                             entziehen: bool = False, beleg: Optional[str] = None) -> Any:
         sid = await space_id_von(str(space))
         if not isinstance(sid, int):
             return sid
@@ -692,7 +695,7 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
             return await transport("DELETE", f"{API}/spaces/{_seg(sid)}/board/agenten/{_seg(agent)}",
                                    params=_drop_none({"paket": paket}))
         return await transport("POST", f"{API}/spaces/{_seg(sid)}/board/agenten",
-                               json_body=_drop_none({"agent": agent, "recht": recht, "paket": paket}))
+                               json_body=_drop_none({"agent": agent, "recht": recht, "paket": paket, "beleg": beleg}))
 
     @mcp.tool(
         name="board_agenten",

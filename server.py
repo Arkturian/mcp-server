@@ -5787,9 +5787,10 @@ async def bild_ans_board_binden(post_id: int, storage_id: int) -> Optional[str]:
     description="""Read a live whiteboard (board post, doc_type "board").
 
     Returns every object with id, art (statement | notiz | pfeil | rahmen |
-    bild | text | form | strich | linie), x, y, w, h, optional z and farbe,
-    text (statement, notiz, text, form, rahmen title, pfeil/linie label),
-    vorgabe_id (statement), von/nach (pfeil), storage_id (bild), form
+    bild | dokument | text | form | strich | linie), x, y, w, h, optional z
+    and farbe, text (statement, notiz, text, form, title of a rahmen or
+    dokument, label of a pfeil or linie), vorgabe_id (statement), von/nach
+    (pfeil), storage_id (bild, dokument), beitrag_id (dokument: a post), form
     (rechteck | ellipse | raute), punkte (strich: "dx,dy dx,dy ..." relative
     to x, y), x2/y2 (end of a linie), breite (strich, linie), spitze (linie:
     keine | ende | beide), plus the board's text form, doc_version and the
@@ -5811,8 +5812,8 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
     name="board_objekte_anlegen",
     description="""Add objects to a live whiteboard. Open browsers see them at once.
 
-    Each object: {"art": "statement"|"notiz"|"pfeil"|"rahmen"|"bild"|"text"|
-    "form"|"linie", "x": num, "y": num, "w": num, "h": num, ...}. Optional
+    Each object: {"art": "statement"|"notiz"|"pfeil"|"rahmen"|"bild"|"dokument"|
+    "text"|"form"|"linie"|"strich", "x": num, "y": num, "w": num, "h": num, ...}. Optional
     "id" (letters, digits, _ and -, max 64; the server picks "o-…" if omitted).
     - statement / notiz / text: "text" required; statement may carry
       "vorgabe_id". text is free text on the canvas without a note.
@@ -5823,6 +5824,10 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
       "breite" 1-40 and "spitze" = "keine" | "ende" | "beide".
     - rahmen (frame): optional "text" as title.
     - bild (image): "storage_id" of a storage file.
+    - dokument (card for a file or a post): "text" = its title, and exactly one
+      of "storage_id" (PDF, table, any file) or "beitrag_id" (a post id). The
+      card opens it but gives nobody access to it. Everyone who may read the
+      board sees the title: write only what they may know.
     - strich (curve): "punkte" = 2 to 200 points "dx,dy dx,dy ..." relative to
       x, y; w and h are the bounding box of the points. Optional "breite" 1-40,
       "rund": true (smooth through every point, else straight segments),
@@ -5868,6 +5873,8 @@ async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, An
     2 to 200 points relative to x, y; w and h are their bounding box).
     Drawings with more points were made by hand: you may move those, not redraw them.
     `entfernen` removes optional fields, e.g. ["vorgabe_id", "farbe"].
+    To point a dokument somewhere else, do both in one call: {"beitrag_id": 7}
+    in `felder` and ["storage_id"] in `entfernen` (or the other way round).
     "art" cannot change (delete and recreate instead).
 
     Args:

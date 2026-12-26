@@ -62,3 +62,13 @@ def test_beschreibungen_nennen_die_neuen_arten_5449():
         assert teil in tools["board_get"], teil
     assert "board_art_nicht_fuer_agenten" not in anlegen, "die Sperre gibt es seit #8648 nicht mehr"
     assert "punkte" in tools["board_objekt_aendern"]
+
+
+def test_beschreibungen_nennen_dokumente_8762():
+    """Eine Karte fuer eine Datei oder einen Beitrag: Agenten kennen beide Ziele und wissen, wer den Titel sieht."""
+    tools = {t.name: " ".join(t.description.split()) for t in asyncio.run(server.content_mcp.list_tools())}
+    anlegen = tools["board_objekte_anlegen"]
+    for teil in ('"dokument"', '"beitrag_id"', "exactly one", "gives nobody access", "sees the title"):
+        assert teil in anlegen, teil
+    assert "dokument" in tools["board_get"] and "beitrag_id" in tools["board_get"]
+    assert "dokument" in tools["board_objekt_aendern"]

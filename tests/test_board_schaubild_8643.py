@@ -242,6 +242,13 @@ def test_anlegen_bindet_die_genannten_bilder_ohne_bild_bleibt_die_antwort_gleich
     assert aus["bindung"] == {"gebunden": 1} and [nr for _u, nr, _h in netz.gebunden] == [11]
 
 
+def test_ein_dokument_wird_nicht_gebunden(netz):
+    """#8762: Die Karte gibt niemandem ein Recht an der Datei, auch wenn sie eine Storage-Nummer traegt."""
+    karte = {**_bild("d1", 12), "art": "dokument", "text": "Bericht"}
+    aus = _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [karte]})
+    assert "bindung" not in aus and netz.gebunden == []
+
+
 def test_werkzeugtexte_sagen_wer_die_bilder_sieht():
     tools = {t.name: t.description for t in asyncio.run(server.content_mcp.list_tools())}
     for name in ("board_objekte_anlegen", "board_schaubild_setzen"):

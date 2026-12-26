@@ -7,10 +7,15 @@ Ein Programm erzeugt das Schaubild als JSON, der Agent laedt die Datei hoch und 
   bekommt dafuer keinen Zugriff auf private Dateien.
 - Was am Board geschieht, entscheidet allein die content-api (`PUT /posts/{id}/board/schaubilder/{name}`): Rechte,
   Pruefung der Objekte und der Abgleich mit dem, was Menschen inzwischen geaendert haben.
+- Bilder im Schaubild werden danach an das Board gebunden, mit demselben Aufruf wie `media_bind` und denselben
+  Grenzen (nur eigene Uploads). Scheitert das bei einem Bild, bleibt das Schaubild liegen, und der Grund steht in
+  der Antwort.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 from urllib.parse import quote
 
@@ -19,6 +24,11 @@ Transport = Callable[..., Awaitable[Any]]
 DateiLesen = Callable[[int, int], Awaitable[Union[bytes, Dict[str, Any]]]]
 
 MAX_BYTES = 1024 * 1024
+BINDEN_ZUGLEICH = 5
+UNGEBUNDEN_IN_ANTWORT = 50
+
+_CODE = re.compile(r'"(?:error|code)":\s*"([a-z0-9_]{1,64})"')
+_STATUS = re.compile(r"^Upstream (\d{3}) ")
 
 
 def objekte_aus(inhalt: bytes) -> List[Dict[str, Any]]:
@@ -34,6 +44,38 @@ def objekte_aus(inhalt: bytes) -> List[Dict[str, Any]]:
     if not isinstance(daten, list) or not daten or not all(isinstance(o, dict) for o in daten):
         raise ValueError('board_datei_ohne_objekte: Erwartet wird eine Liste von Objekten oder {"objekte": [...]}.')
     return daten
+
+
+def _grund(fehler: Exception) -> str:
+    """Kurzer Code aus einem Fehler des Transports, nie dessen ganzer Text."""
+    text = str(fehler)
+    code, status = _CODE.search(text), _STATUS.match(text)
+    return code.group(1) if code else f"http_{status.group(1)}" if status else type(fehler).__name__
+
+
+async def bilder_binden(transport: Transport, post_id: int, objekte: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Private Bilder aus `objekte` an das Board binden. None, wenn keines dabei ist."""
+    nummern = list(dict.fromkeys(o["storage_id"] for o in objekte if o.get("art") == "bild" and o.get("storage_id")))
+    if not nummern:
+        return None
+    platz = asyncio.Semaphore(BINDEN_ZUGLEICH)
+
+    async def einer(nr: Any) -> Optional[str]:
+        async with platz:
+            try:
+                await transport("POST", f"/api/v1/posts/{post_id}/media-grants", json_body={"storage_id": int(nr)})
+            except Exception as e:  # noqa: BLE001 - ein Bild haelt die uebrigen nicht auf; der Grund steht in der Antwort
+                return _grund(e)
+        return None
+
+    gruende = await asyncio.gather(*(einer(nr) for nr in nummern))
+    offen = {str(int(nr)): g for nr, g in zip(nummern, gruende) if g}
+    ergebnis: Dict[str, Any] = {"gebunden": len(nummern) - len(offen)}
+    if offen:
+        ergebnis["nicht_gebunden"] = dict(list(offen.items())[:UNGEBUNDEN_IN_ANTWORT])
+        ergebnis["hinweis"] = ("Diese Bilder sehen andere am Board nur, wenn sie oeffentlich sind. "
+                               "Binden kann nur, wer sie hochgeladen hat.")
+    return ergebnis
 
 
 def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> None:
@@ -64,7 +106,8 @@ def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> 
     unchanged (uebernommen). To take over an existing drawing, first send the file it was
     made from, then the changed one.
 
-    Private images in the drawing are visible to others only after media_bind(post_id, id).
+    Images in the drawing are bound to the board like media_bind (your own uploads only);
+    `bilder` tells which could not be bound and why.
 
     Args:
         post_id: the board post id
@@ -95,5 +138,7 @@ def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> 
         objekte = objekte_aus(inhalt)
         rumpf: Dict[str, Any] = {"objekte": objekte, "ueberschreiben": ueberschreiben}
         rumpf.update({k: v for k, v in (("x", x), ("y", y), ("praefix", praefix)) if v is not None})
-        return await transport("PUT", f"/api/v1/posts/{post_id}/board/schaubilder/{quote(name, safe='')}",
-                               json_body=rumpf)
+        ergebnis = await transport("PUT", f"/api/v1/posts/{post_id}/board/schaubilder/{quote(name, safe='')}",
+                                   json_body=rumpf)
+        bilder = await bilder_binden(transport, post_id, objekte)
+        return {**ergebnis, "bilder": bilder} if bilder else ergebnis

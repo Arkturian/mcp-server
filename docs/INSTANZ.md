@@ -528,7 +528,7 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 ## Schaubilder aufs Board (#8643)
 
 ### Zweck
-`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder darin bindet der Agent mit `media_bind`. `board_get(detail="knapp")` lässt Texte weg.
+`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder darin bindet das Gateway danach ans Board, mit demselben Aufruf wie `media_bind`, ebenso bei `board_objekte_anlegen`. `board_get(detail="knapp")` lässt Texte weg.
 
 ### Abhängigkeiten
 - content-api ab dem Merge von #8643 (`PUT /api/v1/posts/{id}/board/schaubilder/{name}`, `GET /board?detail=`). Davor kommt 404 bzw. bleibt `detail` ohne Wirkung.

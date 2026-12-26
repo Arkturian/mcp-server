@@ -1,4 +1,4 @@
-"""#8643: Ganze Schaubilder aus einer Datei aufs Board (content-MCP)."""
+"""#8643: Ganze Schaubilder aus einer Datei aufs Board, Bilder gleich gebunden (content-MCP)."""
 import asyncio
 import json
 import os
@@ -16,6 +16,10 @@ NOTIZ = {"id": "a", "art": "notiz", "x": 0, "y": 0, "w": 10, "h": 10, "text": "H
 SIGNIERT = "https://oeffentlich.example/storage/media/77?exp=1&kid=k1&sig=abc"
 
 
+def _bild(oid, nr):
+    return {"id": oid, "art": "bild", "x": 0, "y": 0, "w": 10, "h": 10, "storage_id": nr}
+
+
 def _rufe(name, argumente):
     ergebnis = asyncio.run(server.content_mcp.call_tool(name, argumente))
     teile = ergebnis[0] if isinstance(ergebnis, tuple) else ergebnis
@@ -27,13 +31,16 @@ def netz(monkeypatch):
     """content-api, cloud-api und Storage als Attrappen. `n.datei`: Inhalt, den Storage liefert."""
     class N:
         content, cloud, abrufe = [], [], []
-        datei, item, meta, status = b"[]", {"id": 77, "url": SIGNIERT}, {"id": 77}, 200
+        datei, item, meta, status, fehler = b"[]", {"id": 77, "url": SIGNIERT}, {"id": 77}, 200, {}
         agent = "INSECTA"
     n = N()
     n.content, n.cloud, n.abrufe = [], [], []
 
     async def _content(method, endpoint, *, params=None, json_body=None):
         n.content.append((method, endpoint, json_body))
+        nr = (json_body or {}).get("storage_id")
+        if nr in n.fehler:
+            raise RuntimeError(n.fehler[nr])
         return {"post_id": 7, "doc_version": 3, "angelegt": 1}
 
     async def _cloud(method, endpoint, *, params=None, json_body=None):
@@ -121,6 +128,39 @@ def test_nur_fuer_agenten(netz):
     with pytest.raises(Exception, match="requires_agent"):
         _rufe("board_schaubild_setzen", {"post_id": 7, "name": "plan", "storage_id": 77})
     assert netz.cloud == [] and netz.content == []
+
+
+def test_bilder_werden_gebunden_und_ungebundene_genannt(netz):
+    netz.datei = json.dumps([NOTIZ, _bild("b1", 11), _bild("b2", 12), _bild("b3", 11), _bild("b4", 13)]).encode()
+    netz.fehler = {12: 'Upstream 403 from POST http://intern/x: {"error": "not_own_file", "message": "geheim"}',
+                   13: "Upstream 502 from POST http://intern/x: kaputt"}
+    aus = _rufe("board_schaubild_setzen", {"post_id": 7, "name": "plan", "storage_id": 77})
+    assert netz.content[0][0] == "PUT", "erst das Schaubild, dann die Bilder"
+    assert sorted(b["storage_id"] for m, e, b in netz.content[1:]) == [11, 12, 13]
+    assert {e for m, e, b in netz.content[1:]} == {"/api/v1/posts/7/media-grants"}
+    assert aus["bilder"]["gebunden"] == 1
+    assert aus["bilder"]["nicht_gebunden"] == {"12": "not_own_file", "13": "http_502"}
+    assert "intern" not in json.dumps(aus)
+
+
+def test_abgewiesenes_schaubild_bindet_nichts(netz):
+    netz.datei = json.dumps([_bild("b1", 11)]).encode()
+
+    async def _nein(method, endpoint, **kw):
+        netz.content.append((method, endpoint, None))
+        raise RuntimeError('Upstream 404 from PUT http://intern/x: Post not found')
+    server.call_content_api = _nein                      # von monkeypatch gesetzt, wird dort zurueckgenommen
+    with pytest.raises(Exception, match="404"):
+        _rufe("board_schaubild_setzen", {"post_id": 7, "name": "plan", "storage_id": 77})
+    assert [m for m, *_ in netz.content] == ["PUT"]
+
+
+def test_anlegen_bindet_bilder_ohne_bild_bleibt_die_antwort_gleich(netz):
+    assert _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [NOTIZ]}) == {
+        "post_id": 7, "doc_version": 3, "angelegt": 1}
+    aus = _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [_bild("b1", 11)]})
+    assert aus["bilder"] == {"gebunden": 1}
+    assert netz.content[-1] == ("POST", "/api/v1/posts/7/media-grants", {"storage_id": 11})
 
 
 def test_board_get_knapp(monkeypatch):

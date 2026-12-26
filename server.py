@@ -5825,6 +5825,8 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
     Up to 200 objects per call. Invalid objects: 422 with the error code
     and index; an existing id: 409. For a whole drawing, or one you want to
     update later, use board_schaubild_setzen with a file.
+    Your own images are bound to the board like media_bind; `bilder` in the
+    answer names those that could not be bound.
 
     Args:
         post_id: the board post id
@@ -5834,9 +5836,11 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
     """,
 )
 async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, Any]]) -> Any:
-    return await call_content_api(
+    ergebnis = await call_content_api(
         "POST", f"/api/v1/posts/{post_id}/board/objekte", json_body={"objekte": objekte},
     )
+    bilder = await bilder_binden(call_content_api, post_id, objekte)
+    return {**ergebnis, "bilder": bilder} if bilder else ergebnis
 
 
 @content_mcp.tool(
@@ -8034,7 +8038,7 @@ artrack_app = artrack_mcp.streamable_http_app()
 from kanal_tools import register_kanal_tools  # noqa: E402
 register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen, ich=_kanal_ich)
 # Ganze Schaubilder aufs Board (#8643). Die Lambdas halten call_content_api in den Tests austauschbar.
-from board_tools import register_board_tools  # noqa: E402
+from board_tools import bilder_binden, register_board_tools  # noqa: E402
 register_board_tools(content_mcp, lambda *a, **kw: call_content_api(*a, **kw),
                      lambda nr, hoechstens: storage_datei_lesen(nr, hoechstens))
 

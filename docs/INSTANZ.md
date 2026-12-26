@@ -19,13 +19,18 @@ Assistent er spricht, entscheidet die cloud-api allein an `sub` und `aud` des Au
 **Recht:** nur das ausdrückliche `mcp:assistent`, bei OAuth als Scope `mcp:assistent`. Der Server steht in
 `EXPLICIT_ONLY_SERVERS`, Platzhalter (`*`, `mcp:*`, Superadmin ohne Scope) öffnen ihn nicht.
 
-**Trennung der Clients (Konfiguration `MCP_ASSISTENT_AUD`, in der `.env` des Gateways):** die genauen client_ids der
-Assistenten, die ChatGPT bei der Anmeldung über die dynamische Registrierung bekommt (AuthAPI liest sie aus und nennt
-sie). Ein Token mit einem dieser Clients gilt nur an `/assistent/`, an jedem anderen Server kommt 403
-`client_nur_assistent`. Umgekehrt nimmt `/assistent/` nur diese Clients an, alle anderen Tokens bekommen 403
-`nur_assistent_client`, auch Agenten, Logins und der ChatGPT-Connector von `/cloud/`. Ein Client in beiden Listen
-(`MCP_ERLAUBTE_AUD` und `MCP_ASSISTENT_AUD`) gilt in keiner von beiden. Leer: `/assistent/` nimmt niemanden an. Nach einer Änderung
-neu starten, die Liste wird beim Start gelesen.
+**Verbindungen (#7539).** Bei jedem geschützten Aufruf von `/assistent/` bestätigt die
+cloud-api über GET `/api/assistent/zugang` mit dem Ausweis des Aufrufers genau dessen Client-ID.
+Ziel ist CLOUD_API_BASE. Keine Weiterleitung, keine gespeicherte Freigabe. Der Gateway prüft
+Signatur, Zielgruppe, Verbindung und den einzelnen Scope. Andere Server lehnen solche Ausweise ab.
+Die allgemeine Liste MCP_ERLAUBTE_AUD wird nicht erweitert. Neue Bestätigungen erfordern keinen Neustart.
+
+Nur für alte Ausweise ohne Verbindungsfelder zählt zusätzlich die Startliste MCP_ASSISTENT_AUD.
+Ein Client in beiden Startlisten gilt in keiner. Nach Übernahme begrenzt die cloud-api den Übergang
+auf 900 Sekunden. Vor Auslieferung muss die cloud-api die neue Route bereitstellen. Test mit
+`tests/test_assistent_7539.py` und den Nachbarn zu #7512. Rückweg vor Öffnung durch Rücknahme
+dieses Commits. Nach Öffnung zuerst die Funktion am Kern sperren, da der Vorgänger keine
+Generationen kennt. Noch keine Betriebsprobe.
 
 **Nicht im Katalog der Agenten (#7567):** `GET /` nennt `assistent` nicht, obwohl er eingehängt ist. Aus dieser Liste baut
 jeder Knoten den Katalog seiner Agenten. Agenten mit Platzhalterrecht bekamen den Server sonst in ihre Liste, und jeder

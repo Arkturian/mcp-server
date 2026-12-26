@@ -28,7 +28,7 @@ Configuration:
                         401, auch bei leerer Liste: dann gelten nur Tokens ohne aud.
   MCP_ASSISTENT_AUD   — #7512: client_ids persoenlicher Assistenten (Dot in ChatGPT). Ihre Tokens gelten nur
                         am Server `assistent`, und `assistent` nimmt nur sie an. Nie zugleich in
-                        MCP_ERLAUBTE_AUD (dann gilt der Eintrag nicht). Leer: `assistent` nimmt niemanden an.
+                        MCP_ERLAUBTE_AUD (dann gilt der Eintrag nicht). Nur für alte Ausweise ohne Bindung (#7539).
   MCP_SUPERADMIN_OHNE_SCOPE — Uebergang (B) bis OBO (#3004): "an" (Vorgabe) liest fuer einen
                         Connector aus MCP_ERLAUBTE_AUD ohne mcp:-Scope is_superadmin aus dem
                         gepruften Token; "aus": Superadmin nur nach dem Pruefmodul.
@@ -40,6 +40,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+from functools import lru_cache
 import re
 import threading
 import time
@@ -414,11 +415,11 @@ def assistent_client(claims: dict) -> bool:
     return claims.get("type") == "oauth_access" and bool(set(_aud_werte(claims)) & set(_assistent_ids()))
 
 
-def assistent_trennung(mcp_server: str, claims: dict) -> Optional[str]:
+def assistent_trennung(mcp_server: str, claims: dict, *, verbunden: bool = False) -> Optional[str]:
     """None, wenn Server und Client zusammenpassen, sonst der Grund (#7512)."""
     if not mcp_server:
         return None
-    ist_client = assistent_client(claims)
+    ist_client = verbunden or assistent_client(claims)
     if mcp_server == ASSISTENT_SERVER and not ist_client:
         return "nur_assistent_client"
     if mcp_server != ASSISTENT_SERVER and ist_client:
@@ -496,6 +497,57 @@ def _superadmin(token: str, claims: dict) -> bool:
     except jwt.PyJWTError:
         return False
     return isinstance(roh, dict) and roh.get("is_superadmin") is True
+
+
+async def _zugang(token: str) -> str:
+    """Nur die cloud-api bestätigt die Zielgruppe für diesen Aufrufer (#7539)."""
+    import httpx
+    from server import CLOUD_API_BASE
+
+    try:
+        async with httpx.AsyncClient(timeout=4, follow_redirects=False) as client:
+            response = await client.get(CLOUD_API_BASE.rstrip("/") + "/api/assistent/zugang",
+                                        headers={"Authorization": "Bearer " + token})
+        if response.status_code == 200:
+            daten = response.json()
+            if isinstance(daten, dict) and isinstance(daten.get("aud"), str):
+                return daten["aud"]
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Assistentenprüfung ohne Antwort (%s)", type(exc).__name__)
+    return ""
+
+
+def _gebunden(claims):
+    return "vbd" in claims or "vgen" in claims
+
+
+def _mit_bindung(token):
+    """Nur die Prüfstelle wählen. Die Entscheidung fällt erst nach Signaturprüfung."""
+    try:
+        return _gebunden(jwt.decode(token, options={"verify_signature": False}))
+    except jwt.PyJWTError:
+        return False
+
+
+@lru_cache(maxsize=32)
+def _client_pruefer(bauen, aud):
+    """Nur den Signaturprüfer wiederverwenden. Der Aufrufer fragt die Bindung jedes Mal neu ab."""
+    return bauen(accept={"oauth_access": {aud}}, state_dir=None)
+
+
+async def _verbindung_pruefen(token):
+    aud = await _zugang(token)
+    if not aud or aud in _ERLAUBTE_AUD:
+        raise _aj.TokenRejected("aud_mismatch")
+    verifier = _client_pruefer(_verifier_bauen, aud)
+    claims = await verifier.averify(token)
+    if (claims.get("aud") != aud or claims.get("client_id", aud) != aud
+            or not isinstance(claims.get("vbd"), str) or not claims["vbd"]
+            or type(claims.get("vgen")) is not int or claims["vgen"] < 1
+            or claims.get("scope") != "mcp:assistent" or _notnagel_widerrufen(claims)):
+        raise _aj.TokenRejected("aud_mismatch")
+    claims["is_superadmin"] = False
+    return claims
 
 
 async def _pruefen(token: str) -> dict:
@@ -1197,7 +1249,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         # Skip auth for public paths
         pfad = request.url.path
         oeffentlich = oeffentlicher_weg(request)
-        streng = AUTH_REQUIRE_JWT or oeffentlich
+        assistent = _extract_mcp_server_from_path(pfad) == ASSISTENT_SERVER
+        streng = AUTH_REQUIRE_JWT or oeffentlich or assistent
         if request.method == "OPTIONS" or (not oeffentlich and (
                 pfad in PUBLIC_PATHS or (request.method == "GET" and pfad.startswith("/.well-known/")))):
             request.state.agent = AgentContext()
@@ -1285,7 +1338,15 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
 
         # Validate JWT (agentos_jwt, #3161)
         try:
-            claims = await _pruefen(token)
+            verbunden = assistent and _mit_bindung(token)
+            if verbunden:
+                claims = await _verbindung_pruefen(token)
+            else:
+                claims = await _pruefen(token)
+                if _gebunden(claims):
+                    raise _aj.TokenRejected("aud_mismatch")
+                if assistent and assistent_client(claims) and await _zugang(token) != claims.get("aud"):
+                    raise _aj.TokenRejected("aud_mismatch")
         except _aj.TokenRejected as e:
             # Das Modul protokolliert reason, sub und jti selbst, nie das Token.
             return JSONResponse({"error": f"Invalid token: {e.reason}", "reason": e.reason},
@@ -1348,7 +1409,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 },
                 status_code=403,
             )
-        _trennung = assistent_trennung(mcp_server, claims)        # #7512, vor jeder anderen Freigabe
+        _trennung = assistent_trennung(mcp_server, claims, verbunden=verbunden)        # #7512, vor jeder anderen Freigabe
         if _trennung:
             logger.warning("Assistenten-Trennung: mcp:%s abgewiesen (%s)", mcp_server, _trennung)
             return JSONResponse({"error": f"Permission denied: mcp:{mcp_server}", "code": _trennung},

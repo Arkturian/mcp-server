@@ -7,6 +7,9 @@ def listen(monkeypatch, gw):
     monkeypatch.setattr(v, "CALL", CALL)
     monkeypatch.setattr(auth, "_ASSISTENT_AUD", [DOT, "weiterer-assistent"])
     monkeypatch.setattr(auth, "_ERLAUBTE_AUD", [DOT, v.CHATGPT])
+    async def zugang(token):
+        return "weiterer-assistent"
+    monkeypatch.setattr(auth, "_zugang", zugang)
     gw.neu()
     return gw
 

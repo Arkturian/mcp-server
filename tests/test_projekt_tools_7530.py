@@ -100,6 +100,12 @@ class NachgezogeneWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ohne_lesen(), [("PUT", "/api/v1/spaces/4/mitglieder",
                                               {"json_body": {"emails": ["a@example.org", "b@example.org"]}})])
 
+    async def test_space_mitglieder_als_zustaendiger_eines_pakets(self):
+        """#8688: Das Paket mit offenem Tor steht im Rumpf; geprüft wird es in der project-api."""
+        await self.rufe("space_mitglieder", {"space": "4", "emails": ["a@example.org"], "paket": "7787/I11"})
+        self.assertEqual(self.ohne_lesen(), [("PUT", "/api/v1/spaces/4/mitglieder",
+                                              {"json_body": {"emails": ["a@example.org"], "paket": "7787/I11"}})])
+
     async def test_space_mitglieder_leeren(self):
         await self.rufe("space_mitglieder", {"space": "4", "emails": []})
         self.assertEqual(self.ohne_lesen(), [("PUT", "/api/v1/spaces/4/mitglieder", {"json_body": {"emails": []}})])

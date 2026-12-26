@@ -61,6 +61,16 @@ Seit dem 17.12.2026 gibt es den Server `codepilot` am Gateway nicht mehr (Entsch
   ein gültiges Token, deshalb ist der Rückweg nur der Code. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück
   (#5177).
 
+## Server `review` entfernt (#8342)
+
+Die review-api ist seit dem 23.12.2026 abgeschaltet (#2985). Ihre acht Werkzeuge gibt es am Gateway nicht mehr.
+- **Konfiguration:** `REVIEW_API_BASE` und `REVIEW_API_KEY` liest kein Code mehr. Auf Instanzen nicht anlegen. Am Hub nimmt sie
+  der Betrieb nach dem Release aus der `.env`.
+- **Agenten** mit einem Eintrag `review` verlieren ihn beim nächsten Start, sobald die Host-Dateien `~/.claude.json` ihn nicht
+  mehr nennen (wie bei `codepilot`, #7303). Bis dahin zeigt ihre CLI den Server als nicht erreichbar an.
+- **Prüfen:** `tests/test_ohne_review_8342.py`. Am Hub führen `GET /` und `/.well-known/mcp.json` keinen Server `review`.
+- **Rückweg:** Revert, dazu die Einträge der `.env` aus der Sicherung. Ohne den Dienst dahinter antworten die Werkzeuge nicht.
+
 ## Claude-Laufart einstellen (#5883)
 
 Das Werkzeug `session_config` des Cloud-Gateways reicht das optionale Feld `claude_laufart` über

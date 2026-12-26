@@ -1189,6 +1189,34 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
 - Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.
 
+## Nachrichten über einen Neustart der cloud-api hinweg (#8378)
+
+### Zweck
+Startet die cloud-api für ein Update neu, scheiterte `send_message` rund 20 Sekunden lang, und der Absender musste es selbst noch einmal versuchen. Jetzt wiederholt das Gateway die Nachricht (`sende_wiederholung.py`).
+
+### Abhängigkeiten
+Die cloud-api mit Sendebuch (dort INSTANZ.md, „Sendungen über einen Neustart hinweg“). Mit einer älteren geht `send_message` wie bisher, wiederholt wird dann nur, was sicher nicht hinausging.
+
+### Regeln
+- Jede Nachricht trägt eine eigene `sende_kennung`, alle Versuche dieselbe. Die cloud-api stellt je Kennung und Empfänger nur einmal zu.
+- Abstände 1, 2, 4, 8, 8, 8, 8 s. 45 s nach dem ersten Versuch beginnt kein neuer. Danach kommt der Fehler wie bisher.
+- **Immer wiederholt:** abgelehnte Verbindung, `kontakt_nicht_pruefbar`, `sendung_laeuft`. Dabei ging nichts hinaus.
+- **Nur wenn die cloud-api die Kennung kennt:** 502, 503 oder 504 ohne JSON (vom nginx davor) und abgerissene Verbindungen. Das sagt sie mit `kennung_gilt` in ihrer letzten Antwort; der Agent sieht dieses Feld nicht.
+- Absagen der cloud-api selbst (JSON) gehen sofort zurück.
+
+### Konfiguration und Einrichten
+Nichts.
+
+### Prüfen
+`tests/test_sende_wiederholung_8378.py`. Im Betrieb steht je Wiederholung eine Zeile `send_message: Versuch … gescheitert` im Journal.
+
+### Rückweg
+Revert, keine Daten. Zuletzt geprobt: noch nicht.
+
+### Bekannte Grenzen
+- Nach einem Neustart des Gateways gilt die Kennung erst ab der ersten gelungenen Nachricht.
+- `send_to_role` wiederholt nicht.
+
 ## Nachweis des Gateways selbst prüfen (#8460, 25.12.2026)
 
 ### Zweck

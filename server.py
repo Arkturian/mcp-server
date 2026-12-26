@@ -37,6 +37,7 @@ import aufgaben_uebergang
 import laufstand
 from gateway_nachweis import GatewayNachweis
 from rollen_absage import fester_text
+from sende_wiederholung import SendeWiederholung, UpstreamFehler
 from agent_identity_header import set_agent_name
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -454,8 +455,9 @@ async def _fetch_json(
                 logger.error("HTTP error %s %s: %s", method, url, grund)
                 raise RuntimeError(grund) from None
             logger.error("HTTP error %s %s: %s", method, url, body_text)
-            raise RuntimeError(
-                f"Upstream {exc.response.status_code} from {method} {url}: {detail or 'no detail'}"
+            raise UpstreamFehler(
+                f"Upstream {exc.response.status_code} from {method} {url}: {detail or 'no detail'}",
+                exc.response.status_code, body_json,
             ) from exc
         except httpx.HTTPError as exc:
             if fester_text is not None:
@@ -13614,10 +13616,10 @@ async def cloud_send_message(
         expires_at=expires_at,
         antwort=antwort,
     )
-    return await call_cloud_api(
-        "POST", "/api/agents/route",
-        json_body=body,
-        agent_gateway_proof=True,
+    # #8378: Startet die cloud-api gerade neu, kommt die Nachricht von selbst an, sobald sie wieder da ist, und nur einmal.
+    return await _SENDEN.senden(
+        lambda rumpf: call_cloud_api("POST", "/api/agents/route", json_body=rumpf, agent_gateway_proof=True),
+        body,
     )
 
 
@@ -13805,6 +13807,9 @@ async def cloud_queue_antworten(
     return await call_cloud_api(
         "POST", f"/api/queue/{_q(agent, safe='')}/messages/{int(msg_id)}/antwort", json_body=body,
     )
+
+
+_SENDEN = SendeWiederholung()                         # ein Gedaechtnis je Gateway: kennt diese cloud-api die Kennung (#8378)?
 
 
 def _cloud_message_body(

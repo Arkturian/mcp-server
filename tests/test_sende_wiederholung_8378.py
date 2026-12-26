@@ -59,7 +59,8 @@ def test_neustart_von_20_sekunden_genau_eine_nachricht(senden):
     l = Leitung(cloud)
     assert senden(l, kennt=True) == {"id": "n1", "status": "sent"}
     assert l.pausen == [1, 2, 4, 8, 8] and len({a["sende_kennung"] for a in l.anfragen}) == 1, "alle Versuche tragen dieselbe Kennung"
-    assert all({k: v for k, v in a.items() if k != "sende_kennung"} ==
+    assert [a.get("sende_unklar") for a in l.anfragen] == [None, *[True] * 5], "ab dem ersten 502 ist offen, ob schon einer ankam"
+    assert all({k: v for k, v in a.items() if k not in ("sende_kennung", "sende_unklar")} ==
                {"from": "Cloud", "to": "Login", "message": "hallo", "wait": False, "timeout": 0} for a in l.anfragen)
 
 
@@ -155,6 +156,28 @@ def test_gemerkt_wird_was_die_letzte_antwort_sagt(senden):
     assert senden.w.kennung_gilt is True
     senden(Leitung((200, {"id": "n2", "status": "sent"})), kennt=True)
     assert senden.w.kennung_gilt is False, "nach einem Rueckweg der cloud-api gilt sie nicht mehr"
+
+
+@pytest.mark.parametrize("vorher, marke", [(True, False), (False, True)])
+def test_auch_eine_absage_sagt_ob_die_kennung_gilt(senden, vorher, marke):
+    """Cloud-worker2 46585 M6: Wechselt die Zusage zwischen zwei Versuchen, zaehlt fuer den 502 danach die juengste Antwort."""
+    l = Leitung((200, {**ABSAGE, **({"kennung_gilt": True} if marke else {})}), (502, NGINX), (200, GUT))
+    if marke:
+        assert senden(l, kennt=vorher) == {"id": "n1", "status": "sent"} and len(l.anfragen) == 3
+    else:
+        with pytest.raises(sw.UpstreamFehler):
+            senden(l, kennt=vorher)
+        assert len(l.anfragen) == 2
+
+
+@pytest.mark.parametrize("was, unklar", [
+    ((502, NGINX), True), (httpx.ReadError, True), (httpx.ReadTimeout, True), (httpx.ConnectError, None), (httpx.ConnectTimeout, None),
+    ((503, {"detail": {"error": "sendung_laeuft"}}), None), ((200, {**ABSAGE, "kennung_gilt": True}), None)])
+def test_nur_nach_einem_ungewissen_versuch_steht_es_dabei(senden, was, unklar):
+    """46585 M4: Ohne lesbares Buch sendet die cloud-api eine solche Wiederholung nicht. Was sicher nicht hinausging, darf sie senden."""
+    l = Leitung(was, httpx.ConnectError, (200, GUT))
+    assert senden(l, kennt=True) == {"id": "n1", "status": "sent"}
+    assert [a.get("sende_unklar") for a in l.anfragen] == [None, unklar, unklar]
 
 
 def test_die_marke_sieht_der_agent_nicht(senden):

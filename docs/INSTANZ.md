@@ -1201,7 +1201,7 @@ Die cloud-api mit Sendebuch (dort INSTANZ.md, „Sendungen über einen Neustart 
 - Jede Nachricht trägt eine eigene `sende_kennung`, alle Versuche dieselbe. Die cloud-api stellt je Kennung und Empfänger nur einmal zu.
 - Abstände 1, 2, 4, 8, 8, 8, 8 s. 45 s nach dem ersten Versuch beginnt kein neuer. Danach kommt der Fehler wie bisher.
 - **Immer wiederholt:** abgelehnte Verbindung, `kontakt_nicht_pruefbar`, `sendung_laeuft`. Dabei ging nichts hinaus.
-- **Nur wenn die cloud-api die Kennung kennt:** 502, 503 oder 504 ohne JSON (vom nginx davor) und abgerissene Verbindungen. Das sagt sie mit `kennung_gilt` in ihrer letzten Antwort; der Agent sieht dieses Feld nicht.
+- **Nur wenn die cloud-api die Kennung kennt:** 502, 503 oder 504 ohne JSON (vom nginx davor) und abgerissene Verbindungen. Das sagt sie mit `kennung_gilt` in ihrer letzten Antwort, auch in einer Absage; der Agent sieht dieses Feld nicht. Alle weiteren Versuche tragen dann `sende_unklar`: Kann die cloud-api ihr Buch nicht lesen, sendet sie nicht noch einmal.
 - Absagen der cloud-api selbst (JSON) gehen sofort zurück.
 
 ### Konfiguration und Einrichten

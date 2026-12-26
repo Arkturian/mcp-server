@@ -4,7 +4,8 @@ Ein Neustart dauert rund 20 Sekunden. Bis dahin scheiterte `send_message` und de
 wird nur, was sicher nicht doppelt ankommt:
   - Die Verbindung wurde abgelehnt, oder die cloud-api sagt selbst, dass nichts hinausging (`NICHT_GESENDET`).
   - Sonst (502, 503, 504 vom nginx davor, abgerissene Verbindung) nur, wenn diese cloud-api die `sende_kennung` kennt. Das sagt sie mit
-    `kennung_gilt` in ihrer letzten Antwort. Eine aeltere Fassung liesse dieselbe Nachricht zweimal zu.
+    `kennung_gilt` in ihrer letzten Antwort, auch in einer Absage. Eine aeltere Fassung liesse dieselbe Nachricht zweimal zu.
+Wer nach einem ungewissen Versuch wiederholt, sagt es dazu (`sende_unklar`): Kann die cloud-api ihr Buch dann nicht lesen, sendet sie nicht.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ logger = logging.getLogger("mcp-server.sende_wiederholung")
 PAUSEN_S = (1.0, 2.0, 4.0, 8.0, 8.0, 8.0, 8.0)
 GESAMT_S = 45.0                                     # danach beginnt kein neuer Versuch, auch nicht nach einem langen oder spaeten Aufwachen
 NICHT_GESENDET = frozenset({"kontakt_nicht_pruefbar", "sendung_laeuft"})
-FELD, BELEG = "sende_kennung", "kennung_gilt"
+FELD, BELEG, UNKLAR = "sende_kennung", "kennung_gilt", "sende_unklar"
 
 
 class UpstreamFehler(RuntimeError):
@@ -41,11 +42,9 @@ class SendeWiederholung:
         self.kennung_gilt = False
 
     def darf(self, fehler: Exception) -> bool:
-        if isinstance(fehler, (httpx.ConnectError, httpx.ConnectTimeout)):
+        if _sicher_nicht_gesendet(fehler):
             return True
         if isinstance(fehler, UpstreamFehler):
-            if fehler.kennung in NICHT_GESENDET:
-                return True
             return self.kennung_gilt and fehler.kennung is None and fehler.status in (502, 503, 504)
         return self.kennung_gilt and isinstance(fehler, httpx.TransportError)
 
@@ -59,6 +58,10 @@ class SendeWiederholung:
                 antwort = await ruf(rumpf)
             except Exception as e:                  # noqa: BLE001 -- geht nach der Pruefung unveraendert weiter
                 fehler = e
+                if not _sicher_nicht_gesendet(e):
+                    rumpf = {**rumpf, UNKLAR: True}     # gilt auch fuer alle weiteren Versuche
+            if isinstance(antwort, dict):
+                self.kennung_gilt = antwort.get(BELEG) is True
             nochmal = self.darf(fehler) if fehler is not None else _abgesagt(antwort)
             if nochmal and pause is not None and self._uhr() + pause <= ende:
                 logger.info("send_message: Versuch %d gescheitert (%s), naechster in %.0f s", versuch,
@@ -68,10 +71,12 @@ class SendeWiederholung:
                     continue
             if fehler is not None:
                 raise fehler
-            if not isinstance(antwort, dict):
-                return antwort
-            self.kennung_gilt = antwort.get(BELEG) is True
-            return {k: v for k, v in antwort.items() if k != BELEG}
+            return {k: v for k, v in antwort.items() if k != BELEG} if isinstance(antwort, dict) else antwort
+
+
+def _sicher_nicht_gesendet(fehler: Exception) -> bool:
+    return isinstance(fehler, (httpx.ConnectError, httpx.ConnectTimeout)) or (
+        isinstance(fehler, UpstreamFehler) and fehler.kennung in NICHT_GESENDET)
 
 
 def _abgesagt(antwort: Any) -> bool:

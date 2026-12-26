@@ -106,6 +106,7 @@ def test_lange_haengende_versuche_enden_nach_der_gesamtzeit(senden):
     with pytest.raises(httpx.ReadTimeout):
         senden(l, kennt=True)
     assert len(l.anfragen) == 2 and l.zeit <= sw.GESAMT_S + 30
+    assert l.pausen == [1], "nach dem Ende der Frist keine Pause mehr, der Absender wartet nicht umsonst"
 
 
 ABSAGE = {"error": "Kontaktregel fuer 'Cloud' nicht pruefbar, Sendung nicht zugestellt.", "code": "kontakt_nicht_pruefbar"}

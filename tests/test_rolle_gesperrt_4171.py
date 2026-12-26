@@ -97,3 +97,62 @@ def test_hilfsfunktion_nennt_noetige_rechte():
                     "(noetig: a | b). Nicht wiederholen, nicht melden.")
     assert json.loads(auth._rolle_gesperrt({"id": 3}, "", "mcp:x:y").body)["result"]["content"][0]["text"] \
         .startswith("rolle_gesperrt: Werkzeug mcp:x:y ist fuer die Rolle ? gesperrt.")
+
+
+# ── #8146: Die Absage nennt, was stattdessen geht ───────────────────────────────────────────────────────────────────
+POSTFACH = ["mcp:comm:list_sources", "mcp:comm:gmail_list_messages", "mcp:comm:gmail_get_message", "mcp:comm:gmail_get_attachment",
+            "mcp:content:posts_get", "drive:lesen"]
+
+
+def _absage(monkeypatch, rechte, werkzeug, server="comm", rolle="assistent-postfach"):
+    monkeypatch.setattr(auth, "OFFENE_SERVER", set())
+    monkeypatch.setattr(auth, "EXPLICIT_ONLY_SERVERS", set())
+    monkeypatch.setattr(auth, "_pruefen", claims_fest(lambda token: {
+        "type": "agent", "agent_name": "Probe", "role": rolle, "permissions": rechte}))
+    r = _post(_ruf(werkzeug), server=server)
+    assert r.status_code == 200 and r.json()["result"]["isError"] is True, r.text
+    return r.json()["result"]["content"][0]["text"]
+
+
+def test_assistent_mit_postfach_erfaehrt_seinen_weg(monkeypatch):
+    """P56 I25: Auf „Was steht in der Mail mit dem Betreff …“ rief er gmail_search_all, bekam nur „gesperrt“ und sagte ab."""
+    text = _absage(monkeypatch, POSTFACH, "gmail_search_all")
+    assert text == ("rolle_gesperrt: Werkzeug mcp:comm:gmail_search_all ist fuer die Rolle assistent-postfach gesperrt. "
+                    "Nicht wiederholen, nicht melden. Auf diesem Server darfst du: gmail_get_attachment, gmail_get_message, "
+                    "gmail_list_messages, list_sources. Loest eines davon die Aufgabe, ruf es jetzt auf.")
+
+
+def test_genannt_wird_nur_was_wirklich_durchgeht(monkeypatch):
+    for w in ("gmail_get_attachment", "gmail_get_message", "gmail_list_messages", "list_sources"):
+        monkeypatch.setattr(auth, "OFFENE_SERVER", set())
+        monkeypatch.setattr(auth, "_pruefen", claims_fest(lambda token: {
+            "type": "agent", "agent_name": "Probe", "role": "assistent-postfach", "permissions": POSTFACH}))
+        assert _post(_ruf(w), server="comm").json()["result"]["content"][0]["text"] == "ok"
+
+
+def test_lange_liste_nennt_die_aehnlichsten_und_zaehlt_den_rest(monkeypatch):
+    rechte = [f"mcp:content:werkzeug_{i:02d}" for i in range(12)] + ["mcp:content:posts_get", "mcp:content:posts_list"]
+    text = _absage(monkeypatch, rechte, "posts_delete", server="content", rolle="leser")
+    assert "darfst du: posts_get, posts_list, werkzeug_00, " in text and " und 6 weitere. " in text and "werkzeug_06" not in text
+
+
+def test_rechte_stufen_und_seltsame_namen_sind_keine_werkzeuge(monkeypatch):
+    monkeypatch.setitem(auth.WERKZEUG_STUFEN, "person", {"persons_list": "read", "person_create": "write"})
+    text = _absage(monkeypatch, ["mcp:person:read", "mcp:person:a b", "mcp:person:"], "person_create", server="person", rolle="leser")
+    assert text.endswith("(noetig: mcp:person:person_create | mcp:person:write). Nicht wiederholen, nicht melden.")
+
+
+def test_nach_entzug_zaehlen_die_aktuellen_rechte(monkeypatch):
+    """Server mit Live-Abgleich (#3987): Das Token nennt mehr, als auth-api noch erlaubt."""
+    async def _live(_name, _token, _jetzt):
+        return ["mcp:business:rechnung_lesen"]
+    monkeypatch.setattr(auth, "LIVE_RECHTE_SERVER", frozenset({"business"}))
+    monkeypatch.setattr(auth, "_live_rechte", _live)
+    text = _absage(monkeypatch, ["mcp:business:rechnung_lesen", "mcp:business:rechnung_anlegen", "mcp:business:mahnung"],
+                   "rechnung_anlegen", server="business", rolle="buero")
+    assert "Recht laut auth-api entzogen" in text and "darfst du: rechnung_lesen." in text and "mahnung" not in text
+
+
+def test_ausdrueckliches_recht_bleibt_beim_hinweis_auf_den_neustart(monkeypatch):
+    text = _absage(monkeypatch, ["mcp:cloud:health"], "session_rename", server="cloud", rolle="customer-agent")
+    assert "naechsten Neustart" in text and "darfst du" not in text

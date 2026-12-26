@@ -92,6 +92,43 @@ class KanalAuftragWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [("DELETE", f"/api/v1/kanaele/{K}/mitglieder/{A}")])
 
 
+class SelbstGehenTests(unittest.IsolatedAsyncioTestCase):
+    """#8463: Sich selbst nimmt ein Agent ohne Auftrag heraus, alle anderen weiter nur im Auftrag. Geprueft am
+    Werkzeug des Servers bis zum HTTP-Aufruf, mit dem Namen aus dem geprueften Ausweis."""
+
+    async def _rufen(self, args, agent="Pruef-Team"):
+        with patch.object(auth, "current_caller_jwt", return_value="jwt-agent"), \
+             patch.object(auth, "current_caller_agent_name", return_value="Pruef-Team"), \
+             patch.object(auth, "current_caller_verified_agent", return_value=agent), \
+             patch.object(server, "_fetch_json", new=AsyncMock(return_value={})) as f:
+            await server.content_mcp.call_tool("kanal_mitglieder", {"kanal_id": K, **args})
+        for a in f.call_args_list:
+            self.assertEqual(a.kwargs["headers"]["Authorization"], "Bearer jwt-agent")
+        return [(a.args[0], a.args[1].rsplit("/mitglieder", 1)[1], a.kwargs["headers"].get("X-Auftrag"))
+                for a in f.call_args_list]
+
+    async def test_selbst_gehen_ohne_auftrag(self):
+        self.assertEqual(await self._rufen({"weg": ["agent:Pruef-Team"]}), [("DELETE", "/agent%3APruef-Team", None)])
+
+    async def test_andere_bleiben_beim_auftrag(self):
+        for wer in ("agent:Content", "agent:pruef-team", "agent:Pruef-Team2", "Pruef-Team", A):
+            with self.subTest(wer=wer):
+                self.assertEqual([x[2] for x in await self._rufen({"weg": [wer]})], ["mensch-im-zug"])
+
+    async def test_gemischt_nur_der_eigene_aufruf_ohne_auftrag(self):
+        self.assertEqual(await self._rufen({"hinzu": [B], "weg": [A, "agent:Pruef-Team", "agent:Content"]}), [
+            ("POST", "", "mensch-im-zug"), ("DELETE", f"/{A}", "mensch-im-zug"),
+            ("DELETE", "/agent%3APruef-Team", None), ("DELETE", "/agent%3AContent", "mensch-im-zug")])
+
+    async def test_sich_selbst_aufnehmen_geht_nur_im_auftrag(self):
+        self.assertEqual(await self._rufen({"hinzu": ["agent:Pruef-Team"]}), [("POST", "", "mensch-im-zug")])
+
+    async def test_ohne_geprueften_agenten_immer_auftrag(self):
+        for wer in ("agent:Pruef-Team", "agent:"):
+            with self.subTest(wer=wer):
+                self.assertEqual([x[2] for x in await self._rufen({"weg": [wer]}, agent="")], ["mensch-im-zug"])
+
+
 class KanalAuftragTransportTests(unittest.TestCase):
     def test_kopf_ergaenzt_den_ausweis_ersetzt_ihn_nie(self):
         with patch.object(auth, "current_caller_jwt", return_value="jwt-cloud"), \

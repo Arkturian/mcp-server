@@ -10,7 +10,7 @@ wenn ein freigebender Mensch den laufenden Zug des Agenten begonnen hat oder der
 Auftragsstempel eines Freigebers aus der eigenen Föderation trägt (sie fragt dafür die cloud-api).
 """
 
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 from urllib.parse import quote
 
 from aufgaben_tools import register_aufgaben_tools
@@ -564,6 +564,17 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         return await transport("GET", f"{API}/projekt/meine-aufgaben")
 
     @mcp.tool(
+        name="wartet_auf_mich",
+        description="""Was in den Projekten auf deinen Menschen wartet, wie „Wartet auf dich“ im Canvas (#7532). Für
+        Fragen wie „Was wartet auf mich?“. Du bekommst nur die Liste des Menschen, der deinen laufenden Zug selbst
+        begonnen hat, und nur Bitten aus Projekten; Aufgaben und Karten im Portal fehlen, sag das dazu.
+        `abnahmen=true` nimmt fertige Pakete und Lieferstufen dazu, die er abnehmen kann.
+        403 `nur_menschen`: Hinter deinem Zug steht nicht genau ein Mensch. Nicht umgehen.""",
+    )
+    async def wartet_auf_mich(abnahmen: bool = False) -> Any:
+        return await transport("GET", f"{API}/projekt/wartet-auf-mich", params={"mit": "abnahme"} if abnahmen else {})
+
+    @mcp.tool(
         name="deliverable",
         description="""Was der Mensch am Ende eines Projekts hat: Deliverable mit Nachweis, je Lieferstufe der
         Zustand (offen, in_arbeit, geliefert, nachbesserung, abgenommen), die Pakete dazu und die Abnahmen;
@@ -657,25 +668,45 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
 
     @mcp.tool(
         name="board_freigabe",
-        description="""Einen Agenten am Board eines Project Space lesen oder schreiben lassen, oder das zurücknehmen
-        (#4012). Jede Freigabe und jeder Entzug stehen im Rechtebericht, Alex kann widersprechen.
+        description="""Einen Agenten am Board eines Project Space lesen oder zeichnen lassen, auch dich selbst, oder das
+        zurücknehmen (#4012, #8605). Jede Freigabe und jeder Entzug stehen im Rechtebericht.
 
-        - Vergeben (`entziehen` false) geht nur mit einem Paket in der Ausführung, dessen Tor offen ist: `paket` als
-          `<Beitrag>/<Planschlüssel>`, etwa `6465/I7`. Du musst der Zuständige dieses Pakets sein, oder ein
-          freigebender Mensch hat deinen Zug begonnen. Ohne offenes Tor kommt 403 `keine_grundlage`, lehnt der
-          Rechtebericht ab, 409; dann gibt es keine Freigabe.
-        - `recht`: `read` oder `write`.
-        - Entziehen (`entziehen` true) nimmt jede offene Freigabe des Agenten an diesem Board zurück. Das darf nur ein
-          freigebender Mensch oder ein Agent in seinem Auftrag, auch nach dem Ende des Pakets (Aufräumen).
-        - `space`: id des Space (aus spaces_liste).""",
+        - **Auf das Wort deines Menschen** (ohne `paket`): Er hat deinen laufenden Zug selbst begonnen und es dir gesagt,
+          etwa „zeichne das auf das Board“, und er ist Freigeber oder verwaltet diesen Space. Der Agent muss ihm gehören.
+          Ruf es als Erstes in diesem Zug auf, danach zeichnest du mit `board_objekte_anlegen` und
+          `board_objekt_aendern`. Es gilt bis auf Widerruf, auch in späteren Zügen. 403 heißt: nicht umgehen, sondern
+          deinen Menschen bitten, es dir selbst zu schreiben.
+          `beleg` ist dabei Pflicht: wo und wann er es beauftragt hat und wenige Worte daraus, 10 bis 300 Zeichen, etwa
+          `26.12. im Portal, „zeichne das auf das Board“` oder `Beitrag 7776, 25.12.`. Steht der Auftrag in einem
+          früheren Zug, nenn diesen. Der Text steht im Rechtebericht, also keine ganzen Nachrichten und nichts Privates.
+        - **Als Schritt eines Projekts:** `paket` als `<Beitrag>/<Planschlüssel>`, etwa `6465/I7`. Es ist in der
+          Ausführung, sein Tor ist offen, und du bist der Zuständige oder ein Freigeber hat deinen Zug begonnen.
+        - `recht`: `read` oder `write`. `space`: Name oder id.
+        - `entziehen=true` nimmt dem Agenten das Recht an diesem Board ganz. Dein eigenes gibst du jederzeit selbst
+          zurück, das eines anderen nimmt nur der Mensch oder ein Agent in seinem Auftrag.
+        - Wer gerade darf: `board_agenten`.""",
     )
-    async def board_freigabe(space: int, agent: str, paket: str, recht: str = "write",
-                             entziehen: bool = False) -> Any:
+    async def board_freigabe(space: Union[int, str], agent: str, paket: Optional[str] = None, recht: str = "write",
+                             entziehen: bool = False, beleg: Optional[str] = None) -> Any:
+        sid = await space_id_von(str(space))
+        if not isinstance(sid, int):
+            return sid
         if entziehen:
-            return await transport("DELETE", f"{API}/spaces/{_seg(space)}/board/agenten/{_seg(agent)}",
-                                   params={"paket": paket})
-        return await transport("POST", f"{API}/spaces/{_seg(space)}/board/agenten",
-                               json_body={"agent": agent, "recht": recht, "paket": paket})
+            return await transport("DELETE", f"{API}/spaces/{_seg(sid)}/board/agenten/{_seg(agent)}",
+                                   params=_drop_none({"paket": paket}))
+        return await transport("POST", f"{API}/spaces/{_seg(sid)}/board/agenten",
+                               json_body=_drop_none({"agent": agent, "recht": recht, "paket": paket, "beleg": beleg}))
+
+    @mcp.tool(
+        name="board_agenten",
+        description="""Welche Agenten am Board eines Project Space gerade lesen oder zeichnen dürfen (#8605).
+        `space`: Name oder id. `aendern` sagt, ob du die Liste ändern darfst.""",
+    )
+    async def board_agenten(space: Union[int, str]) -> Any:
+        sid = await space_id_von(str(space))
+        if not isinstance(sid, int):
+            return sid
+        return await transport("GET", f"{API}/spaces/{_seg(sid)}/board/agenten")
 
     @mcp.tool(
         name="spaces_liste",
@@ -730,9 +761,9 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
 
     # Canvas-Handlungen ohne Werkzeug nachgezogen (#7530, Alex 18.12.2026) -----------------------------------
 
-    async def space_id_von(space: Any) -> Any:
+    async def space_id_von(space: Any, archivierte: bool = False) -> Any:
         """id eines Space aus Name oder id, wie bei `space_posten`; sonst ein Fehler mit der Liste."""
-        liste = await transport("GET", f"{API}/spaces")
+        liste = await transport("GET", f"{API}/spaces", **({"params": {"archivierte": "true"}} if archivierte else {}))
         if not isinstance(liste, list):
             return liste
         gesucht = " ".join(str(space).split()).casefold()
@@ -818,6 +849,22 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         return await transport("POST", f"{API}/spaces", json_body={"name": name})
 
     @mcp.tool(
+        name="space_aendern",
+        description=f"""Einen Project Space umbenennen oder archivieren, wie im Canvas (#7533). `space`: Name oder id.
+        `archiviert=true` nimmt ihn aus den Listen, `false` holt ihn zurück; gelöscht wird nichts. Das darf auch der
+        Verwalter des Space und sein Agent. {RECHT}""",
+    )
+    async def space_aendern(space: str, name: Optional[str] = None, archiviert: Optional[bool] = None) -> Any:
+        if name is None and archiviert is None:
+            return {"fehler": "nichts_zu_aendern", "text": "Gib `name` oder `archiviert` an."}
+        # Zurückholen lässt sich nur, was die Liste ohne diesen Zusatz verschweigt.
+        sid = await space_id_von(space, archivierte=archiviert is False)
+        if not isinstance(sid, int):
+            return sid
+        return await transport("PATCH", f"{API}/spaces/{_seg(sid)}",
+                               json_body=_drop_none({"name": name, "archiviert": archiviert}))
+
+    @mcp.tool(
         name="space_mitglieder",
         description=f"""Wer einen Project Space außer dem Freigeber sehen darf, wie „Mitglieder“ im Canvas.
 
@@ -825,16 +872,17 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - Mit `emails`: die Liste **ersetzen** (nicht ergänzen); wer fehlt, verliert den Zugang und das Schreibrecht am
           Board. Lies vorher und gib die vollständige neue Liste an. `[]` leert sie.
         `space`: Name oder id. Setzen darf der Freigeber, ein Agent in seinem Auftrag oder der Zuständige eines
-        Pakets mit offenem Tor. {RECHT}""",
+        Pakets mit offenem Tor. Als Zuständiger gib `paket` an, `<Beitrag>/<Planschlüssel>` aus dem Weckruf, etwa
+        `7787/I11`: Dann gilt das Ja zu diesem Plan, und es braucht keinen Menschen im Zug. Ohne `paket`: {RECHT}""",
     )
-    async def space_mitglieder(space: str, emails: Optional[List[str]] = None) -> Any:
+    async def space_mitglieder(space: str, emails: Optional[List[str]] = None, paket: Optional[str] = None) -> Any:
         sid = await space_id_von(space)
         if not isinstance(sid, int):
             return sid
         if emails is None:
             return await transport("GET", f"{API}/spaces/{_seg(sid)}/mitglieder")
         return await transport("PUT", f"{API}/spaces/{_seg(sid)}/mitglieder",
-                               json_body={"emails": [str(e).strip() for e in emails]})
+                               json_body=_drop_none({"emails": [str(e).strip() for e in emails], "paket": paket}))
 
     @mcp.tool(
         name="problem_melden",

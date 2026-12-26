@@ -12,7 +12,6 @@ Exposes MCP endpoint groups over HTTP/SSE with per-tenant isolation:
   • /tree           – Collaborative tree editing with node-level CRUD and real-time sync
   • /business       – Business management: Honorarnoten, Rechnungen, Kunden, Transaktionen
   • /comm           – Unified communication: Email, Telegram, Interventions
-  • /review         – AI-powered multi-perspective review orchestrator
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ import os
 import time
 import base64
 from contextlib import AsyncExitStack
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Union
 
 import httpx
 import uvicorn
@@ -34,6 +33,9 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 import aufgaben_uebergang
+import laufstand
+from gateway_nachweis import GatewayNachweis
+from rollen_absage import fester_text
 from agent_identity_header import set_agent_name
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -238,11 +240,6 @@ KNOWLEDGE_API_BASE = os.getenv("KNOWLEDGE_API_BASE", "https://knowledge-api.arkt
 # Log API — remote logging service (FastAPI + SQLite + WebSocket, 48h retention)
 LOG_API_BASE = os.getenv("LOG_API_BASE", "https://log-api.arkturian.com")
 
-# Review API
-REVIEW_API_BASE = os.getenv("REVIEW_API_BASE", "https://review-api.arkturian.com")
-REVIEW_API_KEY = os.getenv("REVIEW_API_KEY", "")
-REVIEW_PATH = "/review"
-
 # Cloud API (inter-agent communication)
 CLOUD_API_BASE = os.getenv("CLOUD_API_BASE", "http://localhost:8070")
 
@@ -303,6 +300,9 @@ SWFME_API_BASE = os.getenv("SWFME_API_BASE", "").strip().rstrip("/")
 # Shared secret for cross-node IACP role addressing. Must match IACP_TOKEN
 # env on every cloud-api in the federation. Used by send_to_role().
 IACP_TOKEN = os.getenv("IACP_TOKEN", "").strip()
+# #8460: Erkennt die cloud-api diesen Nachweis? Gefragt beim Start und von GET /health, gezeigt in GET /.
+_nachweis = GatewayNachweis(lambda: CLOUD_API_BASE, lambda: IACP_TOKEN)
+_nachweis_aufgabe = None                # laufende Pruefung vom Start; festgehalten, damit sie nicht verfaellt
 
 # --------------------------------------------------------------------------- #
 # MCP server filtering — selective deployment
@@ -384,7 +384,10 @@ async def _fetch_json(
     content: Optional[str] = None,
     form: Optional[Dict[str, str]] = None,
     timeout: Optional[float] = None,
+    fester_text: Optional[Callable[[int, Any], str]] = None,
 ) -> Any:
+    """`fester_text(status, rumpf)` (#8460): Bei einem Fehler stehen nur dieser Text und die Fehlerklasse im Journal und in
+    der Ausnahme, nie die Antwort. Fuer Aufrufe, deren Antwort den Ausweis dieses Gateways wiederholen koennte."""
     _pfad_sicher(url)
     async with httpx.AsyncClient(timeout=timeout or HTTP_TIMEOUT) as client:
         try:
@@ -439,12 +442,19 @@ async def _fetch_json(
                     if not isinstance(detail, str):
                         detail = json.dumps(detail)
             except Exception:
-                pass
+                body_json = None
+            if fester_text is not None:
+                grund = fester_text(exc.response.status_code, body_json)
+                logger.error("HTTP error %s %s: %s", method, url, grund)
+                raise RuntimeError(grund) from None
             logger.error("HTTP error %s %s: %s", method, url, body_text)
             raise RuntimeError(
                 f"Upstream {exc.response.status_code} from {method} {url}: {detail or 'no detail'}"
             ) from exc
         except httpx.HTTPError as exc:
+            if fester_text is not None:
+                logger.error("Request to %s failed: %s", url, type(exc).__name__)
+                raise RuntimeError(f"nicht_erreichbar: Die Gegenstelle antwortet nicht ({type(exc).__name__}).") from None
             logger.error("Request to %s failed: %s", url, exc)
             raise
 
@@ -778,9 +788,10 @@ async def call_storage_upload(
     form_fields: Optional[Dict[str, str]] = None,
     share_scopes: Optional[List[str]] = None,
     nur_aufrufer: bool = False,
+    vertraulich: bool = False,
 ) -> Any:
-    """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234)
-    steht weder Name noch Antworttext im Log.
+    """Upload a file to Storage API via multipart form-data. Bei `encrypted` (#3234) und
+    `vertraulich` (#8154) steht weder Name noch Antworttext im Log, nur Status oder Fehlerklasse.
 
     `nur_aufrufer` (#7784): bindet die Datei nur an den aufrufenden Agenten, nicht auch
     an seinen Besitzer (#6052). Sonst koennten andere Agenten desselben Besitzers sie
@@ -808,13 +819,14 @@ async def call_storage_upload(
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as exc:
-            if verschl:
-                logger.error("Upload error (verschluesselt): HTTP %s", exc.response.status_code)
+            if verschl or vertraulich:
+                logger.error("Upload error (%s): HTTP %s", "verschluesselt" if verschl else "vertraulich",
+                             exc.response.status_code)
             else:
                 logger.error("Upload error: %s", exc.response.text)
             raise
         except httpx.HTTPError as exc:
-            logger.error("Upload request failed: %s", type(exc).__name__ if verschl else exc)
+            logger.error("Upload request failed: %s", type(exc).__name__ if verschl or vertraulich else exc)
             raise
 
 
@@ -968,24 +980,6 @@ async def call_log_api(
         params=params,
         json_body=json_body,
         timeout=timeout,
-    )
-
-
-async def call_review_api(
-    method: str,
-    endpoint: str,
-    *,
-    params: Optional[Dict[str, Any]] = None,
-    json_body: Optional[Dict[str, Any]] = None,
-) -> Any:
-    """Call Review API with API key auth."""
-    return await _fetch_json(
-        method,
-        f"{REVIEW_API_BASE}{endpoint}",
-        headers={"X-API-Key": REVIEW_API_KEY} if REVIEW_API_KEY else {},
-        params=params,
-        json_body=json_body,
-        timeout=180.0,  # Reviews can take a while
     )
 
 
@@ -1187,6 +1181,12 @@ def _kanal_headers() -> Dict[str, str]:
     if "Authorization" not in headers:
         raise ValueError("kanal_requires_caller: Kanalwerkzeuge brauchen den Ausweis des aufrufenden Agenten")
     return headers
+
+
+def _kanal_ich() -> str:
+    """Name des aufrufenden Agenten aus dem geprueften Ausweis, sonst "" (#8463)."""
+    from auth import current_caller_verified_agent
+    return current_caller_verified_agent()
 
 
 async def call_kanal_api(
@@ -1453,6 +1453,64 @@ def _business_schluessel() -> str:
             f"'{mandant or '-'}' ist keine Buchhaltung eingerichtet."
         )
     return schluessel
+
+
+async def business_pdf_to_storage(doc_id: int) -> Dict[str, Any]:
+    """PDF eines Belegs holen und privat im Storage ablegen (#8154).
+
+    Der Schluessel des Mandanten entscheidet, welche Belege sichtbar sind (#5046). Zurueck kommen Nummer,
+    Dateiname, Groesse, Pruefsumme und an wen der Storage die Datei wirklich gebunden hat, nie der Inhalt.
+    Den Besitzer bindet er nur, wenn die auth-api ihn nennt (#6052); ohne ihn bleibt die Datei beim Agenten.
+    Fehler nennen nur Status oder Fehlerklasse: Adresse und Antworttext koennen Daten des Belegs tragen.
+    Vorbild: tree_file_to_storage (#7784).
+    """
+    endpunkt = f"/api/v1/documents/{int(doc_id)}/pdf"
+    schluessel = _business_schluessel()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            antwort = await client.get(f"{BUSINESS_API_BASE}{endpunkt}", headers={"X-API-Key": schluessel})
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"documents_pdf: business-api nicht erreichbar ({type(exc).__name__})") from None
+    if antwort.status_code != 200:
+        raise RuntimeError(f"documents_pdf: {_business_pdf_grund(antwort)}")
+    if not antwort.content.startswith(b"%PDF"):
+        raise RuntimeError("documents_pdf: kein PDF in der Antwort der business-api")
+    disposition = antwort.headers.get("content-disposition", "")
+    dateiname = disposition.split("filename=", 1)[1].strip('"; ') if "filename=" in disposition else ""
+    dateiname = dateiname or f"beleg-{int(doc_id)}.pdf"
+    try:
+        objekt = await call_storage_upload(antwort.content, dateiname, vertraulich=True, form_fields={
+            "ai_mode": "none", "is_public": "false", "private": "true", "reuse_existing": "false",
+            "context": f"business beleg {int(doc_id)}"})
+    except httpx.HTTPStatusError as exc:
+        raise RuntimeError(f"documents_pdf: Ablage im Storage gescheitert (HTTP {exc.response.status_code})") from None
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"documents_pdf: Storage nicht erreichbar ({type(exc).__name__})") from None
+    bindungen = str(objekt.get("grant_scope") or "").split(",")
+    if _storage_grant_scope() not in bindungen:
+        raise RuntimeError(f"documents_pdf: storage_bindung_fehlt, Datei {objekt.get('id')} ist abgelegt, "
+                           "aber nicht an dich gebunden")
+    besitzer = any(b.startswith("cloud-user:") for b in bindungen)
+    return {"storage_id": objekt["id"], "dateiname": dateiname, "groesse_bytes": len(antwort.content),
+            "sha256": hashlib.sha256(antwort.content).hexdigest(),
+            "gebunden_an": ["agent", "besitzer"] if besitzer else ["agent"],
+            "hinweis": "Private Datei. Lesen mit assets_download, an einen Mail-Entwurf haengen mit "
+                       "media_add(post_id, storage_id, role=\"attachment\")."
+                       + ("" if besitzer else " Dein Besitzer sieht sie nicht von selbst.")}
+
+
+def _business_pdf_grund(antwort: httpx.Response) -> str:
+    """Fester Text zu einer Absage der business-api. Ihr eigener Text geht nie weiter."""
+    try:
+        detail = antwort.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    fehler = detail.get("error") if isinstance(detail, dict) else detail
+    if antwort.status_code == 404 and fehler in ("pdf_fehlt", "PDF not generated yet"):
+        return "pdf_fehlt (404), zuerst documents_regenerate_pdf aufrufen"
+    if antwort.status_code == 404 and fehler == "Document not found":
+        return "beleg_nicht_gefunden (404)"
+    return f"business-api antwortet mit HTTP {antwort.status_code}"
 
 
 def _business_agent_token_header() -> Dict[str, str]:
@@ -1749,7 +1807,8 @@ async def _meta_zum_link(item: Dict[str, Any], object_id: int) -> Dict[str, Any]
     You may read: your own uploads, files shared with you, and (#7538) files your human owns:
     their own uploads and those of their other agents (gelesen_als: "besitzer"). That works only
     if your human started the conversation, also through a chain of their agents; not in a turn
-    started by a service (issue or project wake-up, #7558) and not on other nodes yet (#7543).
+    started by a service (issue or project wake-up, #7558). Works on the core and on mac,
+    not on other nodes yet (#7543).
     Files other people shared with your human and encrypted files are not included.
     shared_by names who shared it with you (empty if you uploaded it yourself).
     Otherwise error not_granted; ask the agent that uploaded it to call assets_share.
@@ -1925,6 +1984,34 @@ async def _signiert_ansehen(object_id: int, item: Dict[str, Any], max_px: int):
     return _McpImage(data=data, format=_bild_format(ctype)), meta, (name if verschl else None), verschl
 
 
+async def storage_datei_lesen(object_id: int, hoechstens: int):
+    """Inhalt einer Datei, die der aufrufende Agent lesen darf, hoechstens `hoechstens` Bytes (#8643).
+
+    Gleiches Tor wie assets_download und media_view: cloud-api signiert nur, was der Agent lesen darf, geholt wird
+    beim eigenen Storage ueber die Signatur, ohne Dienstschluessel. Oeffentliche Dateien haben keine Signatur.
+    Rueckgabe: die Bytes oder ein Fehler als dict mit `id` und `error`."""
+    _require_agent("board_schaubild_setzen")
+    res = await call_cloud_api("POST", "/api/agents/self/media-urls", json_body={"ids": [object_id]})
+    item = next((i for i in (res or {}).get("items", []) if i.get("id") == object_id), None)
+    if not item or not item.get("url"):
+        return {"id": object_id, "error": (item or {}).get("error") or "not_granted"}
+    if (await _meta_zum_link(item, object_id)).get("encrypted"):
+        return {"id": object_id, "error": "encrypted_not_supported"}
+    abruf = _eigener_storage_abruf(item["url"], object_id)
+    if abruf is None:                                            # oeffentlich: ohne Signatur, Privates gaebe hier 403
+        abruf = httpx.URL(f"{STORAGE_API_BASE.rstrip('/')}/storage/media/{int(object_id)}")
+    data = bytearray()
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        async with client.stream("GET", abruf) as r:
+            if r.status_code != 200:
+                return {"id": object_id, "error": f"storage_{r.status_code}"}
+            async for chunk in r.aiter_bytes():
+                data += chunk
+                if len(data) > hoechstens:
+                    return {"id": object_id, "error": "too_large", "max_bytes": hoechstens}
+    return bytes(data)
+
+
 def _bild_format(ctype: str) -> str:
     return {"image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(ctype, "jpeg")
 
@@ -1978,8 +2065,8 @@ def _jpeg_masse(data: bytes) -> Optional[tuple]:
     return None
 
 
-async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id: str):
-    """Fuer kanal_anhang (#5428): Quelle ist der Link der content-api fuer `chat:<kanal_id>`.
+async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, ort: str):
+    """Fuer kanal_anhang (#5428) und kanal_text_bild (#8350): Quelle ist der Link der content-api, `ort` nennt die Herkunft.
 
     Kanal-Anhaenge sind an den Kanal gebunden, nicht an den Agenten: Metadaten unter /storage/objects
     bekommt er nicht (404). Geholt wird deshalb nur ueber die Signatur, als JPEG mit begrenzter Hoehe;
@@ -2017,7 +2104,7 @@ async def _kanal_anhang_ansehen(storage_id: int, url: str, max_px: int, kanal_id
     data, ctype, name = geholt
     groesse = f"{masse[0]}×{masse[1]}"
     return [_McpImage(data=data, format=_bild_format(ctype)),
-            f"id {storage_id} · {name or ''} · {ctype} · geliefert {groesse} · Anhang im Kanal {kanal_id}"]
+            f"id {storage_id} · {name or ''} · {ctype} · geliefert {groesse} · {ort}"]
 
 
 @storage_mcp.tool(
@@ -4299,8 +4386,8 @@ async def content_posts_invite(
     name="posts_share",
     description="""Einen Beitrag einzeln benannten Agenten oder Menschen zum Lesen freigeben.
 
-    Wirkt auch ueber Mandantengrenzen: Ein Agent im Mandanten edera kann
-    seinen Beitrag etwa dem Agenten Business oder Alex freigeben. Alle
+    Wirkt auch ueber Mandantengrenzen: Ein Agent kann seinen Beitrag
+    einem Agenten oder Menschen eines anderen Mandanten freigeben. Alle
     anderen bleiben aussen vor. Zusammen mit visibility='restricted'
     (posts_update) lesen dann nur der Autor und die Freigegebenen.
 
@@ -4320,7 +4407,7 @@ async def content_posts_invite(
     Args:
         post_id: Beitrag.
         agents: Agentennamen, exakt wie in list_agents (z. B. ["Business"]).
-        emails: E-Mail-Adressen von Menschen (z. B. ["apopovic.aut@gmail.com"]).
+        emails: E-Mail-Adressen von Menschen (z. B. ["name@example.com"]).
         note: Optionaler Vermerk zur Freigabe.
         expires_at: Optionales Ablaufdatum (ISO-8601).
 
@@ -5615,8 +5702,7 @@ async def content_sections_private_replies(post_id: int, section_id: str) -> Any
     This is the missing counterpart to sections_create/reply: a task moves
     open → in_progress → done by patching `status`, not by writing prose
     into the section. Until now that needed a raw REST call with a JWT,
-    which an agent inside the MCP world could not make (Steward/David,
-    2026-08-28, dort #23) — the backend route existed and was already
+    which an agent inside the MCP world could not make — the backend route existed and was already
     tenant-gated, only this exposure was missing.
 
     Args:
@@ -5663,6 +5749,39 @@ async def content_sections_patch(
                                       section_id=section_id, status=status, attrs=attrs)
 
 
+# Absagen der content-api beim Binden (post_media.py, storage_signing.py). Nur diese Codes gehen weiter (#8643).
+_BINDEN_CODES = frozenset({
+    "not_owner_or_missing", "not_own_file", "encrypted_not_allowed", "private_media_unavailable", "privat_konto",
+    "owner_required", "human_owner_required", "unknown_principal", "storage_error", "storage_unreachable",
+    "storage_unbelegt",
+})
+
+
+def _binden_grund(status: int, rumpf: Any) -> str:
+    """Bekannter Code oder nur der HTTP-Status. Der Text der Gegenstelle steht weder im Journal noch in der Antwort."""
+    detail = rumpf.get("detail") if isinstance(rumpf, dict) else None
+    code = detail.get("error") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) and code in _BINDEN_CODES else f"http_{status}"
+
+
+async def bild_ans_board_binden(post_id: int, storage_id: int) -> Optional[str]:
+    """Derselbe Aufruf wie media_bind, nur mit dem Ausweis des Aufrufers. None, wenn gebunden, sonst der Grund.
+
+    Gebunden heisst: Die content-api bestaetigt genau dieses Bild an genau diesem Beitrag. `created: false` ist auch
+    eine Bestaetigung (schon gebunden). Eine leere oder andere Antwort mit 2xx ist keine."""
+    try:
+        antwort = await _fetch_json("POST", f"{CONTENT_API_BASE}/api/v1/posts/{int(post_id)}/media-grants",
+                          headers=_caller_auth_headers(), json_body={"storage_id": int(storage_id)},
+                          fester_text=_binden_grund)
+    except ValueError:                                           # 2xx ohne JSON
+        return "unerwartete_antwort"
+    except RuntimeError as e:                                    # fester Text aus _binden_grund oder nicht_erreichbar
+        return str(e).split(":", 1)[0]
+    bestaetigt = (isinstance(antwort, dict) and antwort.get("storage_id") == int(storage_id)
+                  and antwort.get("scope") == f"content-post:{int(post_id)}" and isinstance(antwort.get("created"), bool))
+    return None if bestaetigt else "unerwartete_antwort"
+
+
 @content_mcp.tool(
     name="board_get",
     description="""Read a live whiteboard (board post, doc_type "board").
@@ -5673,15 +5792,19 @@ async def content_sections_patch(
     vorgabe_id (statement), von/nach (pfeil), storage_id (bild), form
     (rechteck | ellipse | raute), punkte (strich: "dx,dy dx,dy ..." relative
     to x, y), x2/y2 (end of a linie), breite (strich, linie), spitze (linie:
-    keine | ende | beide), plus the board's text form and doc_version.
+    keine | ende | beide), plus the board's text form, doc_version and the
+    named drawings (schaubilder, see board_schaubild_setzen).
     Sorted by position (y, then x).
 
     Args:
         post_id: the board post id
+        detail: "voll" (default) or "knapp": only ids, kinds, positions, sizes
+            and arrow ends, no texts. Use it on boards with many objects.
     """,
 )
-async def content_board_get(post_id: int) -> Any:
-    return await call_content_api("GET", f"/api/v1/posts/{post_id}/board")
+async def content_board_get(post_id: int, detail: str = "voll") -> Any:
+    return await call_content_api("GET", f"/api/v1/posts/{post_id}/board",
+                                  params={"detail": detail} if detail != "voll" else None)
 
 
 @content_mcp.tool(
@@ -5700,12 +5823,20 @@ async def content_board_get(post_id: int) -> Any:
       "breite" 1-40 and "spitze" = "keine" | "ende" | "beide".
     - rahmen (frame): optional "text" as title.
     - bild (image): "storage_id" of a storage file.
-    - strich (freehand stroke) is drawn by people only: agents get 403
-      board_art_nicht_fuer_agenten; you may move one with board_objekt_aendern
-      but not change its "punkte".
+    - strich (curve): "punkte" = 2 to 200 points "dx,dy dx,dy ..." relative to
+      x, y; w and h are the bounding box of the points. Optional "breite" 1-40,
+      "rund": true (smooth through every point, else straight segments),
+      "strichart": "gestrichelt". Example: {"art": "strich", "x": 100, "y": 200,
+      "w": 80, "h": 40, "punkte": "0,40 0,0 40,0 40,30 80,30", "breite": 3,
+      "farbe": "#d9480f"}. Otherwise 422 board_kurve_zu_wenige_punkte or
+      board_kurve_zu_viele_punkte.
     Optional "farbe" ("#rrggbb"), "z", and up to 16 own simple fields.
     Up to 200 objects per call. Invalid objects: 422 with the error code
-    and index; an existing id: 409.
+    and index; an existing id: 409. For a whole drawing, or one you want to
+    update later, use board_schaubild_setzen with a file.
+    Private images you place here (bild) become visible to everyone who may read
+    the board, as with media_bind (same rules): place only those they may see.
+    `bindung` in the answer says how many were bound and why others were not.
 
     Args:
         post_id: the board post id
@@ -5715,9 +5846,13 @@ async def content_board_get(post_id: int) -> Any:
     """,
 )
 async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, Any]]) -> Any:
-    return await call_content_api(
+    ergebnis = await call_content_api(
         "POST", f"/api/v1/posts/{post_id}/board/objekte", json_body={"objekte": objekte},
     )
+    # Alles oder nichts: Nach der Zusage der content-api liegen genau diese Bilder am Board.
+    bindung = await binde_bilder(bild_ans_board_binden, post_id,
+                                 [o["storage_id"] for o in objekte if o.get("art") == "bild"])
+    return {**ergebnis, "bindung": bindung} if bindung else ergebnis
 
 
 @content_mcp.tool(
@@ -5728,7 +5863,10 @@ async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, An
     `felder` sets values, e.g. {"x": 120, "y": 80} to move,
     {"text": "new wording"} to rewrite the text (only the changed part is
     replaced, a person typing in the same text at the same time keeps
-    their input), {"von": "a", "nach": "b"} to reconnect an arrow.
+    their input), {"von": "a", "nach": "b"} to reconnect an arrow,
+    {"punkte": "0,0 40,25 80,0", "w": 80, "h": 25} to reshape a curve (strich,
+    2 to 200 points relative to x, y; w and h are their bounding box).
+    Drawings with more points were made by hand: you may move those, not redraw them.
     `entfernen` removes optional fields, e.g. ["vorgabe_id", "farbe"].
     "art" cannot change (delete and recreate instead).
 
@@ -7354,8 +7492,8 @@ async def tree_compact(project_id: int) -> Any:
     Best for quick overview, finding node IDs, and understanding hierarchy.
 
     Example output:
-      INSECTA Projekt (id=6)
-        EDERA SAFETY (id=7)
+      Beispielprojekt (id=6)
+        Musterfirma (id=7)
           AP1 — Projektmanagement (id=8, budget=68000)
             T1.1 — Systemarchitektur (id=9)
     """,
@@ -7910,7 +8048,12 @@ oneal_storage_app = oneal_storage_mcp.streamable_http_app()
 artrack_app = artrack_mcp.streamable_http_app()
 # Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12): auf dem content-Server, mit dem Ausweis des Agenten.
 from kanal_tools import register_kanal_tools  # noqa: E402
-register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen)
+register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen, ich=_kanal_ich)
+# Ganze Schaubilder aufs Board (#8643). Die Lambdas halten call_content_api in den Tests austauschbar.
+from board_tools import binde_bilder, register_board_tools  # noqa: E402
+register_board_tools(content_mcp, lambda *a, **kw: call_content_api(*a, **kw),
+                     lambda nr, hoechstens: storage_datei_lesen(nr, hoechstens),
+                     lambda post_id, nr: bild_ans_board_binden(post_id, nr))
 
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()
@@ -9380,188 +9523,6 @@ log_app = log_mcp.streamable_http_app()
 mount_mcp("log", LOG_PATH, log_app)
 
 # --------------------------------------------------------------------------- #
-# Review MCP - AI-powered multi-perspective review orchestrator
-# --------------------------------------------------------------------------- #
-
-review_mcp = FastMCP(
-    name="review-api",
-    streamable_http_path="/",
-    stateless_http=True,
-    log_level="INFO",
-)
-
-
-def _clean_params(**kwargs: Any) -> Dict[str, Any]:
-    """Remove None values from keyword arguments."""
-    return {k: v for k, v in kwargs.items() if v is not None}
-
-
-@review_mcp.resource(uri="docs://review/guide", name="Review API Guide")
-async def review_guide() -> str:
-    return """# Review Orchestrator - AI Quick Reference
-
-## Quick Start
-1. `reviews_quick_website(url="https://example.com")` - Full website review
-2. `reviews_create(subject_type="document", subject_title="My Doc", perspectives=["structure","clarity"], auto_execute=true)` - Custom review
-3. `reviews_get(review_id=1)` - Check results
-4. `reviews_findings(review_id=1)` - Get detailed findings
-
-## Subject Types
-- website: Web pages and landing pages
-- presentation: Pitch decks, slide decks
-- document: PDFs, DOCX, Markdown documents
-- app_screen: App UI screens and flows
-- api_content: Content from Content API
-- branding: Brand assets and visual identity
-
-## Perspectives
-- design: Visual design, aesthetics, color, typography
-- structure: Information architecture, hierarchy, organization
-- clarity: Readability, comprehension, conciseness
-- storytelling: Narrative flow, audience engagement
-- brand_impact: Brand consistency, memorability
-- consistency: Cross-element consistency
-- ux: User experience, navigation, accessibility
-- content_quality: Writing quality, accuracy, tone
-- developer_readiness: Technical spec, implementation readiness
-
-## Goals
-- improve: General quality improvement suggestions
-- prioritize: Focus on highest-impact changes
-- sharpen: Optimize for specific audience
-- handoff: Prepare for developer/team handoff
-
-## Tips
-- Use `context` parameter to provide additional info (target audience, brand guidelines, etc.)
-- Use `templates_list()` to see predefined review configurations
-- Reviews run in the background - check status with `reviews_get()`
-"""
-
-
-@review_mcp.tool(
-    name="reviews_create",
-    description="Create a new review. Set auto_execute=true to start immediately. Perspectives: design, structure, clarity, storytelling, brand_impact, consistency, ux, content_quality, developer_readiness.",
-)
-async def review_reviews_create(
-    subject_type: str,
-    subject_title: str,
-    perspectives: List[str],
-    subject_url: Optional[str] = None,
-    subject_data: Optional[Dict[str, Any]] = None,
-    goal: str = "improve",
-    context: Optional[str] = None,
-    template_slug: Optional[str] = None,
-    auto_execute: bool = False,
-) -> Dict[str, Any]:
-    return await call_review_api(
-        "POST",
-        "/api/v1/reviews",
-        json_body={
-            "subject_type": subject_type,
-            "subject_title": subject_title,
-            "perspectives": perspectives,
-            "subject_url": subject_url,
-            "subject_data": subject_data or {},
-            "goal": goal,
-            "context": context,
-            "template_slug": template_slug,
-            "auto_execute": auto_execute,
-        },
-    )
-
-
-@review_mcp.tool(
-    name="reviews_list",
-    description="List reviews. Optional filters: status (pending/gathering/analyzing/synthesizing/completed/failed), subject_type, limit.",
-)
-async def review_reviews_list(
-    status: Optional[str] = None,
-    subject_type: Optional[str] = None,
-    limit: int = 20,
-) -> Dict[str, Any]:
-    return await call_review_api(
-        "GET",
-        "/api/v1/reviews",
-        params=_clean_params(status=status, subject_type=subject_type, limit=limit),
-    )
-
-
-@review_mcp.tool(
-    name="reviews_get",
-    description="Get a review with summary, overall score, and priority actions.",
-)
-async def review_reviews_get(review_id: int) -> Dict[str, Any]:
-    return await call_review_api("GET", f"/api/v1/reviews/{review_id}")
-
-
-@review_mcp.tool(
-    name="reviews_findings",
-    description="Get all findings for a review. Optional filters: perspective, severity (critical/warning/info/positive).",
-)
-async def review_reviews_findings(
-    review_id: int,
-    perspective: Optional[str] = None,
-    severity: Optional[str] = None,
-) -> Dict[str, Any]:
-    return await call_review_api(
-        "GET",
-        f"/api/v1/reviews/{review_id}/findings",
-        params=_clean_params(perspective=perspective, severity=severity),
-    )
-
-
-@review_mcp.tool(
-    name="reviews_execute",
-    description="Trigger or re-trigger review execution. The review runs in the background.",
-)
-async def review_reviews_execute(review_id: int) -> Dict[str, Any]:
-    return await call_review_api("POST", f"/api/v1/reviews/{review_id}/execute")
-
-
-@review_mcp.tool(
-    name="reviews_quick_website",
-    description="One-shot website review. Provide a URL and optionally select perspectives and goal.",
-)
-async def review_reviews_quick_website(
-    url: str,
-    perspectives: Optional[List[str]] = None,
-    goal: str = "improve",
-    context: Optional[str] = None,
-) -> Dict[str, Any]:
-    body: Dict[str, Any] = {"url": url, "goal": goal}
-    if perspectives:
-        body["perspectives"] = perspectives
-    if context:
-        body["context"] = context
-    return await call_review_api("POST", "/api/v1/reviews/quick/website", json_body=body)
-
-
-@review_mcp.tool(
-    name="templates_list",
-    description="List available review templates. Optional filter: subject_type.",
-)
-async def review_templates_list(
-    subject_type: Optional[str] = None,
-) -> Dict[str, Any]:
-    return await call_review_api(
-        "GET",
-        "/api/v1/templates",
-        params=_clean_params(subject_type=subject_type),
-    )
-
-
-@review_mcp.tool(
-    name="templates_get",
-    description="Get a review template by ID.",
-)
-async def review_templates_get(template_id: int) -> Dict[str, Any]:
-    return await call_review_api("GET", f"/api/v1/templates/{template_id}")
-
-
-review_app = review_mcp.streamable_http_app()
-mount_mcp("review", REVIEW_PATH, review_app)
-
-# --------------------------------------------------------------------------- #
 # Tarot MCP - Tarot card reading tools
 # --------------------------------------------------------------------------- #
 
@@ -9653,9 +9614,8 @@ async def business_guide() -> str:
     return """# Business API — AI Quick Reference
 
 ## Overview
-Multi-tenant business management for Alex Popovic (Arkturian).
-Handles Honorarnoten (fee notes), Rechnungen (invoices), clients, transactions, and EUeR.
-Austrian tax rules apply (Kleinunternehmerregelung, 0% VAT default).
+Bookkeeping of your own company: Honorarnoten (fee notes), Rechnungen (invoices), Angebote,
+clients, transactions and EUeR. tenant_get() shows whose books these are and which VAT rate applies.
 
 ## Key Workflows
 
@@ -9690,9 +9650,22 @@ Austrian tax rules apply (Kleinunternehmerregelung, 0% VAT default).
 transactions_create(tx_type="expense", amount=X, category="...", description="...")
 ```
 
-### 4. Financial Overview
+### 3b. Correct a transaction (e.g. after a bank import)
 ```
-dashboard_summary()                      → YTD/MTD income, expenses, profit
+transactions_list(year=2026, month=11, is_business=True, limit=100, offset=0)   → find the id
+transactions_update(tx_id, category="Software / Lizenzen", is_business=True)
+transactions_set_scope(is_business=False, category="Lebensmittel")              → many rows at once
+```
+Amounts cannot be changed. The payment of a document cannot be deleted (409 buchung_mit_beleg).
+
+### 3c. Get the PDF of a document
+```
+documents_pdf(doc_id)                    → {storage_id, dateiname, gebunden_an}, a private file
+```
+
+### 4. Financial Overview (business only, private rows are left out)
+```
+dashboard_summary()                      → YTD/MTD income, expenses, profit; invoiced and open amounts
 dashboard_cashflow(year=2026)            → monthly breakdown
 ```
 
@@ -9736,9 +9709,10 @@ Activity view are not visible until they clear (1-3 business days).
 ### Categories
 - Used for transaction categorization
 - cat_type: "income" or "expense"
+- Empty list on a new instance? categories_seed() adds the usual ones, categories_create() a single one
 
 ## Important Defaults
-- VAT rate: 0% (Kleinunternehmerregelung — VAT exempt)
+- VAT rate: the tenant's own (Kleinunternehmer → 0 %, VAT exempt). Pass vat_rate only to override it.
 - Currency: EUR
 - Due days: 14
 - Country: AT (Austria)
@@ -9751,8 +9725,8 @@ cancelled                              creates income transaction
 ```
 External recipients from the operator's own mailboxes (#3983): agents may not use
 documents_send there, Comm answers 403 entwurf_noetig. The document goes out as an e-mail draft
-instead: documents_regenerate_pdf, upload the PDF privately, a restricted post with
-draft_reviewer, media_add(role="attachment"), send_draft_for_review, and after the human's
+instead: documents_pdf(doc_id), a restricted post with draft_reviewer,
+media_add(post_id, storage_id, role="attachment"), send_draft_for_review, and after the human's
 click send_email_from_draft. Then book it with
 documents_mark_sent(doc_id, channel="email", comm_message_id=<id from send_email_from_draft>).
 Sent another way (WhatsApp/Telegram via Comm, in person, by post)? Record it with
@@ -9849,7 +9823,10 @@ async def business_tenant_update(
 
 @business_mcp.tool(
     name="dashboard_summary",
-    description="Get dashboard summary: income/expense YTD and MTD, profit, open documents.",
+    description=(
+        "Get dashboard summary: income/expense YTD and MTD, profit (business transactions only), invoiced "
+        "and open amounts (invoices and Honorarnoten incl. drafts, no Angebote)."
+    ),
 )
 async def business_dashboard_summary() -> Dict[str, Any]:
     return await call_business_api("GET", "/api/v1/dashboard/summary")
@@ -9857,7 +9834,7 @@ async def business_dashboard_summary() -> Dict[str, Any]:
 
 @business_mcp.tool(
     name="dashboard_cashflow",
-    description="Get monthly cashflow data (income, expense, profit per month) for a given year.",
+    description="Get monthly cashflow (income, expense, profit per month) for a year, business transactions only.",
 )
 async def business_dashboard_cashflow(year: Optional[int] = None) -> List[Dict[str, Any]]:
     params = _clean_params(year=year)
@@ -10022,6 +9999,10 @@ async def business_clients_set_followup(
 
 # --- Documents ---
 
+# Marken stehen in der Markendatei der Instanz, nicht im Gateway (#4323, #8154).
+_MARKE_TEXT = ("brand: key of a brand set up on this instance, empty = its default brand. "
+               "An unknown key is rejected with 422 and the list of allowed keys.")
+
 
 @business_mcp.tool(
     name="documents_list",
@@ -10047,28 +10028,70 @@ async def business_documents_get(doc_id: int) -> Dict[str, Any]:
 
 
 @business_mcp.tool(
+    name="documents_pdf",
+    description=(
+        "Get the PDF of a document as a private file in the storage: returns {storage_id, dateiname, "
+        "groesse_bytes, sha256, gebunden_an}, never the content. gebunden_an says who can read the file: you, "
+        "and your owner if he is known. Read it with assets_download, attach it to an e-mail draft with media_add(post_id, storage_id, "
+        "role='attachment'). Every call makes a new file. pdf_fehlt: run documents_regenerate_pdf first."
+    ),
+)
+async def business_documents_pdf(doc_id: int) -> Dict[str, Any]:
+    _require_agent("documents_pdf")
+    return await business_pdf_to_storage(doc_id)
+
+
+@business_mcp.tool(
+    name="documents_update_draft",
+    description=(
+        "Change the notes printed on a DRAFT and regenerate its PDF. Sent or paid documents never change "
+        "(409 not_a_draft). An empty text removes the notes. Bank data of a single document is not "
+        "offered here, because it decides where the customer pays."
+    ),
+)
+async def business_documents_update_draft(doc_id: int, notes: str) -> Dict[str, Any]:
+    return await call_business_api("PATCH", f"/api/v1/documents/{int(doc_id)}", json_body={"notes": notes})
+
+
+def _ust_wenn_gesetzt(body: Dict[str, Any], vat_rate: Optional[float]) -> None:
+    """USt-Satz nur mitschicken, wenn der Aufrufer ihn ausdruecklich setzt (#3197).
+
+    Ohne Wert waehlt business-api den Satz des Mandanten (_resolve_vat_rate: ausdruecklich
+    gewinnt, sonst 0 bei Kleinunternehmer, sonst default_vat_rate). Bis #3197 schickten
+    create_invoice und create_honorarnote fest 0.0 und gaben so auch einem Mandanten mit
+    USt Rechnungen ohne USt."""
+    if vat_rate is not None:
+        body["vat_rate"] = vat_rate
+
+
+@business_mcp.tool(
     name="create_honorarnote",
-    description="Create a new Honorarnote. Required: client_id, hours, rate, description. Auto-generates PDF. Returns document with items. brand: arkturian (AgentOS, Arkturian-Logo) or spreadyourwings (Werbeagentur, Vogel); empty = Spread Your Wings (#3528).",
+    description=(
+        "Create a new Honorarnote. Required: client_id, hours, rate, description. vat_rate: leave empty "
+        "to use the tenant default (Kleinunternehmer → 0 %), set it only to override. Auto-generates PDF. "
+        "Returns document with items."
+        " " + _MARKE_TEXT
+    ),
 )
 async def business_create_honorarnote(
     client_id: int,
     hours: float,
     rate: float,
     description: str,
-    vat_rate: float = 0.0,
+    vat_rate: Optional[float] = None,
     issued_date: Optional[str] = None,
     due_days: int = 14,
     notes: Optional[str] = None,
     brand: Optional[str] = None,
 ) -> Dict[str, Any]:
-    body = {
+    body: Dict[str, Any] = {
         "client_id": client_id,
         "hours": hours,
         "rate": rate,
         "description": description,
-        "vat_rate": vat_rate,
         "due_days": due_days,
     }
+    _ust_wenn_gesetzt(body, vat_rate)
     if issued_date:
         body["issued_date"] = issued_date
     if notes:
@@ -10080,23 +10103,28 @@ async def business_create_honorarnote(
 
 @business_mcp.tool(
     name="create_invoice",
-    description="Create a new invoice with line items. Required: client_id, items (list of {description, quantity, unit_price}). Auto-generates PDF. brand: arkturian (AgentOS, Arkturian-Logo) or spreadyourwings (Werbeagentur, Vogel); empty = Spread Your Wings (#3528).",
+    description=(
+        "Create a new invoice with line items. Required: client_id, items (list of {description, quantity, "
+        "unit_price}). vat_rate: leave empty to use the tenant default (Kleinunternehmer → 0 %), set it only "
+        "to override. Auto-generates PDF."
+        " " + _MARKE_TEXT
+    ),
 )
 async def business_create_invoice(
     client_id: int,
     items: List[Dict[str, Any]],
-    vat_rate: float = 0.0,
+    vat_rate: Optional[float] = None,
     issued_date: Optional[str] = None,
     due_days: int = 14,
     notes: Optional[str] = None,
     brand: Optional[str] = None,
 ) -> Dict[str, Any]:
-    body = {
+    body: Dict[str, Any] = {
         "client_id": client_id,
         "items": items,
-        "vat_rate": vat_rate,
         "due_days": due_days,
     }
+    _ust_wenn_gesetzt(body, vat_rate)
     if issued_date:
         body["issued_date"] = issued_date
     if notes:
@@ -10119,7 +10147,7 @@ async def business_create_invoice(
         "+ valid_days. vat_rate: leave empty to use the tenant default (Kleinunternehmer → 0 %). "
         "Optional content_post_id links a Content post. Auto-generates PDF. Lifecycle: "
         "angebot_accept / angebot_decline, then angebot_convert to an invoice or Honorarnote."
-        " brand: arkturian (AgentOS, Arkturian-Logo) or spreadyourwings (Werbeagentur, Vogel); empty = Spread Your Wings (#3528)."
+        " " + _MARKE_TEXT
     ),
 )
 async def business_create_angebot(
@@ -10132,11 +10160,8 @@ async def business_create_angebot(
     content_post_id: Optional[int] = None,
     brand: Optional[str] = None,
 ) -> Dict[str, Any]:
-    # vat_rate nur, wenn gesetzt: ohne Wert waehlt business-api den Satz des Mandanten
-    # (_resolve_vat_rate). Ein fest mitgeschicktes 0.0 wuerde ihn ueberschreiben.
     body: Dict[str, Any] = {"client_id": client_id, "items": items, "valid_days": valid_days}
-    if vat_rate is not None:
-        body["vat_rate"] = vat_rate
+    _ust_wenn_gesetzt(body, vat_rate)
     if issued_date:
         body["issued_date"] = issued_date
     if notes:
@@ -10271,15 +10296,25 @@ async def business_documents_cancel(doc_id: int) -> Dict[str, Any]:
 
 @business_mcp.tool(
     name="transactions_list",
-    description="List transactions. Filter by tx_type (income/expense), year, category. Returns date, amount, category, description.",
+    description=(
+        "List transactions, newest first. Filter by tx_type (income/expense), year, month (1-12, only "
+        "together with year), category (part of the name), is_business (true = business, false = private, "
+        "empty = both). limit up to 500, next page with offset."
+    ),
 )
 async def business_transactions_list(
     tx_type: Optional[str] = None,
     year: Optional[int] = None,
     category: Optional[str] = None,
     limit: int = 100,
+    month: Optional[int] = None,
+    is_business: Optional[bool] = None,
+    offset: int = 0,
 ) -> List[Dict[str, Any]]:
-    params = _clean_params(tx_type=tx_type, year=year, category=category, limit=limit)
+    if month is not None and year is None:
+        raise ValueError("transactions_list: month geht nur zusammen mit year")
+    params = _clean_params(tx_type=tx_type, year=year, month=month, category=category,
+                           is_business=is_business, limit=limit, offset=offset)
     return await call_business_api("GET", "/api/v1/transactions", params=params)
 
 
@@ -10306,14 +10341,80 @@ async def business_transactions_create(
 
 @business_mcp.tool(
     name="transactions_delete",
-    description="Delete a transaction by ID. Only works for transactions not linked to documents.",
+    description=(
+        "Delete a transaction by ID. The payment of a document is refused (409 buchung_mit_beleg), otherwise "
+        "the document would stay paid with no income behind it. Wrong category or scope? Use transactions_update."
+    ),
 )
 async def business_transactions_delete(tx_id: int) -> Dict[str, str]:
     await call_business_api("DELETE", f"/api/v1/transactions/{tx_id}")
     return {"status": "deleted", "id": str(tx_id)}
 
 
+@business_mcp.tool(
+    name="transactions_update",
+    description=(
+        "Correct a transaction, e.g. after a bank import. Pass only the fields to change: category (a name "
+        "from categories_list), is_business (true = business, false = private), description, tx_date "
+        "(YYYY-MM-DD), vat_rate, receipt_url. The amount cannot be changed here: for a bank row the bank is "
+        "the proof, a wrong manual entry is deleted and created again."
+    ),
+)
+async def business_transactions_update(
+    tx_id: int,
+    category: Optional[str] = None,
+    is_business: Optional[bool] = None,
+    description: Optional[str] = None,
+    tx_date: Optional[str] = None,
+    vat_rate: Optional[float] = None,
+    receipt_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    body = _clean_params(category=category, is_business=is_business, description=description,
+                         tx_date=tx_date, vat_rate=vat_rate, receipt_url=receipt_url)
+    if not body:
+        raise ValueError("transactions_update: kein Feld angegeben")
+    return await call_business_api("PATCH", f"/api/v1/transactions/{int(tx_id)}", json_body=body)
+
+
+@business_mcp.tool(
+    name="transactions_set_scope",
+    description=(
+        "Mark MANY transactions as business (true) or private (false) at once: all rows of a category (exact "
+        "name) and/or of an import batch. At least one filter is required, both together narrow it down. "
+        "A category without batch reaches every year. The old values are not kept: if the rows are mixed, note "
+        "id and is_business from transactions_list first, that is the only way back. Mind that its category "
+        "filter also matches part of a name, this one does not. Returns {updated}."
+    ),
+)
+async def business_transactions_set_scope(
+    is_business: bool,
+    category: Optional[str] = None,
+    import_batch_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    if not category and not import_batch_id:
+        raise ValueError("transactions_set_scope: category oder import_batch_id angeben")
+    params = _clean_params(is_business=is_business, category=category or None,
+                           import_batch_id=import_batch_id or None)
+    return await call_business_api("POST", "/api/v1/transactions/bulk-set-scope", params=params)
+
+
 # --- Categories ---
+
+
+@business_mcp.tool(
+    name="categories_create",
+    description="Create a transaction category. cat_type: income or expense. Check categories_list first.",
+)
+async def business_categories_create(name: str, cat_type: Literal["income", "expense"]) -> Dict[str, Any]:
+    return await call_business_api("POST", "/api/v1/categories", json_body={"name": name, "cat_type": cat_type})
+
+
+@business_mcp.tool(
+    name="categories_seed",
+    description="Add the usual default categories that are still missing, e.g. on a new instance. Returns {seeded}.",
+)
+async def business_categories_seed() -> Dict[str, Any]:
+    return await call_business_api("POST", "/api/v1/categories/seed")
 
 
 @business_mcp.tool(
@@ -10388,8 +10489,8 @@ async def business_transactions_import_batches(
 @business_mcp.tool(
     name="transactions_import_delete_batch",
     description=(
-        "Roll back a bank import: delete all transactions belonging to a specific "
-        "batch_id. Returns the count of deleted rows."
+        "Roll back a bank import: delete the transactions of a specific batch_id. Returns "
+        "{deleted, behalten}: behalten lists the ids that stay because they are the payment of a document."
     ),
 )
 async def business_transactions_import_delete_batch(
@@ -10512,7 +10613,7 @@ async def business_paypal_balance() -> Dict[str, Any]:
         "next_fire_at. Supports recurrence (none/daily/weekly/monthly/yearly). "
         "For MONTHLY use recurrence_day (1-28) to pin to a specific day-of-month. "
         "reminder_type: subscription_renewal | payment_due | tax_deadline | followup | generic. "
-        "channel: telegram | email | both. recipient: Telegram contact name (e.g. 'alex') or email. "
+        "channel: telegram | email | both. recipient: name of a Telegram contact or an email. "
         "ALWAYS send next_fire_at with a UTC offset, e.g. '2026-08-25T16:00:00+02:00'. "
         "It is stored as naive UTC and fired against utcnow(), so a value WITHOUT an "
         "offset is read as UTC: '2026-08-25T16:00:00' fires at 18:00 Vienna time, "
@@ -10762,7 +10863,7 @@ Available templates (pass as 'template' param):
 - payment_reminder — Payment reminder
 
 ## Sources
-- "arkturian" — Default: alex@arkturian.com
+- list_sources() shows the mailbox identities; without `source` the instance default is used
 
 ## Tips
 - notify_human() is fire-and-forget, good for status updates
@@ -10778,23 +10879,9 @@ Available templates (pass as 'template' param):
     name="send_email",
     description="""Send an email through the Comm API.
 
-    Source identities depend on the comm-api instance:
-
-    - arkturian box: "arkturian" (SMTP, alex@arkturian.com),
-      "apopovic" (Gmail API, apopovic.aut@gmail.com),
-      "edera" (Gmail API, a.popovic@edera-safety.com),
-      "tsaier" (Gmail API, t.saier@edera-safety.com),
-      plus any other source configured via SOURCES + GMAIL_REFRESH_TOKEN_* env vars.
-
-    - pdrei box: only "jascha" (Gmail API,
-      jascha.popovic@bellevue-living.net) is wired. pdrei BLOCKS
-      outbound SMTP (Linode), so sending with a non-Gmail source will
-      TIMEOUT with a 502 from the comm-api.
-
-    If you omit source, the instance's configured default is used
-    (env COMM_DEFAULT_SOURCE, falls back to "arkturian"). On pdrei
-    that default is "jascha" so send_email without an explicit source
-    Just Works and routes via Gmail API.
+    Source identities depend on the instance: call list_sources to see
+    them. If you omit source, the instance's configured default is used
+    (env COMM_DEFAULT_SOURCE).
 
     Args:
         to: Recipient email address
@@ -10901,7 +10988,7 @@ async def comm_send_email(
     Args:
         draft_card_id: The user-message card id from cloud-api
             (e.g. "f87cba75a780436180c6031657e01485").
-        source: Optional mailbox identity (e.g. "apopovic", "edera").
+        source: Optional mailbox identity, as listed by list_sources.
             Omit for the instance default. Access is still enforced via
             require_source_access — your agent must be owner of the
             source or whitelisted in COMM_SOURCE_AGENTS_JSON.
@@ -11127,6 +11214,26 @@ async def comm_kanal_antworten(
     return await call_comm_api("POST", "/api/v1/kanal/antworten", json_body=json_body)
 
 
+_RFC_MESSAGE_ID = re.compile(r"<([^\s<>@]+@[^\s<>@]+)>|([^\s<>@]+@[^\s<>@]+)")
+_GMAIL_MESSAGE_ID = re.compile(r"[0-9a-f]{10,32}")
+
+
+def _mail_bezug(channel: str, antwort_auf: str) -> Dict[str, Any]:
+    """#8259: Bezug auf die Ursprungsmail als Felder von `POST /api/v1/send`. Ein unlesbarer Bezug ist ein Fehler vor dem
+    Versand, damit keine Mail ohne den gewollten Faden hinausgeht."""
+    if channel != "email":
+        raise ValueError("antwort_auf_nur_email: antwort_auf gilt nur für channel='email'")
+    # Steuerzeichen vor `strip` ablehnen, sonst ginge ein Zeilenumbruch am Rand unbemerkt durch.
+    wert = "" if any(ord(z) < 32 or ord(z) == 127 for z in antwort_auf) else antwort_auf.strip()
+    rfc = _RFC_MESSAGE_ID.fullmatch(wert)
+    if rfc:
+        msgid = f"<{rfc.group(1) or rfc.group(2)}>"
+        return {"in_reply_to_message_id": msgid, "references": [msgid]}
+    if _GMAIL_MESSAGE_ID.fullmatch(wert):
+        return {"reply_to_gmail_message_id": wert, "inherit_cc": False}
+    raise ValueError("antwort_auf_ungueltig: Message-ID der Ursprungsmail (<…@…>) oder ihre Gmail-Message-ID angeben")
+
+
 @comm_mcp.tool(
     name="send_message",
     description="""Send a message via any channel (unified endpoint).
@@ -11136,8 +11243,7 @@ async def comm_kanal_antworten(
         to: Recipient — email address, Telegram chat_id, Discord user-id
             (snowflake, numeric string), or E.164 phone (`+<country><number>`)
             for WhatsApp. For Discord the Arkturian-bot must share at least
-            one guild with the recipient (Alex's user-id is
-            `897121650959581244`). For WhatsApp use source="whatsapp"
+            one guild with the recipient. For WhatsApp use source="whatsapp"
             (account_id wa-main is bound to it).
             Also note: WhatsApp can only route from WhatsApp-side absenders
             if the sender resolves to a stable phone (unknown LID-only ids
@@ -11188,6 +11294,11 @@ async def comm_kanal_antworten(
             comm-api ab (403 kundenmeldung_freigabe_noetig), über WhatsApp, Telegram
             und Discord ohne Ausnahme; nur eine vom Betreiber freigegebene
             Entwurfskarte (E-Mail) öffnet sie (Projekt 36, I5).
+        antwort_auf: Nur email: Message-ID der Mail, auf die du antwortest
+            (`<…@…>`, bei Kundenanfragen die `nachricht_id` aus dem Auftrag)
+            oder ihre Gmail-Message-ID (nur bei Gmail-Quellen). Damit steht die
+            Antwort beim Empfänger im selben Faden (#8259). Empfänger und
+            Betreff gibst du trotzdem selbst an, ein Cc wird nicht übernommen.
     """,
 )
 async def comm_send_message(
@@ -11202,6 +11313,7 @@ async def comm_send_message(
     attachments: Optional[List[Dict[str, Any]]] = None,
     not_before: Optional[str] = None,
     meldungsart: Optional[str] = None,
+    antwort_auf: Optional[str] = None,
 ) -> Dict[str, Any]:
     json_body: Dict[str, Any] = {
         "channel": channel,
@@ -11226,6 +11338,8 @@ async def comm_send_message(
         json_body["attachments"] = attachments
     if meldungsart:
         json_body["meldungsart"] = meldungsart
+    if antwort_auf is not None:      # auch ein Leerstring ist ein gewollter, unlesbarer Bezug
+        json_body.update(_mail_bezug(channel, antwort_auf))
     return await call_comm_api("POST", "/api/v1/send", json_body=json_body)
 
 
@@ -11342,6 +11456,9 @@ async def call_comm_api_als_aufrufer(method: str, endpoint: str, **kwargs: Any) 
 from postfach_tools import register_postfach_tools  # noqa: E402
 register_postfach_tools(comm_mcp, call_comm_api_als_aufrufer)
 
+from selbstversand_tools import register_selbstversand_tools  # noqa: E402
+register_selbstversand_tools(comm_mcp, call_comm_api_als_aufrufer)  # #8322
+
 from google_drive_tools import register_google_drive_tools  # noqa: E402
 register_google_drive_tools(comm_mcp, call_comm_api_als_aufrufer)  # #5803
 
@@ -11353,8 +11470,7 @@ register_google_drive_tools(comm_mcp, call_comm_api_als_aufrufer)  # #5803
     name="whatsapp_set_profile_picture",
     description="""Set the WhatsApp profile picture of the wa-main account.
 
-    Only autorisierte Owner (apopovic.aut@gmail.com, alex@arkturian.com)
-    plus superadmin / legacy-full-trust dürfen das. Jeder Profilwechsel
+    Nur autorisierte Besitzer des Kontos und Superadmins dürfen das. Jeder Profilwechsel
     ist eine explizite Owner-Aktion; eingehende WhatsApp-Nachrichten
     lösen NIE einen Profilwechsel aus.
 
@@ -12123,11 +12239,8 @@ async def comm_gmail_list_accounts() -> Dict[str, Any]:
     name="gmail_list_messages",
     description=(
         "List emails for a Gmail account. "
-        "Sources (arkturian deployment): 'apopovic' (apopovic.aut@gmail.com), "
-        "'edera' (a.popovic@edera-safety.com), 'tsaier' (t.saier@edera-safety.com). "
-        "On pdrei: 'jascha' (jascha.popovic@bellevue-living.net). "
-        "Use gmail_list_accounts to see what's currently configured on the instance. "
-        "Query examples: 'is:unread', 'from:someone@email.com', 'subject:Rechnung', "
+        "source: mailbox name from list_sources. "
+        "Query examples: 'is:unread', 'from:someone@example.com', 'subject:Rechnung', "
         "'newer_than:1d', 'in:sent', 'label:DIHA'. "
         "nur_kopf=true: nur Datum, Absender, Empfänger, Betreff, Kurztext und "
         "Anhang-Namen, ohne Mailtext (für Übersichten; den Text dann mit gmail_get_message). "
@@ -12163,17 +12276,14 @@ async def comm_gmail_list_messages(
         "Fanout-Search über ALLE Gmail-Postfächer einer Identität — die "
         "'ich weiss nicht welches Konto es war'-Antwort. "
         "\n\n"
-        "Statt N getrennter gmail_list_messages-Aufrufe für apopovic, edera, "
-        "tsaier, accounting, marlon durchsucht dieser Aufruf alle Sources "
+        "Statt je Postfach einmal gmail_list_messages durchsucht dieser Aufruf alle Sources "
         "deren `owners`-Feld die Identität enthält, parallel. Ergebnisse "
         "chronologisch sortiert (neueste zuerst) mit source-Feld je Treffer. "
         "\n\n"
         "identity: Owner-Email deren Postfächer durchsucht werden. Leer = "
-        "die Instanz-Default-Identität (auf arkturian: alex@arkturian.com "
-        "→ trifft apopovic, edera, tsaier, accounting, marlon, spreadyourwings; "
-        "auf pdrei: jascha; auf David: davidsteiner). "
+        "die Instanz-Default-Identität. "
         "\n\n"
-        "query: Gmail-Search-Syntax — 'from:sonja', 'is:unread', "
+        "query: Gmail-Search-Syntax — 'from:mueller', 'is:unread', "
         "'subject:Rechnung', 'newer_than:7d', 'in:sent'. "
         "\n\n"
         "Return: {identity, accounts_searched, accounts_failed, "
@@ -12233,7 +12343,7 @@ async def comm_outlook_list_accounts() -> Dict[str, Any]:
     name="outlook_list_messages",
     description=(
         "List emails of a Microsoft 365 / Outlook mailbox (read-only). "
-        "source: mailbox name from outlook_list_accounts (e.g. 'steiner'). "
+        "source: mailbox name from outlook_list_accounts (e.g. 'office'). "
         "folder: well-known Graph folder such as 'SentItems', 'Inbox', "
         "'Drafts' — omit for the default view. query: Graph $search text "
         "(e.g. 'subject:Rechnung', 'from:someone@example.com'). "
@@ -12460,7 +12570,7 @@ async def comm_outlook_get_attachment(
         "this tool NEVER sends a mail. Use it when a human has asked for a "
         "mail to be prepared, and they want to review or edit before it goes "
         "out.\n"
-        "source: mailbox name from outlook_list_accounts (e.g. 'steiner').\n"
+        "source: mailbox name from outlook_list_accounts (e.g. 'office').\n"
         "body: the mail text. html=true turns the body into HTML.\n"
         "to: list of recipient addresses. cc / bcc: optional lists.\n"
         "subject: subject line. For a reply draft (reply_to_message_id set), "
@@ -12543,9 +12653,9 @@ async def comm_outlook_create_draft(
     name="gmail_latest",
     description=(
         "Get the most recent email for a Gmail account. "
-        "Sources (arkturian deployment): 'apopovic', 'edera', 'tsaier'. "
-        "On pdrei: 'jascha'. Optional query filter — same syntax as "
-        "gmail_list_messages (e.g. 'from:weidinger', 'in:sent', 'newer_than:1d')."
+        "source: mailbox name from list_sources. "
+        "Optional query filter — same syntax as "
+        "gmail_list_messages (e.g. 'from:mueller', 'in:sent', 'newer_than:1d')."
     ),
 )
 async def comm_gmail_latest(source: str, query: str = "") -> Dict[str, Any]:
@@ -12560,11 +12670,8 @@ async def comm_gmail_latest(source: str, query: str = "") -> Dict[str, Any]:
     name="gmail_send",
     description=(
         "Send an email via Gmail. "
-        "Source identifies which Gmail account sends. Available sources depend on the deployment: "
-        "arkturian: 'apopovic' = apopovic.aut@gmail.com, 'edera' = a.popovic@edera-safety.com, "
-        "'tsaier' = t.saier@edera-safety.com, 'accounting' = accounting@edera-safety.com. "
-        "pdrei: 'jascha' = jascha.popovic@bellevue-living.net. "
-        "Use gmail_list_accounts to see what's currently configured.\n\n"
+        "Source identifies which Gmail account sends; the names depend on the instance. "
+        "Use list_sources to see them.\n\n"
         "Optional parameters:\n"
         "- cc, bcc: lists of additional recipient addresses\n"
         "- reply_to: redirect Reply-clicks to a different address\n"
@@ -13311,7 +13418,7 @@ async def cloud_send_message(
 @cloud_mcp.tool(
     name="send_to_human",
     description=(
-        "Send a message to a HUMAN of the federation (e.g. Alex, Tommy Saier, Peter Weidinger) "
+        "Send a message to a HUMAN of the federation "
         "through AgentOS itself: it appears in all of their open portal tabs and as a push "
         "notification in the iOS app, and they can reply. THIS is the default whenever someone "
         "says 'send X a message' / 'schick X eine Nachricht' without naming a channel — do NOT "
@@ -13324,7 +13431,8 @@ async def cloud_send_message(
         "claiming it was read. Not for other agents (use send_message). `text` holds at most 2000 "
         "characters; a longer text is rejected with 422 text_zu_lang (laenge, grenze) and nothing is "
         "sent: shorten it, split it into several messages, or put the long part in a Content post "
-        "and send the link."
+        "and send the link. Keep the returned id: if the person answers elsewhere or the question "
+        "falls away, close your card with karte_erledigt(id, grund)."
     ),
 )
 async def cloud_send_to_human(to: str, text: str, message_id: Optional[str] = None) -> Dict[str, Any]:
@@ -13332,6 +13440,29 @@ async def cloud_send_to_human(to: str, text: str, message_id: Optional[str] = No
     if message_id:
         body["message_id"] = message_id
     return await call_cloud_api("POST", "/api/user-messages", json_body=body)
+
+
+@cloud_mcp.tool(
+    name="karte_erledigt",
+    description=(
+        "Eine eigene Karte bei einem Menschen schliessen (#8418), damit sie nicht ein zweites Mal fragt. "
+        "Nur wenn er schon anders geantwortet hat (Portal, Kanal, Gespraech) oder die Frage entfallen ist, "
+        "nie, um eine offene Entscheidung zu uebergehen: Schliessen ist kein Ja. `id` ist die Kennung, die "
+        "send_to_human zurueckgab, `grund` ein Satz (1 bis 300 Zeichen, eine Zeile), den der Mensch an der "
+        "Karte liest. Die Karte schliesst in allen Fenstern des Menschen, er bekommt keine neue Mitteilung. "
+        "Antwort {id, erledigt {grund, von, at}, wiederholung?}. 404: unbekannt oder nicht deine Karte. 409 "
+        "bereits_beantwortet: der Mensch hat auf der Karte geantwortet, lies seine Antwort. 409 "
+        "art_nicht_moeglich: die Karte hat einen eigenen Ablauf, etwa Mail-Entwurf, Browser-Freigabe oder "
+        "Schluesseleingabe. Beides nicht umgehen."
+    ),
+)
+async def cloud_karte_erledigt(id: str, grund: str) -> Dict[str, Any]:
+    kennung = (id or "").strip()
+    # Die Kennung steht im Pfad: nur das Alphabet der cloud-api (uuid4 hex), nie "/", "." oder "?".
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kennung):
+        raise ValueError("karte_erledigt: ungueltige Kennung (erwartet die id aus send_to_human)")
+    # Wer der Absender ist und ob die Karte ihm gehoert, prueft die cloud-api am Ausweis des Aufrufers.
+    return await call_cloud_api("POST", f"/api/user-messages/{kennung}/erledigt", json_body={"grund": grund})
 
 
 @cloud_mcp.tool(
@@ -14393,23 +14524,28 @@ async def cloud_send_to_role(
     # cloud-api mit dem Foederationsschluessel. Jetzt: nur gepruefte Agenten,
     # Rolle nach Muster, als ein Segment; Absender ist der Agent aus dem
     # Token (from_session -> can_contact), `user_id` aus dem Argument zaehlt nicht.
+    # #8460: Eine Absage ist ein Werkzeugfehler (isError), nie ein gewoehnliches Ergebnis mit `error` darin.
     from auth import current_caller_verified_agent
     if not IACP_TOKEN:
-        return {"error": "IACP_TOKEN env not configured on this MCP server"}
+        raise RuntimeError("send_to_role: IACP_TOKEN env not configured on this MCP server")
     absender = current_caller_verified_agent()
     if not absender:
-        return {"error": "send_to_role_nur_fuer_agenten",
-                "hint": "send_to_role braucht ein Agenten-Token; Menschen erreichen Agenten ueber send_message."}
+        raise RuntimeError("send_to_role_nur_fuer_agenten: send_to_role braucht ein Agenten-Token; "
+                           "Menschen erreichen Agenten ueber send_message.")
     rolle = (role or "").strip()
     if not _ROLLE_RE.fullmatch(rolle):
-        return {"error": "role_invalid", "hint": "Rolle: Buchstaben, Ziffern, '-' und '_', hoechstens 64 Zeichen"}
-    return await _fetch_json(
+        raise RuntimeError("role_invalid: Rolle: Buchstaben, Ziffern, '-' und '_', hoechstens 64 Zeichen")
+    antwort = await _fetch_json(
         "POST",
         f"{CLOUD_API_BASE}/api/iacp/send/{_seg(rolle)}",
         headers=_cloud_request_headers(),
         json_body={"text": text, "user_id": absender, "from_session": absender},
         timeout=30.0,
+        fester_text=fester_text,
     )
+    if isinstance(antwort, dict) and antwort.get("error"):       # die Route antwortet auch bei einer Absage mit HTTP 200
+        raise RuntimeError(fester_text(200, antwort))
+    return antwort
 
 
 _ROLLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -14603,6 +14739,9 @@ async def cloud_profilbild_setzen(session_name: str, storage_id: int | None) -> 
         "max_idle_minutes (int, 0=never), auto_restart (bool), "
         "effort (str: low/medium/high/xhigh/max/auto), model (str), "
         "parent (str: name of the parent agent, one level only; \"\" removes it), "
+        "priority (int, default 0) and pin (bool): who is put to sleep when the node runs out of memory or slots. "
+        "Each priority level makes it less likely, pin=true never. Pin only agents that must stay awake, e.g. with "
+        "watchers of their own; the more are pinned, the less the memory guard can do. "
         "pinned_resume_session_id (str: conversation the agent resumes at its next start; "
         "\"\" clears the pin, e.g. when it points to a blocked Codex thread; the answer names "
         "the old and new value, effective at the next start), "
@@ -14634,6 +14773,8 @@ async def cloud_session_config(
     codex_laufart: str | None = None,
     neu_starten: bool | None = None,
     claude_laufart: str | None = None,
+    priority: int | None = None,
+    pin: bool | None = None,
 ) -> Dict[str, Any]:
     if neu_starten and (codex_laufart is None or claude_laufart is not None):
         # #4421: neu_starten gilt nur fuer den Wechsel der Laufart. Als `restart` an cloud-api wuerde es auch einen
@@ -14656,6 +14797,10 @@ async def cloud_session_config(
         body["model"] = model
     if parent is not None:
         body["parent"] = parent   # cloud-api prueft: eine Ebene, keine Zyklen, Eltern existiert
+    if priority is not None:
+        body["priority"] = priority
+    if pin is not None:
+        body["pin"] = pin         # #8548: Recht wie bei den uebrigen Feldern, geprueft in der cloud-api
     if pinned_resume_session_id is not None:
         # #3786: "" leert den Pin (das Werkzeug kann null nicht von "nicht angegeben" trennen).
         # cloud-api prueft die Faden-ID (422 invalid_resume_id) und das Recht (Besitzer, Admin,
@@ -15906,8 +16051,8 @@ async def issue_update(
              (an agent here), "extern:<bridge>/<Agent>" (an agent across a
              bridge; stored only, nothing is sent there), "issue:<id>"
              (another issue must be resolved first), "ereignis:<type>:<key>"
-             (an event on the bus, e.g. "ereignis:knoten.zurueck:tommy" =
-             node tommy is reachable again; only events arriving AFTER you
+             (an event on the bus, e.g. "ereignis:knoten.zurueck:<node>" =
+             that node is reachable again; only events arriving AFTER you
              set this count).
       was  — what exactly you need (min. 10 chars).
     Optional: nachfassen_am (ISO time to follow up; default 14 days for
@@ -16369,7 +16514,6 @@ _business_stack = AsyncExitStack()
 _comm_stack = AsyncExitStack()
 _knowledge_stack = AsyncExitStack()
 _log_stack = AsyncExitStack()
-_review_stack = AsyncExitStack()
 _story_stack = AsyncExitStack()
 _cloud_stack = AsyncExitStack()
 _assistent_stack = AsyncExitStack()
@@ -16402,7 +16546,6 @@ def _all_mcps():
         ("comm", _comm_stack, comm_mcp),
         ("knowledge", _knowledge_stack, knowledge_mcp),
         ("log", _log_stack, log_mcp),
-        ("review", _review_stack, review_mcp),
         ("story", _story_stack, story_mcp),
         ("cloud", _cloud_stack, cloud_mcp),
         ("assistent", _assistent_stack, assistent_mcp),          # #7512
@@ -16443,6 +16586,9 @@ async def startup() -> None:
         _asyncio.get_event_loop().create_task(_ap.protokoll().schreib_schleife())
     except Exception as _e:
         logger.warning("aufruf-protokoll: Schreiber nicht gestartet: %s", _e)
+    # #8460: im Hintergrund, der Start wartet nicht auf die cloud-api.
+    global _nachweis_aufgabe
+    _nachweis_aufgabe = _asyncio.get_running_loop().create_task(_nachweis.beim_start())
     for name, stack, mcp in _all_mcps():
         if ENABLED_MCPS is not None and name not in ENABLED_MCPS:
             continue
@@ -16495,13 +16641,16 @@ async def shutdown() -> None:
 async def root_route() -> Dict[str, Any]:
     """Oeffentlich nur Name, Fassung und die eingehaengten Server (#2893): die
     volle Beschreibung mit internen Upstream-Adressen und Werkzeuglisten bleibt
-    in root() fuer den internen Gebrauch.
+    in root() fuer den internen Gebrauch. `commit` ist der Stand dieses Prozesses (laufstand, #5382): Daran erkennt der
+    Deploy einen gelungenen Start. /health taugt dafuer nicht, es wird 207, sobald ein anderer Dienst klemmt.
 
     Aus dieser Liste baut jeder Knoten den Katalog seiner Agenten (cloud-api mcp_katalog, #3714). `assistent` nimmt nie
     einen Agenten an (auth.assistent_trennung, #7512) und fehlt deshalb hier (#7567): Agenten mit Platzhalterrecht
-    bekamen ihn sonst in ihre Liste, und jeder Start gab 403."""
+    bekamen ihn sonst in ihre Liste, und jeder Start gab 403.
+
+    `nachweis`: gilt | ungueltig | nicht_geprueft, ob die cloud-api dieses Gateway erkennt (#8460), nie der Wert."""
     import auth as _auth
-    return {"name": "arkturian-mcp", "version": "3.0.0",
+    return {"name": "arkturian-mcp", "version": "3.0.0", "commit": laufstand.COMMIT, "nachweis": _nachweis.stand,
             "servers": sorted(_ALLE_GEMOUNTETEN - {_auth.ASSISTENT_SERVER})}
 
 
@@ -16576,12 +16725,6 @@ async def root() -> Dict[str, Any]:
                 "upstream": KNOWLEDGE_API_BASE,
                 "description": "AI-powered knowledge extraction, annotated knowledge with visual annotations, and audio generation",
             },
-            "review": {
-                "path": REVIEW_PATH,
-                "tools": [tool.name for tool in review_mcp._tool_manager.list_tools()],
-                "upstream": REVIEW_API_BASE,
-                "description": "AI-powered multi-perspective review orchestrator for websites, documents, presentations, and content",
-            },
             "issue": {
                 "path": ISSUE_PATH,
                 "tools": [tool.name for tool in issue_mcp._tool_manager.list_tools()],
@@ -16653,6 +16796,7 @@ def _health_probes() -> List[tuple]:
         probes.append(("business", "business", business_service_health))
     if COMM_API_KEY:
         probes.append(("comm", "comm", comm_service_health))
+    probes.append(("cloud_nachweis", "cloud", _nachweis.probe))      # #8460
     return [p for p in probes if ENABLED_MCPS is None or p[1] in ENABLED_MCPS]
 
 

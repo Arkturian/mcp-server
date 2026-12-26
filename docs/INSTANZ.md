@@ -66,12 +66,25 @@ Seit dem 17.12.2026 gibt es den Server `codepilot` am Gateway nicht mehr (Entsch
   ein gültiges Token, deshalb ist der Rückweg nur der Code. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück
   (#5177).
 
+## Server `review` entfernt (#8342)
+
+Die review-api ist seit dem 23.12.2026 abgeschaltet (#2985). Ihre acht Werkzeuge gibt es am Gateway nicht mehr.
+- **Konfiguration:** `REVIEW_API_BASE` und `REVIEW_API_KEY` liest kein Code mehr. Auf Instanzen nicht anlegen. Am Hub nimmt sie
+  der Betrieb nach dem Release aus der `.env`.
+- **Agenten** mit einem Eintrag `review` verlieren ihn beim nächsten Start, sobald die Host-Dateien `~/.claude.json` ihn nicht
+  mehr nennen (wie bei `codepilot`, #7303). Bis dahin zeigt ihre CLI den Server als nicht erreichbar an.
+- **Prüfen:** `tests/test_ohne_review_8342.py`. Am Hub führen `GET /` und `/.well-known/mcp.json` keinen Server `review`.
+- **Rückweg:** Revert, dazu die Einträge der `.env` aus der Sicherung. Ohne den Dienst dahinter antworten die Werkzeuge nicht.
+
 ## Claude-Laufart einstellen (#5883)
 
 Das Werkzeug `session_config` des Cloud-Gateways reicht das optionale Feld `claude_laufart` über
 `PATCH /api/sessions/{name}/config` an die cloud-api weiter. Der Wert je Agent liegt in der Registry.
 `knoten` übernimmt die Vorgabe aus der Config-API, `tmux` und `stream-json` wählen den Weg ausdrücklich.
 Das Gateway braucht keine neue Einstellung. Voraussetzung ist die cloud-api mit dem Feld aus #5883.
+
+Ebenso `priority` und `pin` (#8548): Sie schützen einen Agenten davor, bei knappem Speicher schlafen gelegt zu werden. Recht und
+Wert prüft die cloud-api. Rückweg: Revert, keine Daten. Test: `tests/test_session_config_parent.py`.
 
 Der Aufruf meldet `claude_laufart.alt`, `claude_laufart.neu` und `laufart_wirkt`. Die cloud-api prüft
 Berechtigung und Ziel. Bei 403 oder 422 den zurückgegebenen Grund beachten. Fehlen die Antwortfelder,
@@ -106,6 +119,18 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 **Rückweg:** Revert, keine Daten. Nicht eigens geprobt, ein Deploy bei Rot geht selbst zurück (#5177).
 
+## Eigene Karten schließen (#8418)
+
+**Zweck:** Hat ein Mensch eine Frage schon anders beantwortet, schließt der Agent seine Karte selbst. Werkzeug `karte_erledigt(id, grund)` am Server `cloud`, in `server.py` neben `send_to_human`.
+
+**Abhängigkeiten:** cloud-api `POST /api/user-messages/{id}/erledigt` (#3997). Das Werkzeug reicht nur den Ausweis des Aufrufers durch. Ob die Karte ihm gehört und ob ihre Art sich schließen lässt, prüft die cloud-api. Kein Schalter, keine Konfiguration.
+
+**Prüfen:** `tools/list` am Server `cloud` nennt `karte_erledigt`. Eine erfundene Kennung ergibt 404, eine eigene Karte `erledigt`, dieselbe noch einmal `wiederholung: true`.
+
+**Rückweg:** ein Commit zurück. Geschlossene Karten bleiben geschlossen.
+
+**Bekannte Grenze:** Macht die cloud-api aus der Schlussfrage eines Agenten selbst eine Karte (`agent_question`), erfährt er deren Kennung nicht. Seine nächste Rückfrage löst sie ab.
+
 ## Zeitaufträge am Server cloud (#7078)
 
 **Zweck:** Agenten legen Zeitaufträge der eigenen swfme-api an, ändern und schalten sie ab (ein Agent wird zu festen Zeiten mit einem festen Text geweckt). Werkzeuge `zeitauftraege`, `zeitauftrag_anlegen`, `zeitauftrag_aendern`, `zeitauftrag_abschalten` am Server `cloud`, Modul `zeitauftrag_tools.py`. Owner der Engine: SWFME.
@@ -128,7 +153,7 @@ Der Wechsel der Laufart und der Rückweg je Pilot sind gesondert in der cloud-ap
 
 ### Zweck
 
-`constraints.txt` nennt die Fassungen, die am Kern laufen (`/var/www/mcp.arkturian.com/.venv`, Python 3.11.9, `pip freeze` vom 05.12.2026). Dev-CI (`dev.yml`), Build-Probe und Deploy (`deploy.yml`) installieren mit `-r requirements.txt -c constraints.txt`. Die CI prüft damit genau den Stand, der ausgerollt wird. Vorher zog jeder CI-Lauf die neuesten Fassungen; seit `opentelemetry-api` 1.46.0 warf fastapi 0.165.1 beim Anfragen `TypeError`, und die CI war rot, unabhängig vom Code.
+`constraints.txt` nennt die Fassungen, die am Kern laufen (Python 3.11.9, `pip freeze` vom 05.12.2026; `requirements.lock` ist ein Verweis auf dieselbe Datei, unter diesem Namen liest sie der Deploy, #5382). Dev-CI (`dev.yml`), Build-Probe und Deploy (`deploy.yml`) installieren mit `-r requirements.txt -c constraints.txt`. Die CI prüft damit genau den Stand, der ausgerollt wird. Vorher zog jeder CI-Lauf die neuesten Fassungen; seit `opentelemetry-api` 1.46.0 warf fastapi 0.165.1 beim Anfragen `TypeError`, und die CI war rot, unabhängig vom Code.
 
 ### Konfiguration
 
@@ -136,8 +161,8 @@ Keine Werte. Die Datei liegt im Repo.
 
 ### Einrichten und Anheben
 
-- Am Kern ändert der Deploy nichts, solange `.venv` die Fassungen schon hat.
-- Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben, im selben Commit. Nie die Datei allein anheben.
+- Am Kern baut jedes Release ein eigenes venv mit genau diesen Fassungen (#5382). Kundeninstanzen installieren weiter mit `constraints.txt`.
+- Anheben: neue Fassungen am Kern ausrollen (mit Probe-Paar), dann `constraints.txt` aus `pip freeze` des Kerns neu schreiben (`/opt/mcp-server/aktuell/venv`), im selben Commit. Nie die Datei allein anheben.
 - mcp: 1.27.1 auf Kern und Kundeninstanzen (#5165). Am Kern braucht 1.27.1 `MCP_ALLOWED_HOSTS` (#5168, Abschnitt unten). Die übrigen Fassungen erfüllen alle Untergrenzen von mcp 1.27.1 schon. Der Bootstrap (cloud-api `agentos-tenant-bootstrap.sh`) installiert das Gateway mit dieser Datei; der Kundenlauf zieht weiter `mcp==1.27.1` nach, passend dazu.
 
 ### Prüfen
@@ -167,7 +192,7 @@ Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt
 ### Einrichten
 
 - Neuer öffentlicher Name für das Gateway: zuerst in `MCP_ALLOWED_HOSTS` (Komma-Liste), Dienst neu starten, dann den vhost umstellen.
-- Der Deploy (`deploy.yml`) ruft nach dem Health-Check `scripts/oeffentlich_pruefen.sh https://mcp.arkturian.com/cloud/`: ein anonymer JSON-RPC-`ping`, nur 2xx gilt. Bei 421 oder bei „Invalid Host/Origin header“ wird der Deploy rot.
+- Der Deploy schickt nach der lokalen Prüfung selbst einen anonymen JSON-RPC-`ping` an `https://mcp.arkturian.com/cloud/` (`MCP_PROBE`, Abschnitt „Ausliefern am Hub ohne Docker“). Nur 2xx gilt, sonst stellt er zurück und der Lauf wird rot. `scripts/oeffentlich_pruefen.sh` macht dieselbe Prüfung von Hand und nennt bei 421 den Grund.
 
 ### Prüfen
 
@@ -177,48 +202,61 @@ Mit gesetztem Wert gilt der Schutz schon unter mcp 1.21.0 (das Gateway übergibt
 ### Rückweg
 
 - Wert: Zeile aus der Env-Datei entfernen (Backup `mcp-server.env.vor-5168-20261205T171719Z`), Dienst neu starten.
-- Release: `gh workflow run deploy.yml --ref <Zweig> -f target=arkturian -f revision=<voller SHA>` auf den vorigen Stand. **Zuletzt gefahren: 09.12.2026, Paar für das Release `d684b85` (#5605 `posts_export_themes`, PR #151):** vor 08:51:03Z (Lauf 48264640322, push nach PR #155), zurück auf `b8a7e36` 09:04:33Z (Lauf 48266836337, Zweig `rueckweg/mcp-5605`, danach gelöscht), wieder vor 09:05:58Z (Lauf 48267070093). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `posts_export_themes` in `server.py` 4/0/4. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. Davor: **08.12.2026, Paar für das Release `b8a7e36` (#5620 `agentos_jwt` 1.1.1, #5602 `neu_zustellen`):** vor 22:10:52Z (Lauf 48172735303, push nach PR #153), zurück auf `9c2f779` 22:15:12Z (Lauf 48174102765, Zweig `rueckweg/mcp-5620`, danach gelöscht), wieder vor 22:17:49Z (Lauf 48174610358). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `neu_zustellen` in `server.py` 4/0/4 und `agentos_jwt.__version__` 1.1.1/1.0.1/1.1.1. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. `revocation.json` im `state_dir` `/var/lib/mcp-server/agentos_jwt` trägt danach `sids`. Davor: **07.12.2026, Paar für das Release `6554075` (#5428, `kanal_anhang`):** vor 22:55:20Z (Lauf 47938582327, push), zurück auf `9ea4ab3` 22:57:09Z (Lauf 47939274709, Zweig `rueckweg/mcp-5428`, danach gelöscht), wieder vor 22:58:40Z (Lauf 47939487228). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200; `kanal_anhang` im Code des Hubs vorhanden bzw. beim Zurück weg. Release über den PR #141 (`cw/mcp-rel-5428`), weil main die Merge-Commits der Release-PRs trägt und `./devops release` nicht vorspulen kann. Davor: 05.12.2026, Paar für das Release `dce1636`: vor 22:32:45Z (Lauf 47577403018), zurück auf `a77430c` 22:34:24Z (Lauf 47577573649, mcp 1.21.0), wieder vor 22:36:03Z (Lauf 47577701085, mcp 1.27.1). Je Schritt Health ok, öffentlicher POST 200 und `mcp-werkzeuge-zaehlen` ohne Sitzung ohne Werkzeuge (mac 5, arkserver 137). Davor: 17:13:57Z (eccf0df → a77430c, Lauf 47546530437).
+- Release: voriges Release umschalten, Abschnitt „Ausliefern am Hub ohne Docker“. Bis #5382 ging das mit einem Deploy-Auftrag auf einen Zweig. **Zuletzt so gefahren: 09.12.2026, Paar für das Release `d684b85` (#5605 `posts_export_themes`, PR #151):** vor 08:51:03Z (Lauf 48264640322, push nach PR #155), zurück auf `b8a7e36` 09:04:33Z (Lauf 48266836337, Zweig `rueckweg/mcp-5605`, danach gelöscht), wieder vor 09:05:58Z (Lauf 48267070093). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `posts_export_themes` in `server.py` 4/0/4. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. Davor: **08.12.2026, Paar für das Release `b8a7e36` (#5620 `agentos_jwt` 1.1.1, #5602 `neu_zustellen`):** vor 22:10:52Z (Lauf 48172735303, push nach PR #153), zurück auf `9c2f779` 22:15:12Z (Lauf 48174102765, Zweig `rueckweg/mcp-5620`, danach gelöscht), wieder vor 22:17:49Z (Lauf 48174610358). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200. Am Hub `neu_zustellen` in `server.py` 4/0/4 und `agentos_jwt.__version__` 1.1.1/1.0.1/1.1.1. `mcp-werkzeuge-zaehlen` am Kern nach vor und wieder vor: 140 geprüft, 0 ohne Werkzeuge. `revocation.json` im `state_dir` `/var/lib/mcp-server/agentos_jwt` trägt danach `sids`. Davor: **07.12.2026, Paar für das Release `6554075` (#5428, `kanal_anhang`):** vor 22:55:20Z (Lauf 47938582327, push), zurück auf `9ea4ab3` 22:57:09Z (Lauf 47939274709, Zweig `rueckweg/mcp-5428`, danach gelöscht), wieder vor 22:58:40Z (Lauf 47939487228). Je Schritt Health 200 und öffentliche Probe `…/cloud/` 200; `kanal_anhang` im Code des Hubs vorhanden bzw. beim Zurück weg. Release über den PR #141 (`cw/mcp-rel-5428`), weil main die Merge-Commits der Release-PRs trägt und `./devops release` nicht vorspulen kann. Davor: 05.12.2026, Paar für das Release `dce1636`: vor 22:32:45Z (Lauf 47577403018), zurück auf `a77430c` 22:34:24Z (Lauf 47577573649, mcp 1.21.0), wieder vor 22:36:03Z (Lauf 47577701085, mcp 1.27.1). Je Schritt Health ok, öffentlicher POST 200 und `mcp-werkzeuge-zaehlen` ohne Sitzung ohne Werkzeuge (mac 5, arkserver 137). Davor: 17:13:57Z (eccf0df → a77430c, Lauf 47546530437).
 
 ### Bekannte Grenzen
 
 - Mit dem Schutz bekommen Anfragen mit einem `Origin`-Kopf, der nicht in der Liste steht, 403 „Invalid Origin header“, also Aufrufe direkt aus einem Browser. Erlaubt sind `https://<name>` und localhost.
-- Seit #5177 geht ein roter Deploy selbst zurück (Abschnitt „Deploy geht bei Rot selbst zurück“). Von Hand bleibt der Rückweg nur nötig, wenn auch der vorige Stand rot ist (Exit 2).
+- Seit #5177 geht ein roter Deploy selbst zurück (Abschnitt „Ausliefern am Hub ohne Docker“). Von Hand bleibt der Rückweg nur nötig, wenn auch der vorige Stand rot ist.
 
-## Deploy geht bei Rot selbst zurück (#5177)
+## Ausliefern am Hub ohne Docker (#5382, #5177)
 
 ### Zweck
 
-Am 05.12.2026 lief der Hub zweimal auf einem Stand, dessen öffentliche Probe rot war (421 für jeden MCP-Aufruf über `mcp.arkturian.com`). Das dauerte etwa 2 und 4,5 min, bis jemand von Hand zurückging. Jetzt fährt das Deploy-Skript (`deploy.yml`, Schritt „Deploy to server“) diesen Rückweg selbst (Cloud-worker2, S1 zu #5168).
+Am Kern (Hub arkturian) rollt der Push auf main aus, ohne Docker-Action, ohne SSH-Schlüssel und ohne Secrets in GitHub. Der Workflow ruft nur `sudo agentos-deploy-hub mcp-server <commit>`. Der Hub holt die Spitze von main selbst und baut daneben ein eigenes Release. Ein gescheiterter Bau trifft den laufenden Dienst deshalb nicht mehr. Kundeninstanzen bekommen das Gateway unverändert über den Kundenlauf.
 
 ### Ablauf
 
-- Vor `git fetch`/`reset` merkt es sich den laufenden Stand (`vorher`).
-- Nach Installation und Neustart prüft `pruefen`: Health `localhost:8004/health` (10 Versuche), danach `scripts/oeffentlich_pruefen.sh`. Hat ein alter Stand das Skript nicht, gilt nur Health, mit Warnung.
-- **Rot**, auch wenn schon die Installation oder der Neustart des neuen Stands scheitert (Cloud-worker2 S1): `git reset --hard "$vorher"`, dann `pip install -r requirements.txt`. `-c constraints.txt` kommt nur dazu, wenn der Stand die Datei hat (ab #5140). Danach Neustart und noch einmal `pruefen`.
-  - Ist der Rückweg grün, endet der Lauf mit Exit 1 und der Zeile „<Grund>; Hub läuft wieder auf <vorher>“.
-  - Scheitert ein Schritt des Rückwegs (reset, Installation, Neustart) oder ist auch der alte Stand rot, endet der Lauf mit Exit 2 („RÜCKWEG ROT“), nie mit 1. Dann den Hub von Hand prüfen.
-  - Ohne `vorher` (erster Deploy) endet der Lauf mit Exit 1, ohne Rückweg.
-- Grün: wie bisher, kein Rückweg.
+1. **Bauen** in `/opt/mcp-server/releases/<commit>`: Code root-eigen, venv mit Python 3.11 aus `requirements.txt` und `requirements.lock`.
+2. **Umschalten:** `/opt/mcp-server/aktuell` zeigt auf das Release, `mcp-server.service` startet neu. Der Socket bleibt stehen, neue Verbindungen warten darin.
+3. **Lokal prüfen:** `GET http://127.0.0.1:8004/` muss im Feld `commit` genau diesen Commit nennen (`laufstand.py`, einmal beim Start gelesen). `/health` ist dafür nicht geeignet: Es fragt acht andere Dienste ab und wird 207, sobald einer klemmt.
+4. **Öffentlich prüfen:** ein anonymer `ping` an `https://mcp.arkturian.com/cloud/`, nur 2xx gilt.
+5. **Rot** bei 3 oder 4: Das vorige Release wird wieder umgeschaltet und genauso geprüft, der Lauf bleibt rot (#5177). Anlass war der 05.12.2026: Der Hub lief zweimal minutenlang auf einem Stand, der für jeden Agenten 421 antwortete, während Health grün war.
+
+Ohne `.deployed-commit` (Entwicklung, ältere Kundeninstanz) steht `commit: null` in der Antwort, der Dienst läuft normal.
+
+### Konfiguration
+
+| Wert | Quelle |
+|---|---|
+| Unit, Socket, Benutzer, sudoers, `mcp-server.conf` mit `MCP_PROBE` | `agentos-betrieb`, `arkturian/README.md` |
+| Umgebung | `/etc/mcp-server/mcp-server.env` (root 0600, nur Namen im Protokoll) |
+| Daten | `/var/lib/mcp-server`, vom Release unabhängig |
 
 ### Prüfen
 
-`tests/test_deploy_rueckweg_5177.py` fährt genau den Text aus `deploy.yml` mit bash und Attrappen für git, pip, sudo/systemctl, curl und sleep. Die öffentliche Probe ist das echte Skript. Geprüft werden Grün, Probe rot, Health rot, eine gescheiterte Installation bzw. ein gescheiterter Neustart des neuen Stands, ein roter Rückweg, ein gescheiterter reset, eine gescheiterte Installation bzw. ein gescheiterter Neustart im Rückweg, ein alter Stand ohne `constraints.txt` bzw. ohne Probe-Skript und der erste Deploy.
+- `curl -s http://127.0.0.1:8004/` am Hub: `commit` ist der Commit auf main.
+- `bash scripts/oeffentlich_pruefen.sh https://mcp.arkturian.com/cloud/` endet mit 0.
+- Am Kern `/usr/local/sbin/mcp-werkzeuge-zaehlen`: keine Sitzung neu ohne Werkzeuge.
+- `tests/test_laufstand_5382.py` hält Commit-Angabe, Workflow und Fassungen fest. Bau, Umschalten, beide Prüfungen und den Rückweg testet `agentos-betrieb`, `tests/test_python_release_5382.py`.
 
 ### Rückweg
 
-Revert per PR vor dem nächsten Release. Daten sind nicht betroffen. Den Rückweg im Deploy selbst (roter neuer Stand) zeigt nur der Test, einen kaputten Stand spielt niemand absichtlich ein.
+Als root am Hub, das vorige gesunde Release liegt fertig dort:
 
-**Zuletzt gefahren: 06.12.2026, Release `c40b217` mit Probe-Paar:**
-- vor 08:20:02Z (Lauf 47627262965, erster Lauf des neuen Ablaufs, grüner Weg ohne Rückweg);
-- zurück auf `dce1636` 08:22:06Z (Lauf 47627449090, alter Ablauf);
-- wieder vor 08:23:39Z (Lauf 47627583786).
+```bash
+ln -s releases/<commit> /opt/mcp-server/.n && mv -T /opt/mcp-server/.n /opt/mcp-server/aktuell && systemctl restart mcp-server
+```
 
-Je Schritt Health beim ersten Versuch, öffentliche Probe 200, `mcp-werkzeuge-zaehlen` am Kern 137 geprüft, 0 ohne Werkzeuge.
+Dauerhaft zurück: den Commit auf dev zurücknehmen und nach main bringen. Einen anderen Zweig oder einen alten Commit rollt der Deploy nicht aus, er nimmt nur die Spitze von main. Deshalb gibt es `release.sh --target` nicht mehr.
+
+Zuletzt geprobt am 24.12.2026 beim Umzug (#5382): Release `9ba4df4d` aktiv 09:37:00Z, zurück auf alte Unit und alten Ordner 09:43:00Z, gesund 09:43:05Z, wieder vor 09:49:01Z, gesund 09:49:05Z. Der Wechsel zwischen zwei Releases mit dem Befehl oben ist am selben Tag geprobt: Release `9ff13bde` aktiv 10:11:28Z (Lauf 51562687874), zurück auf `9ba4df4d` 10:17:02Z, wieder vor 10:22:28Z. Je Schritt nannte `GET /` nach höchstens 6 s den richtigen Commit, Health und öffentlicher `ping` 200, danach am Kern 118 geprüft, 0 ohne Werkzeuge. Über den alten Workflow zuletzt: 06.12.2026, Release `c40b217`: vor 08:20:02Z, zurück auf `dce1636` 08:22:06Z, wieder vor 08:23:39Z.
 
 ### Bekannte Grenzen
 
-- Der Rückweg setzt das Arbeitsverzeichnis zurück und installiert neu. Er stellt keine Umgebungsdatei und kein Drop-in wieder her: Hat jemand zwischen zwei Deploys `mcp-server.env` geändert, bleibt das.
-- Der Lauf bleibt auch nach einem grünen Rückweg rot. Eine eigene Nachricht an Menschen gibt es nicht, es gilt die Meldung des fehlgeschlagenen Laufs.
+- Der Rückweg stellt keine Umgebungsdatei und keine Unit wieder her: Hat jemand zwischen zwei Releases `mcp-server.env` geändert, bleibt das.
+- Reine Doku-Änderungen lösen keinen Deploy aus. `commit` nennt dann einen älteren Stand als die Spitze von main.
+- Zwischen zwei Neustarts mindestens fünf Minuten lassen (#4646).
 
 ## Abweisungen ohne Token protokollieren (#5871)
 
@@ -260,6 +298,14 @@ Code zurück (Rückweg des Deploys, siehe oben). Die Zeile ist rein lesend; ohne
 
 - Der Speicher der Drossel hält höchstens 512 Schlüssel; darüber beginnt er neu. Dann kann je Schlüssel einmal eine Zeile früher kommen.
 - `von` ist keine Identität: Hinter einer Adresse laufen viele Agenten. Welcher Agent es war, steht nur in der cloud-api seines Knotens.
+
+## Absage nach Werkzeugrecht nennt den erlaubten Weg (#4171, #8146)
+
+- **Wann:** Das Token ist gültig, aber die Rolle darf das Werkzeug nicht. Die Antwort ist ein Werkzeugergebnis mit `isError: true` und beginnt mit `rolle_gesperrt:`, kein 403.
+- **Seit #8146** nennt der Text dahinter, was der Aufrufer auf demselben Server darf, das ähnlichste zuerst und höchstens acht Werkzeuge. Anlass: Der Assistent eines Kunden griff zu `gmail_search_all`, las nur „gesperrt, nicht wiederholen“ und sagte ab, obwohl er die Mail mit `gmail_list_messages` hätte lesen dürfen.
+- **Genannt wird nur,** was die Rechte des Aufrufers wörtlich enthalten. Bei Servern mit Live-Abgleich (`MCP_LIVE_RECHTE_SERVER`) zählt der aktuelle Stand der auth-api. Platzhalter und Rechte-Stufen nennen kein Werkzeug, dann fehlt der Zusatz.
+- **An den Rechten ändert sich nichts.** Werkzeuge mit ausdrücklichem Recht (`MCP_NUR_AUSDRUECKLICH`) behalten ihren eigenen Text mit dem Hinweis auf den Neustart.
+- **Prüfen:** `tests/test_rolle_gesperrt_4171.py`. **Rückweg:** Commit zurücknehmen, keine Daten.
 
 ## Mandanten-Schranke (#4378)
 
@@ -406,7 +452,7 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 
 | Wert | Quelle | Vorgabe |
 |---|---|---|
-| `BUSINESS_API_KEYS` | Umgebung des Prozesses, am Kern `/etc/mcp-server/mcp-server.env` (systemd) und `/var/www/mcp.arkturian.com/.env`; Geheimnis | leer: business ist nicht eingerichtet |
+| `BUSINESS_API_KEYS` | Umgebung des Prozesses, am Kern `/etc/mcp-server/mcp-server.env` (systemd); Geheimnis | leer: business ist nicht eingerichtet |
 | `BUSINESS_API_BASE` | Umgebung, dienstlokal | `https://business-api.arkturian.com` |
 
 - **Form:** JSON-Objekt `{"<AgentOS-Mandant>": "<business-Schlüssel>"}`. Mandanten wie `[a-z0-9_-]{1,64}`, Schlüssel
@@ -449,6 +495,33 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 - Zwei Mandanten mit demselben Schlüssel teilen sich eine Buchhaltung. Der Gateway warnt davor nicht.
 - Eine Änderung an `BUSINESS_API_KEYS` wirkt erst nach einem Neustart.
 
+### PDF holen und Buchungen korrigieren (#8154)
+
+- **Zweck:** Agenten einer Instanz erreichen die business-api nur über das Gateway. Damit können sie den Weg
+  „Entwurf prüfen“ mit PDF gehen und falsch eingeordnete Buchungen selbst berichtigen.
+- **Werkzeuge:**
+  - `business.documents_pdf` holt `GET /documents/{id}/pdf` mit dem Schlüssel des Mandanten und legt die Datei privat
+    im Storage ab. Zurück kommen Nummer, Dateiname, Größe, Prüfsumme, ein Hinweis und `gebunden_an`, nie der Inhalt.
+    `gebunden_an` nennt, was der Storage bestätigt: den Agenten immer (sonst Fehler `storage_bindung_fehlt`), den
+    Besitzer nur, wenn die auth-api ihn nennt. Jeder Aufruf legt eine neue Datei an. Nur für Agenten.
+  - Fehler von `documents_pdf` nennen nur Status oder Fehlerklasse, im Werkzeug wie im Protokoll. Adresse und
+    Antworttext können Daten des Belegs tragen.
+  - `business.transactions_update`, `business.transactions_set_scope`, `business.documents_update_draft` (nur die
+    Notiz), `business.categories_create`, `business.categories_seed`. `business.transactions_list` kennt jetzt
+    `month`, `is_business` und `offset`.
+  - `transactions_set_scope` hebt keine alten Werte auf, das `audit_log` nennt nur Filter, neuen Wert und Zahl. Bei
+    einer gemischten Auswahl vorher `id` und `is_business` aus `transactions_list` festhalten und einzeln
+    zurückstellen. Der Kategoriefilter der Liste sucht Teiltext, die Sammeländerung vergleicht genau.
+- **Bewusst nicht dabei:** Betrag einer Buchung und Bankverbindung eines einzelnen Belegs. Die Bankverbindung bestimmt,
+  wohin der Kunde zahlt, dafür gilt `tenant_update` mit seinem ausdrücklichen Recht.
+- **Konfiguration:** nichts Neues. Die Marken nennt der Text nicht mehr, sie stehen in der Markendatei der business-api.
+- **Reihenfolge:** Der Schutz für Zahlungen zu Belegen (409 `buchung_mit_beleg`, Feld `behalten`) und die Auswertungen
+  ohne Privates kommen aus der business-api mit #8154. Mit einer älteren business-api laufen die Werkzeuge auch, aber
+  ohne diesen Schutz.
+- **Prüfen:** `tests/test_business_werkzeuge_8154.py`. Am Kern: `documents_pdf` für einen eigenen Beleg, danach
+  `assets_download`, die Prüfsumme ist gleich.
+- **Rückweg:** `git revert` des Commits, dann `./devops release`. Abgelegte Dateien bleiben im Storage.
+
 ### Firmendaten des Mandanten (#5095)
 
 - **Zweck:** Eine Instanz mit eigener business-api pflegt ihre Firmendaten selbst: Firmenwortlaut, Anschrift,
@@ -470,6 +543,27 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 - **Rückweg:** `git revert` des Commits, dann `./devops release`. Daten sind nicht betroffen. Zuletzt geprobt am:
   noch nicht.
 
+## Schaubilder aufs Board (#8643)
+
+### Zweck
+`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder bindet das Gateway ans Board, mit demselben Aufruf wie `media_bind`: bei `board_objekte_anlegen` die im Aufruf genannten, bei `board_schaubild_setzen` nur die in `bilder_binden` genannten, und davon nur, was die content-api danach als am Board liegend bestätigt (`bilder`). Aus einer Datei allein wird nichts sichtbar. `board_get(detail="knapp")` lässt Texte weg.
+
+### Abhängigkeiten
+- content-api ab dem Merge von #8643 (`PUT /api/v1/posts/{id}/board/schaubilder/{name}`, `GET /board?detail=`). Davor kommt 404 bzw. bleibt `detail` ohne Wirkung.
+- cloud-api der Instanz (`POST /api/agents/self/media-urls`) und storage-api unter `STORAGE_API_BASE`: Die Datei holt das Gateway wie `assets_download` nur mit dem, was der Agent lesen darf, beim eigenen Storage und ohne Dienstschlüssel. Höchstens 1 MB, nichts Verschlüsseltes.
+
+### Konfiguration und Einrichten
+Keine eigene Konfiguration, nichts von Hand.
+
+### Prüfen
+Tests in `tests/test_board_schaubild_8643.py`. Am Board: eine Datei zweimal setzen, die zweite Antwort nennt nur `unveraendert`. Mit einer fremden privaten Datei kommt `not_granted`, und das Board bleibt, wie es ist.
+
+### Rückweg
+Revert über das Release des mcp-server, keine Daten. Schon gelegte Schaubilder bleiben gewöhnliche Objekte. Schon gesetzte Bindungen bleiben ebenfalls, gelöst werden sie je Bild mit `media_unbind`. Zuletzt geprobt am: noch nicht.
+
+### Bekannte Grenzen
+Eine Datei des Menschen liest der Agent nur, wenn dieser das Gespräch begonnen hat (wie bei `assets_download`). Schreiben zwei Agenten dasselbe Schaubild im selben Augenblick, gilt je Feld der letzte.
+
 ## Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12)
 
 ### Zweck
@@ -484,6 +578,7 @@ Agenten lesen und schreiben in den Kanälen, in denen sie Mitglied sind. Die Wer
 - `kanal_kontext`, `akte_abschnitt_anlegen` (Projekt 51 Kanal-Akte, Spezifikation 6956 §6, Paket 6957/P3): Stand eines Kanals in einem Aufruf und Abschnitte in seiner Akte anlegen
 - `kanal_text_anlegen`, `kanal_texte` (#7265): einen gemeinsamen Text im Kanal anlegen, mit Anfangstext und `antwort_auf`, und die Texte eines Kanals auflisten. Der Anfangstext geht in einem zweiten Aufruf mit demselben Ausweis über `POST /api/v1/posts/{id}/crdt/apply` (append); bestätigt ist er nur mit `applied: true`. Jeder Fehler in diesem Schritt, auch eine verlorene Antwort nach dem Speichern, ergibt `text_stand: unbestaetigt` mit `text_fehler` und dem Hinweis, erst mit `doc_get_structured` nachzusehen und nur bei sicher fehlendem Text mit `expected_version` nachzutragen. `antwort_auf` braucht content-api ab dem Merge von #7265 (sonst ignoriert sie das Feld)
 - `kanal_benennen` (#7272): einem Gespräch mit dem Agenten einen Titel geben (`PUT /api/v1/kanaele/{id}/name`), nur der Agent aus dem Kennzeichen und nur, solange kein Mensch den Namen gesetzt hat; braucht content-api ab dem Merge von #7272 (sonst 404 bzw. 405)
+- `besprechung_stand` und `hinweis_id` an `kanal_posten` (#8278): Ein Agent, der in einer Besprechung zuhört, liest den Zwischenstand (`GET /api/v1/chat/hinweise/{id}`) und schreibt dazu höchstens eine Nachricht. Braucht content-api ab dem Merge von #8278 und den Schalter `content.mithoeren` (sonst 404)
 - `kanal_anhang` (#5428): einen Anhang des Kanals ansehen (Bild wie `media_view`) oder mit `als="link"` einen signierten Link zum Herunterladen holen. Den Link (900 s, Scope `chat:<kanal_id>`) gibt die content-api nur Mitgliedern heraus; `media_view` und `assets_download` gehen für Kanal-Anhänge nicht, weil die Datei an den Kanal gebunden ist
 
 Agenten legen in Stufe A keine Kanäle an und laden niemanden ein, dafür gibt es kein Werkzeug.
@@ -614,7 +709,7 @@ Jeder Rollout startet den Gateway mit `systemctl restart mcp-server` neu (`deplo
 - **Zustandslose Server bieten keinen GET-Strom.** `server.FastMCP` legt um die App jedes Servers mit `stateless_http=True` die Hülle `strom_sperre.OhneGetStrom`. GET bekommt sofort 405 mit `Allow: POST, DELETE`. Nach der MCP-Spezifikation heißt das „kein Strom“, der Client arbeitet ohne weiter: Claude Code (TS-SDK) und rmcp (`ServerDoesNotSupportSse`) übergehen es. So antworten schon die Durchreiche über ihrer Stromgrenze (#4180) und das Auth-Tor bei einem GET ohne Token. POST und DELETE gehen unverändert durch.
 - Die Durchreiche (`passthrough.py`) bleibt, wie sie ist. Ihre Ziele können Sitzungen führen und brauchen ihren Strom.
 - **Stopp mit Frist.** `shutdown()` schließt die Sitzungsverwalter nacheinander in der Lifespan-Aufgabe. Anders geht es nicht: Jeder Verwalter ist eine anyio-Taskgruppe, die in der Aufgabe geschlossen werden muss, die sie geöffnet hat. Zusammen dauert das höchstens `BEENDEN_FRIST_S = 5` s (dienstlokal). Was dann noch offen ist, steht in einer WARNING „MCP-Sitzungen nach … nicht geschlossen“. Die Frist passt in `TimeoutStopSec=10` nach `--timeout-graceful-shutdown 3`.
-- Die Unit, die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) und `deploy.yml` bleiben unverändert.
+- Die Socket-Aktivierung (`mcp-server.socket` hält 127.0.0.1:8004 über den Neustart) bleibt, auch mit den Releases aus #5382: Neu gestartet wird nur `mcp-server.service`.
 
 ### Prüfen
 - `tests/test_ohne_get_strom_4646.py`: Die GET-Fälle laufen am echten App-Pfad, einmal mit einem eigenen zustandslosen Server, einmal durch `server.app` samt JWT-Tor und echtem Start für `cloud`. Ergebnis 405 mit `Allow`, am alten Stand 200 `text/event-stream`. POST (`initialize`, `tools/list`) geht unverändert. Alle eingehängten FastMCP-Server tragen die Hülle. Der Stopp schließt in umgekehrter Reihenfolge in derselben Aufgabe und hängt nie über die Frist.
@@ -630,7 +725,7 @@ Zuletzt geprobt am 03.12.2026 mit dem Release main 6467d08 (#4646, Kommentar 176
 - **Vor** 06:20:54Z, Health 200 06:21:12Z. Der Stopp des alten Prozesses lief ein letztes Mal in `Cancel 1990 running task(s)` und SIGKILL (06:21:04Z). `ss :8004` 1990 → 0. In den 2 min danach 1990 `GET 200` (alte Ströme, beim Ende protokolliert) und 1955 `GET 405` (Wiederaufbau gegen #74), kein Go-Client mit GET.
 - **Zurück** auf main 80859f9 (Release 1, ohne `strom_sperre.py`) 06:24:26Z: Stopp 0,16 s, kein Cancel, kein SIGKILL. Health 200 06:24:31Z.
 - **Wieder vor** auf 6467d08 06:25:43Z: Stopp 0,16 s, Health 200 06:25:48Z, `strom_sperre.py` da, `ss :8004` 0.
-- Der Rückweg wird per Deploy-Auftrag gefahren (`gh workflow run deploy.yml --ref <zweig> -f target=arkturian -f revision=<sha>`, wie `release.sh --target`). main bleibt dabei stehen.
+- Diese Proben liefen noch über einen Deploy-Auftrag auf einen Zweig. Seit #5382 schaltet der Rückweg das vorige Release um, main bleibt auch dabei stehen.
 
 Client-Test mit echten Clients gegen einen lokalen Gateway (02./03.12.2026, #4646 Kommentare 17033 und 17614): Claude Code 2.1.334, agy 1.5.21 und Codex 0.173.0. Im Fall #74 → #74 bricht keiner. Im Übergang alt → #74 schließt agy die Verbindung einmal (`standalone SSE stream: Method Not Allowed`) und baut sie beim nächsten Aufruf neu auf. Codex öffnet bei zustandslosen Servern gar keinen GET-Strom.
 
@@ -754,6 +849,14 @@ sie nicht mit dem Server `drive` (AgentOS Drive) verwechselt werden:
 Abhängigkeiten: comm-api mit #5803. Ältere Stände antworten 404. Konfiguration: keine eigene. Transport
 `call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Rechte prüft comm-api: Schalter `drive_lesen` an der Quelle und Zugriff
 auf die Quelle wie beim Mail-Lesen. Prüfen: `tests/test_google_drive_tools_5803.py`. Rückweg: `git revert` und Release.
+
+## Mails ohne Entwurfskarte (#8322)
+
+`mail_ohne_karte` und `mail_ohne_karte_regel` auf dem Server `comm` (`selbstversand_tools.py`) rufen
+`/api/v1/selbstversand/<quelle>` von comm-api auf. Regel, Mengen, Sperrliste und Halt prüft comm-api; ohne Regel am
+Postfach antwortet es 403 `kein_selbstversand`. Abhängigkeit: comm-api mit #8322, ältere Stände antworten 404.
+Konfiguration: keine eigene. Transport `call_comm_api_als_aufrufer`, ohne JWT keine Anfrage. Prüfen:
+`tests/test_selbstversand_tools_8322.py`. Rückweg: `git revert` und Release.
 
 ## Postfach-Werkzeuge (#4573, Projekt 38)
 
@@ -1100,6 +1203,33 @@ Revert und Release, keine Daten. Danach probt `storage` wieder `kg/stats`, und K
 ### Bekannte Grenzen
 - **Mischstand:** Neuer Gateway mit einer storage-api vor #4830 zeigt auf Kundeninstanzen `storage: ok`, aber `storage_kg: fehler` und `status: degraded`. Das ist dasselbe Rot wie vorher, jetzt richtig benannt.
 - Eine Probe mehr je Abruf. `/health` bleibt für `MCP_HEALTH_TTL_S` zwischengespeichert.
+
+## Nachweis des Gateways selbst prüfen (#8460, 25.12.2026)
+
+### Zweck
+Das Gateway weist sich bei der cloud-api mit `IACP_TOKEN` aus. Vom 18. bis 24.12.2026 stand am Hub nach einem Umzug ein überholter Wert (#8458). `send_to_role` scheiterte, und niemand merkte es, weil die Absage wie ein gewöhnliches Ergebnis aussah.
+
+### Regeln
+- **Gefragt wird** `GET {CLOUD_API_BASE}/api/sendetor/stand` nur mit diesem Kopf (`gateway_nachweis.py`). Die Route liest nur und antwortet 200 oder 401. 200 heißt `gilt`, 401 und 403 heißen `ungueltig`, alles andere heißt `nicht_geprueft`: kein Wert gesetzt, cloud-api nicht erreichbar oder älter als die Route (#4882).
+- **Wann:** beim Start im Hintergrund, bis es ein Urteil gibt (höchstens zehnmal, alle 30 s), danach bei jeder Probe von `/health`. Der Start wartet nicht darauf.
+- **Wo es steht:** `GET /` im Feld `nachweis`. In `/health` als `cloud_nachweis`: `ok`, bei `ungueltig` `fehler` und 207, ohne Urteil fehlt der Eintrag. Beim Wechsel auf `ungueltig` steht eine Fehlerzeile im Journal (`gateway_nachweis`).
+- **Der Wert steht nirgends,** weder in einer Antwort noch im Journal.
+- **Kein Rückweg deswegen:** Der Deploy prüft weiter nur `commit` und den öffentlichen Aufruf. Der vorige Stand hätte denselben falschen Wert.
+- **`send_to_role`:** Jede Absage ist ein Werkzeugfehler (`isError`), auch die der cloud-api mit HTTP 200 und `error`. Weitergegeben wird nie der Wortlaut der Antwort, nur ein bekannter Grund mit festem Text (`rollen_absage.py`), sonst der HTTP-Status oder die Fehlerklasse. Das gilt schon für die Zeile im Journal (`_fetch_json(…, fester_text=…)`), denn der Aufruf trägt den Nachweis des Gateways. Einen neuen Grund trägt man dort ein.
+
+### Konfiguration
+`IACP_TOKEN` und `CLOUD_API_BASE` wie bisher, am Hub aus `/etc/mcp-server/mcp-server.env`, auf Kundeninstanzen aus der `.env` des Dienstes. Kein neuer Wert.
+
+### Prüfen
+- `curl -s 127.0.0.1:8004/` (Kundeninstanz: Port 8080) zeigt `"nachweis":"gilt"`.
+- `tests/test_gateway_nachweis_8460.py`: `GET /`, `GET /health` und `tools/call` am echten Weg, cloud-api nachgebaut.
+
+### Rückweg
+Revert und Release, keine Daten. Zuletzt geprobt am 26.12.2026 am Hub, Umschalten von `aktuell` wie unter „Ausrollen“: zurück auf f8529a0a (vor #298) 00:05:59Z, wieder vor auf d440fea0 00:11:29Z. Health und öffentlicher Aufruf je 200, danach `"nachweis":"gilt"`. Fehlerzeilen gab es nur beim Abschalten selbst (eine laufende Aufgabe abgebrochen).
+
+### Bekannte Grenzen
+- Wird der Wert im Betrieb falsch, etwa weil die cloud-api einen neuen bekommt, fällt es erst beim nächsten Abruf von `/health` oder beim nächsten Start auf.
+- Geprüft wird nur der Ausweis gegenüber der cloud-api, nicht die Schlüssel anderer Dienste.
 
 ## Drive: Dateien im eigenen Bereich verwalten (#5614)
 

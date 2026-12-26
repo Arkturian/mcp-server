@@ -129,6 +129,17 @@ class AufgabenWerkzeugeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(patches), 1)
         self.assertEqual(patches[0][2]["json_body"]["wartet_gruppe"], "issue:4382")
 
+    async def test_wartet_mit_geht_unveraendert_an_die_project_api(self):
+        """#7965: `wartet_mit` landet im PATCH-Rumpf, geprüft wird nur in der project-api.
+        Gegenprobe: am alten Stand kannte das Werkzeug den Parameter nicht."""
+        self.antworten[ABSCHNITT] = {"id": 7, "version": 6}
+        await self.rufe("paket_status", {
+            "post_id": 6725, "section_id": "t-562624f27c5b", "status": "wartet",
+            "wartet_auf": "user:mensch@example.test", "wartet_kurz": "UI-Test lesen", "wartet_mit": "Skydive"})
+        self.assertEqual(self.calls[-1], ("PATCH", "/api/v1/aufgaben/7", {"json_body": {
+            "status": "wartet", "wartet_auf": "user:mensch@example.test", "wartet_kurz": "UI-Test lesen",
+            "wartet_mit": "Skydive", "version": 6}}))
+
     async def test_ohne_aenderung_kein_aufruf(self):
         ergebnis = await self.fehler_von("paket_status", {"post_id": 6725, "section_id": "t-562624f27c5b"})
         self.assertIn("nichts zu ändern", str(ergebnis))

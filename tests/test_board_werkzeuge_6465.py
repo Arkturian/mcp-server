@@ -51,11 +51,14 @@ def test_werkzeuge_sind_angemeldet():
 
 
 def test_beschreibungen_nennen_die_neuen_arten_5449():
-    """#5449: Agenten erfahren aus der Beschreibung, dass es text, form und linie gibt und dass
-    Striche Menschen vorbehalten sind (content-api antwortet sonst 403)."""
+    """#5449, #8648: Agenten erfahren aus der Beschreibung, dass es text, form, linie und Kurven gibt
+    und welche Grenzen fuer die Punkte gelten (content-api antwortet sonst 422)."""
     tools = {t.name: t.description for t in asyncio.run(server.content_mcp.list_tools())}
     anlegen = tools["board_objekte_anlegen"]
-    for teil in ('"text"', '"form"', '"linie"', "rechteck", "x2", "spitze", "board_art_nicht_fuer_agenten"):
+    for teil in ('"text"', '"form"', '"linie"', "rechteck", "x2", "spitze", "2 to 200 points", "rund", "bounding box",
+                 "board_kurve_zu_viele_punkte"):
         assert teil in anlegen, teil
     for teil in ("strich", "punkte", "x2/y2", "breite", "spitze"):
         assert teil in tools["board_get"], teil
+    assert "board_art_nicht_fuer_agenten" not in anlegen, "die Sperre gibt es seit #8648 nicht mehr"
+    assert "punkte" in tools["board_objekt_aendern"]

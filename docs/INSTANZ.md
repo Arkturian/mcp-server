@@ -68,6 +68,9 @@ Das Werkzeug `session_config` des Cloud-Gateways reicht das optionale Feld `clau
 `knoten` übernimmt die Vorgabe aus der Config-API, `tmux` und `stream-json` wählen den Weg ausdrücklich.
 Das Gateway braucht keine neue Einstellung. Voraussetzung ist die cloud-api mit dem Feld aus #5883.
 
+Ebenso `priority` und `pin` (#8548): Sie schützen einen Agenten davor, bei knappem Speicher schlafen gelegt zu werden. Recht und
+Wert prüft die cloud-api. Rückweg: Revert, keine Daten. Test: `tests/test_session_config_parent.py`.
+
 Der Aufruf meldet `claude_laufart.alt`, `claude_laufart.neu` und `laufart_wirkt`. Die cloud-api prüft
 Berechtigung und Ziel. Bei 403 oder 422 den zurückgegebenen Grund beachten. Fehlen die Antwortfelder,
 vor einem Neustart die Fassung der cloud-api prüfen. `neu_starten=true` ist weiterhin Codex vorbehalten.
@@ -524,6 +527,27 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
   den Mandanten `arkturian`.
 - **Rückweg:** `git revert` des Commits, dann `./devops release`. Daten sind nicht betroffen. Zuletzt geprobt am:
   noch nicht.
+
+## Schaubilder aufs Board (#8643)
+
+### Zweck
+`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder bindet das Gateway ans Board, mit demselben Aufruf wie `media_bind`: bei `board_objekte_anlegen` die im Aufruf genannten, bei `board_schaubild_setzen` nur die in `bilder_binden` genannten, und davon nur, was die content-api danach als am Board liegend bestätigt (`bilder`). Aus einer Datei allein wird nichts sichtbar. `board_get(detail="knapp")` lässt Texte weg.
+
+### Abhängigkeiten
+- content-api ab dem Merge von #8643 (`PUT /api/v1/posts/{id}/board/schaubilder/{name}`, `GET /board?detail=`). Davor kommt 404 bzw. bleibt `detail` ohne Wirkung.
+- cloud-api der Instanz (`POST /api/agents/self/media-urls`) und storage-api unter `STORAGE_API_BASE`: Die Datei holt das Gateway wie `assets_download` nur mit dem, was der Agent lesen darf, beim eigenen Storage und ohne Dienstschlüssel. Höchstens 1 MB, nichts Verschlüsseltes.
+
+### Konfiguration und Einrichten
+Keine eigene Konfiguration, nichts von Hand.
+
+### Prüfen
+Tests in `tests/test_board_schaubild_8643.py`. Am Board: eine Datei zweimal setzen, die zweite Antwort nennt nur `unveraendert`. Mit einer fremden privaten Datei kommt `not_granted`, und das Board bleibt, wie es ist.
+
+### Rückweg
+Revert über das Release des mcp-server, keine Daten. Schon gelegte Schaubilder bleiben gewöhnliche Objekte. Schon gesetzte Bindungen bleiben ebenfalls, gelöst werden sie je Bild mit `media_unbind`. Zuletzt geprobt am: noch nicht.
+
+### Bekannte Grenzen
+Eine Datei des Menschen liest der Agent nur, wenn dieser das Gespräch begonnen hat (wie bei `assets_download`). Schreiben zwei Agenten dasselbe Schaubild im selben Augenblick, gilt je Feld der letzte.
 
 ## Kanalwerkzeuge (6689/I5c, Chat-Vertrag 6737 §12)
 
@@ -1186,7 +1210,7 @@ Das Gateway weist sich bei der cloud-api mit `IACP_TOKEN` aus. Vom 18. bis 24.12
 - `tests/test_gateway_nachweis_8460.py`: `GET /`, `GET /health` und `tools/call` am echten Weg, cloud-api nachgebaut.
 
 ### Rückweg
-Revert und Release, keine Daten. Zuletzt geprobt: noch nicht, folgt beim Ausrollen.
+Revert und Release, keine Daten. Zuletzt geprobt am 26.12.2026 am Hub, Umschalten von `aktuell` wie unter „Ausrollen“: zurück auf f8529a0a (vor #298) 00:05:59Z, wieder vor auf d440fea0 00:11:29Z. Health und öffentlicher Aufruf je 200, danach `"nachweis":"gilt"`. Fehlerzeilen gab es nur beim Abschalten selbst (eine laufende Aufgabe abgebrochen).
 
 ### Bekannte Grenzen
 - Wird der Wert im Betrieb falsch, etwa weil die cloud-api einen neuen bekommt, fällt es erst beim nächsten Abruf von `/health` oder beim nächsten Start auf.

@@ -35,6 +35,15 @@ class ImAuftragTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rufe, [("POST", "/api/v1/spaces/1/board/agenten",
                                      {"json_body": {"agent": "INSECTA", "recht": "write"}})])
 
+    async def test_beleg_geht_mit_und_steht_als_pflicht_im_werkzeug(self):
+        beleg = "26.12. im Portal, „zeichne das auf das Board“"
+        _, rufe = await self.rufe("board_freigabe", {"space": 1, "agent": "INSECTA", "beleg": beleg})
+        self.assertEqual(rufe, [("POST", "/api/v1/spaces/1/board/agenten",
+                                 {"json_body": {"agent": "INSECTA", "recht": "write", "beleg": beleg}})])
+        werkzeug = next(t for t in await self.mcp.list_tools() if t.name == "board_freigabe")
+        self.assertIn("`beleg` ist dabei Pflicht", werkzeug.description)
+        self.assertIn("beleg", werkzeug.inputSchema["properties"])
+
     async def test_als_schritt_eines_projekts_mit_paket(self):
         _, rufe = await self.rufe("board_freigabe", {"space": 1, "agent": "Playwright", "paket": "6465/I7", "recht": "read"})
         self.assertEqual(rufe, [("POST", "/api/v1/spaces/1/board/agenten",

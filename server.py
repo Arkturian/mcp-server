@@ -5773,6 +5773,39 @@ async def content_sections_patch(
                                       section_id=section_id, status=status, attrs=attrs)
 
 
+# Absagen der content-api beim Binden (post_media.py, storage_signing.py). Nur diese Codes gehen weiter (#8643).
+_BINDEN_CODES = frozenset({
+    "not_owner_or_missing", "not_own_file", "encrypted_not_allowed", "private_media_unavailable", "privat_konto",
+    "owner_required", "human_owner_required", "unknown_principal", "storage_error", "storage_unreachable",
+    "storage_unbelegt",
+})
+
+
+def _binden_grund(status: int, rumpf: Any) -> str:
+    """Bekannter Code oder nur der HTTP-Status. Der Text der Gegenstelle steht weder im Journal noch in der Antwort."""
+    detail = rumpf.get("detail") if isinstance(rumpf, dict) else None
+    code = detail.get("error") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) and code in _BINDEN_CODES else f"http_{status}"
+
+
+async def bild_ans_board_binden(post_id: int, storage_id: int) -> Optional[str]:
+    """Derselbe Aufruf wie media_bind, nur mit dem Ausweis des Aufrufers. None, wenn gebunden, sonst der Grund.
+
+    Gebunden heisst: Die content-api bestaetigt genau dieses Bild an genau diesem Beitrag. `created: false` ist auch
+    eine Bestaetigung (schon gebunden). Eine leere oder andere Antwort mit 2xx ist keine."""
+    try:
+        antwort = await _fetch_json("POST", f"{CONTENT_API_BASE}/api/v1/posts/{int(post_id)}/media-grants",
+                          headers=_caller_auth_headers(), json_body={"storage_id": int(storage_id)},
+                          fester_text=_binden_grund)
+    except ValueError:                                           # 2xx ohne JSON
+        return "unerwartete_antwort"
+    except RuntimeError as e:                                    # fester Text aus _binden_grund oder nicht_erreichbar
+        return str(e).split(":", 1)[0]
+    bestaetigt = (isinstance(antwort, dict) and antwort.get("storage_id") == int(storage_id)
+                  and antwort.get("scope") == f"content-post:{int(post_id)}" and isinstance(antwort.get("created"), bool))
+    return None if bestaetigt else "unerwartete_antwort"
+
+
 @content_mcp.tool(
     name="board_get",
     description="""Read a live whiteboard (board post, doc_type "board").
@@ -5825,6 +5858,9 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
     Up to 200 objects per call. Invalid objects: 422 with the error code
     and index; an existing id: 409. For a whole drawing, or one you want to
     update later, use board_schaubild_setzen with a file.
+    Private images you place here (bild) become visible to everyone who may read
+    the board, as with media_bind (same rules): place only those they may see.
+    `bindung` in the answer says how many were bound and why others were not.
 
     Args:
         post_id: the board post id
@@ -5834,9 +5870,13 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
     """,
 )
 async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, Any]]) -> Any:
-    return await call_content_api(
+    ergebnis = await call_content_api(
         "POST", f"/api/v1/posts/{post_id}/board/objekte", json_body={"objekte": objekte},
     )
+    # Alles oder nichts: Nach der Zusage der content-api liegen genau diese Bilder am Board.
+    bindung = await binde_bilder(bild_ans_board_binden, post_id,
+                                 [o["storage_id"] for o in objekte if o.get("art") == "bild"])
+    return {**ergebnis, "bindung": bindung} if bindung else ergebnis
 
 
 @content_mcp.tool(
@@ -8034,9 +8074,10 @@ artrack_app = artrack_mcp.streamable_http_app()
 from kanal_tools import register_kanal_tools  # noqa: E402
 register_kanal_tools(content_mcp, call_kanal_api, anhang_ansehen=_kanal_anhang_ansehen, ich=_kanal_ich)
 # Ganze Schaubilder aufs Board (#8643). Die Lambdas halten call_content_api in den Tests austauschbar.
-from board_tools import register_board_tools  # noqa: E402
+from board_tools import binde_bilder, register_board_tools  # noqa: E402
 register_board_tools(content_mcp, lambda *a, **kw: call_content_api(*a, **kw),
-                     lambda nr, hoechstens: storage_datei_lesen(nr, hoechstens))
+                     lambda nr, hoechstens: storage_datei_lesen(nr, hoechstens),
+                     lambda post_id, nr: bild_ans_board_binden(post_id, nr))
 
 content_app = content_mcp.streamable_http_app()
 tree_app = tree_mcp.streamable_http_app()

@@ -7,18 +7,28 @@ Ein Programm erzeugt das Schaubild als JSON, der Agent laedt die Datei hoch und 
   bekommt dafuer keinen Zugriff auf private Dateien.
 - Was am Board geschieht, entscheidet allein die content-api (`PUT /posts/{id}/board/schaubilder/{name}`): Rechte,
   Pruefung der Objekte und der Abgleich mit dem, was Menschen inzwischen geaendert haben.
+- Private Bilder bindet das Gateway nur, wenn der Agent ihre Nummern im Aufruf selbst nennt (`bilder_binden`) und die
+  content-api bestaetigt, dass sie danach am Board liegen (`bilder` in ihrer Antwort). Eine Vorlage kann von jemand
+  anderem stammen, und ein Bild darin kann jemand am Board geloescht oder ausgetauscht haben: Beides macht keine Datei
+  sichtbar. Bei `board_objekte_anlegen` stehen die Nummern schon im Aufruf. Der Aufruf je Bild und seine Grenzen sind
+  die von `media_bind`; scheitert er, bleibt das Gezeichnete liegen, und der Grund steht in der Antwort.
 """
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Union
 from urllib.parse import quote
 
 Transport = Callable[..., Awaitable[Any]]
 # (storage_id, hoechstens Bytes) -> Inhalt, oder ein Fehler als dict mit `error`
 DateiLesen = Callable[[int, int], Awaitable[Union[bytes, Dict[str, Any]]]]
+# (post_id, storage_id) -> None, oder ein kurzer Code, warum das Bild nicht gebunden ist. Wirft nicht.
+BildBinden = Callable[[int, int], Awaitable[Optional[str]]]
 
 MAX_BYTES = 1024 * 1024
+BINDEN_ZUGLEICH = 5
+UNGEBUNDEN_IN_ANTWORT = 50
 
 
 def objekte_aus(inhalt: bytes) -> List[Dict[str, Any]]:
@@ -36,11 +46,38 @@ def objekte_aus(inhalt: bytes) -> List[Dict[str, Any]]:
     return daten
 
 
-def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> None:
+async def binde_bilder(binden: BildBinden, post_id: int, nummern: Iterable[int],
+                       am_board: Optional[Iterable[int]] = None) -> Optional[Dict[str, Any]]:
+    """Bindet die genannten Bilder an das Board und berichtet kurz. None, wenn keines genannt ist.
+
+    Mit `am_board` nur die, die dort stehen; die uebrigen meldet es als `nicht_am_board`."""
+    gewuenscht = list(dict.fromkeys(int(nr) for nr in nummern))
+    if not gewuenscht:
+        return None
+    da = set(gewuenscht) if am_board is None else set(am_board)
+    platz = asyncio.Semaphore(BINDEN_ZUGLEICH)
+
+    async def einer(nr: int) -> Optional[str]:
+        if nr not in da:
+            return "nicht_am_board"
+        async with platz:
+            return await binden(post_id, nr)
+
+    gruende = await asyncio.gather(*(einer(nr) for nr in gewuenscht))
+    offen = {str(nr): g for nr, g in zip(gewuenscht, gruende) if g}
+    ergebnis: Dict[str, Any] = {"gebunden": len(gewuenscht) - len(offen)}
+    if offen:
+        ergebnis["nicht_gebunden"] = {"anzahl": len(offen),
+                                      "gruende": dict(list(offen.items())[:UNGEBUNDEN_IN_ANTWORT])}
+    return ergebnis
+
+
+def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen, bild_binden: BildBinden) -> None:
     """Meldet `board_schaubild_setzen` am content-Server an.
 
     `transport(method, path, json_body=?)` ruft die content-api mit dem Ausweis des Agenten,
-    `datei_lesen(storage_id, hoechstens)` holt eine Datei, die er lesen darf."""
+    `datei_lesen(storage_id, hoechstens)` holt eine Datei, die er lesen darf, `bild_binden(post_id, storage_id)`
+    macht ein eigenes Bild fuer die Leser des Boards sichtbar."""
 
     @mcp.tool(
         name="board_schaubild_setzen",
@@ -64,7 +101,10 @@ def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> 
     unchanged (uebernommen). To take over an existing drawing, first send the file it was
     made from, then the changed one.
 
-    Private images in the drawing are visible to others only after media_bind(post_id, id).
+    Private images in the drawing stay invisible to others until they are bound to the board.
+    Name those that everyone who may read the board may see and download in `bilder_binden`
+    (same rules as media_bind). Only images that really lie on the board afterwards are bound:
+    `bilder` in the answer lists them, `bindung` says what was bound and why not.
 
     Args:
         post_id: the board post id
@@ -74,6 +114,8 @@ def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> 
         praefix: put before every id, to place the same file twice under two names
         ueberschreiben: True resets the drawing to the file, including what people moved,
             edited or deleted. Only when a person asked for that.
+        bilder_binden: storage ids of private images to make visible to all readers of
+            the board; nothing is bound without it
 
     Returns: {post_id, schaubild, doc_version, x, y, angelegt, geaendert, unveraendert, ...}
     with counts and at most 50 ids per group. Errors: not_granted (file not readable for you),
@@ -88,6 +130,7 @@ def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> 
         y: Optional[float] = None,
         praefix: Optional[str] = None,
         ueberschreiben: bool = False,
+        bilder_binden: Optional[List[int]] = None,
     ) -> Any:
         inhalt = await datei_lesen(int(storage_id), MAX_BYTES)
         if isinstance(inhalt, dict):
@@ -95,5 +138,7 @@ def register_board_tools(mcp, transport: Transport, datei_lesen: DateiLesen) -> 
         objekte = objekte_aus(inhalt)
         rumpf: Dict[str, Any] = {"objekte": objekte, "ueberschreiben": ueberschreiben}
         rumpf.update({k: v for k, v in (("x", x), ("y", y), ("praefix", praefix)) if v is not None})
-        return await transport("PUT", f"/api/v1/posts/{post_id}/board/schaubilder/{quote(name, safe='')}",
-                               json_body=rumpf)
+        ergebnis = await transport("PUT", f"/api/v1/posts/{post_id}/board/schaubilder/{quote(name, safe='')}",
+                                   json_body=rumpf)
+        bindung = await binde_bilder(bild_binden, post_id, bilder_binden or [], am_board=ergebnis.get("bilder") or [])
+        return {**ergebnis, "bindung": bindung} if bindung else ergebnis

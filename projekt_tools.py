@@ -872,16 +872,17 @@ def register_projekt_tools(mcp, transport: Transport) -> None:
         - Mit `emails`: die Liste **ersetzen** (nicht ergänzen); wer fehlt, verliert den Zugang und das Schreibrecht am
           Board. Lies vorher und gib die vollständige neue Liste an. `[]` leert sie.
         `space`: Name oder id. Setzen darf der Freigeber, ein Agent in seinem Auftrag oder der Zuständige eines
-        Pakets mit offenem Tor. {RECHT}""",
+        Pakets mit offenem Tor. Als Zuständiger gib `paket` an, `<Beitrag>/<Planschlüssel>` aus dem Weckruf, etwa
+        `7787/I11`: Dann gilt das Ja zu diesem Plan, und es braucht keinen Menschen im Zug. Ohne `paket`: {RECHT}""",
     )
-    async def space_mitglieder(space: str, emails: Optional[List[str]] = None) -> Any:
+    async def space_mitglieder(space: str, emails: Optional[List[str]] = None, paket: Optional[str] = None) -> Any:
         sid = await space_id_von(space)
         if not isinstance(sid, int):
             return sid
         if emails is None:
             return await transport("GET", f"{API}/spaces/{_seg(sid)}/mitglieder")
         return await transport("PUT", f"{API}/spaces/{_seg(sid)}/mitglieder",
-                               json_body={"emails": [str(e).strip() for e in emails]})
+                               json_body=_drop_none({"emails": [str(e).strip() for e in emails], "paket": paket}))
 
     @mcp.tool(
         name="problem_melden",

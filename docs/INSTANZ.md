@@ -528,7 +528,7 @@ Werkzeug meldet `business_mandant_nicht_eingerichtet`. Einen Rückfall auf einen
 ## Schaubilder aufs Board (#8643)
 
 ### Zweck
-`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder darin bindet das Gateway danach ans Board, mit demselben Aufruf wie `media_bind`, ebenso bei `board_objekte_anlegen`. `board_get(detail="knapp")` lässt Texte weg.
+`board_schaubild_setzen` (Server `content`, `board_tools.py`) legt ein ganzes Schaubild aus einer JSON-Datei im Storage aufs Live-Whiteboard und aktualisiert es später. Der Agent nennt nur die Nummer der Datei. Was Menschen inzwischen verschoben, geändert oder gelöscht haben, bleibt; das entscheidet die content-api (`content/services/board_schaubild.py`). Private Bilder bindet das Gateway ans Board, mit demselben Aufruf wie `media_bind`: bei `board_objekte_anlegen` die im Aufruf genannten, bei `board_schaubild_setzen` nur die in `bilder_binden` genannten, und davon nur, was die content-api danach als am Board liegend bestätigt (`bilder`). Aus einer Datei allein wird nichts sichtbar. `board_get(detail="knapp")` lässt Texte weg.
 
 ### Abhängigkeiten
 - content-api ab dem Merge von #8643 (`PUT /api/v1/posts/{id}/board/schaubilder/{name}`, `GET /board?detail=`). Davor kommt 404 bzw. bleibt `detail` ohne Wirkung.
@@ -541,7 +541,7 @@ Keine eigene Konfiguration, nichts von Hand.
 Tests in `tests/test_board_schaubild_8643.py`. Am Board: eine Datei zweimal setzen, die zweite Antwort nennt nur `unveraendert`. Mit einer fremden privaten Datei kommt `not_granted`, und das Board bleibt, wie es ist.
 
 ### Rückweg
-Revert über das Release des mcp-server, keine Daten. Schon gelegte Schaubilder bleiben gewöhnliche Objekte. Zuletzt geprobt am: noch nicht.
+Revert über das Release des mcp-server, keine Daten. Schon gelegte Schaubilder bleiben gewöhnliche Objekte. Schon gesetzte Bindungen bleiben ebenfalls, gelöst werden sie je Bild mit `media_unbind`. Zuletzt geprobt am: noch nicht.
 
 ### Bekannte Grenzen
 Eine Datei des Menschen liest der Agent nur, wenn dieser das Gespräch begonnen hat (wie bei `assets_download`). Schreiben zwei Agenten dasselbe Schaubild im selben Augenblick, gilt je Feld der letzte.

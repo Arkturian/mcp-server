@@ -1,4 +1,4 @@
-"""#8643: Ganze Schaubilder aus einer Datei aufs Board, Bilder gleich gebunden (content-MCP)."""
+"""#8643: Ganze Schaubilder aus einer Datei aufs Board, genannte Bilder gleich gebunden (content-MCP)."""
 import asyncio
 import json
 import os
@@ -31,17 +31,15 @@ def netz(monkeypatch):
     """content-api, cloud-api und Storage als Attrappen. `n.datei`: Inhalt, den Storage liefert."""
     class N:
         content, cloud, abrufe = [], [], []
-        datei, item, meta, status, fehler = b"[]", {"id": 77, "url": SIGNIERT}, {"id": 77}, 200, {}
+        datei, item, meta, status = b"[]", {"id": 77, "url": SIGNIERT}, {"id": 77}, 200
         agent = "INSECTA"
     n = N()
-    n.content, n.cloud, n.abrufe = [], [], []
+    n.content, n.cloud, n.abrufe, n.gebunden = [], [], [], []
+    n.am_board, n.absagen = None, {}          # Bilder laut content-api; Bildnummer zu Antwort oder Ausnahme beim Binden
 
     async def _content(method, endpoint, *, params=None, json_body=None):
         n.content.append((method, endpoint, json_body))
-        nr = (json_body or {}).get("storage_id")
-        if nr in n.fehler:
-            raise RuntimeError(n.fehler[nr])
-        return {"post_id": 7, "doc_version": 3, "angelegt": 1}
+        return {"post_id": 7, "doc_version": 3, "angelegt": 1, **({"bilder": n.am_board} if n.am_board else {})}
 
     async def _cloud(method, endpoint, *, params=None, json_body=None):
         n.cloud.append((method, endpoint, json_body))
@@ -51,6 +49,13 @@ def netz(monkeypatch):
         return n.meta
 
     def _storage(request):
+        if request.url.path.endswith("/media-grants"):
+            nr = json.loads(request.content)["storage_id"]
+            n.gebunden.append((str(request.url), nr, dict(request.headers)))
+            antwort = n.absagen.get(nr, httpx.Response(201, json={"storage_id": nr, "created": True}))
+            if isinstance(antwort, Exception):
+                raise antwort
+            return antwort
         n.abrufe.append(request)
         return httpx.Response(n.status, content=n.datei)
     echt = httpx.AsyncClient
@@ -58,10 +63,13 @@ def netz(monkeypatch):
     monkeypatch.setattr(server, "call_cloud_api", _cloud)
     monkeypatch.setattr(server, "_meta_zum_link", _meta)
     monkeypatch.setattr(server, "STORAGE_API_BASE", "http://storage.intern:8002")
+    monkeypatch.setattr(server, "CONTENT_API_BASE", "http://content.intern:8015")
+    monkeypatch.setattr(server, "CONTENT_API_KEY", "dienst-schluessel")
     monkeypatch.setattr(server.httpx, "AsyncClient",
                         lambda **kw: echt(transport=httpx.MockTransport(_storage), **kw))
     import auth
     monkeypatch.setattr(auth, "current_caller_verified_agent", lambda: n.agent)
+    monkeypatch.setattr(auth, "current_caller_jwt", lambda: "ausweis-des-agenten")
     return n
 
 
@@ -130,37 +138,92 @@ def test_nur_fuer_agenten(netz):
     assert netz.cloud == [] and netz.content == []
 
 
-def test_bilder_werden_gebunden_und_ungebundene_genannt(netz):
-    netz.datei = json.dumps([NOTIZ, _bild("b1", 11), _bild("b2", 12), _bild("b3", 11), _bild("b4", 13)]).encode()
-    netz.fehler = {12: 'Upstream 403 from POST http://intern/x: {"error": "not_own_file", "message": "geheim"}',
-                   13: "Upstream 502 from POST http://intern/x: kaputt"}
-    aus = _rufe("board_schaubild_setzen", {"post_id": 7, "name": "plan", "storage_id": 77})
-    assert netz.content[0][0] == "PUT", "erst das Schaubild, dann die Bilder"
-    assert sorted(b["storage_id"] for m, e, b in netz.content[1:]) == [11, 12, 13]
-    assert {e for m, e, b in netz.content[1:]} == {"/api/v1/posts/7/media-grants"}
-    assert aus["bilder"]["gebunden"] == 1
-    assert aus["bilder"]["nicht_gebunden"] == {"12": "not_own_file", "13": "http_502"}
-    assert "intern" not in json.dumps(aus)
+def _schaubild(netz, bilder, **kw):
+    netz.datei = json.dumps([NOTIZ, *(_bild(f"b{i}", nr) for i, nr in enumerate(bilder))]).encode()
+    return _rufe("board_schaubild_setzen", {"post_id": 7, "name": "plan", "storage_id": 77, **kw})
 
 
-def test_abgewiesenes_schaubild_bindet_nichts(netz):
-    netz.datei = json.dumps([_bild("b1", 11)]).encode()
+def test_datei_allein_macht_kein_bild_sichtbar(netz):
+    """ReviewCodex 46373 M2: Die Vorlage kann von jemand anderem sein. Ohne genannte Nummern wird nichts gebunden."""
+    netz.am_board = [11, 12]
+    aus = _schaubild(netz, [11, 12])
+    assert netz.gebunden == [] and aus["bilder"] == [11, 12] and "bindung" not in aus
+    assert "bindung" not in _schaubild(netz, [11, 12], bilder_binden=[]) and netz.gebunden == []
 
+
+def test_nur_genannte_und_bestaetigte_bilder_werden_gebunden(netz):
+    """M1: 21 steht in der Datei, liegt aber laut content-api nicht am Board. 99 steht nicht einmal in der Datei."""
+    netz.am_board = [22, 23]
+    aus = _schaubild(netz, [21, 22, 23], bilder_binden=[21, 22, 22, 99])
+    assert [nr for _u, nr, _h in netz.gebunden] == [22]
+    assert aus["bindung"] == {"gebunden": 1, "nicht_gebunden": {
+        "anzahl": 2, "gruende": {"21": "nicht_am_board", "99": "nicht_am_board"}}}
+    url, _nr, kopf = netz.gebunden[0]
+    assert url == "http://content.intern:8015/api/v1/posts/7/media-grants"
+    assert kopf["authorization"] == "Bearer ausweis-des-agenten" and "x-api-key" not in kopf
+
+
+def test_ohne_bestaetigung_der_content_api_wird_nichts_gebunden(netz):
+    netz.am_board = None                                  # aeltere content-api ohne das Feld
+    aus = _schaubild(netz, [21], bilder_binden=[21])
+    assert netz.gebunden == [] and aus["bindung"]["nicht_gebunden"]["gruende"] == {"21": "nicht_am_board"}
+
+
+def test_abgewiesenes_schaubild_bindet_nichts(netz, monkeypatch):
     async def _nein(method, endpoint, **kw):
-        netz.content.append((method, endpoint, None))
-        raise RuntimeError('Upstream 404 from PUT http://intern/x: Post not found')
-    server.call_content_api = _nein                      # von monkeypatch gesetzt, wird dort zurueckgenommen
+        raise RuntimeError("Upstream 404 from PUT http://intern/x: Post not found")
+    monkeypatch.setattr(server, "call_content_api", _nein)
     with pytest.raises(Exception, match="404"):
-        _rufe("board_schaubild_setzen", {"post_id": 7, "name": "plan", "storage_id": 77})
-    assert [m for m, *_ in netz.content] == ["PUT"]
+        _schaubild(netz, [11], bilder_binden=[11])
+    with pytest.raises(Exception, match="404"):
+        _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [_bild("b1", 11)]})
+    assert netz.gebunden == []
 
 
-def test_anlegen_bindet_bilder_ohne_bild_bleibt_die_antwort_gleich(netz):
+def test_gruende_sind_bekannte_codes_und_kein_dienstwort_steht_im_protokoll(netz, caplog):
+    """M3: Was die Gegenstelle schreibt, kommt weder in die Antwort noch ins Journal."""
+    geheim = "PRUEFTEXT-GEHEIM"
+    netz.absagen = {
+        11: httpx.Response(403, json={"detail": {"error": "not_own_file", "message": geheim}}),
+        12: httpx.Response(403, json={"detail": geheim}),
+        13: httpx.Response(502, text=geheim),
+        14: httpx.Response(422, json={"detail": {"error": geheim}}),
+        15: httpx.Response(422, json={"detail": {"error": "unbekannterwert"}}),
+        16: httpx.ReadTimeout(geheim),
+        17: httpx.Response(201, text=geheim),
+        18: httpx.Response(422, json=[geheim]),
+    }
+    netz.am_board = list(range(11, 20))
+    with caplog.at_level("DEBUG"):
+        aus = _schaubild(netz, range(11, 20), bilder_binden=list(range(11, 20)))
+    assert aus["bindung"] == {"gebunden": 1, "nicht_gebunden": {"anzahl": 8, "gruende": {
+        "11": "not_own_file", "12": "http_403", "13": "http_502", "14": "http_422", "15": "http_422",
+        "16": "nicht_erreichbar", "17": "unerwartete_antwort", "18": "http_422"}}}
+    assert "not_own_file" in caplog.text, "der Code steht im Journal"
+    for wort in (geheim, "unbekannterwert", "ausweis-des-agenten"):
+        assert wort not in caplog.text and wort not in json.dumps(aus), wort
+
+
+def test_viele_absagen_nennen_die_gesamtzahl(netz):
+    nummern = list(range(100, 151))
+    netz.am_board = nummern
+    netz.absagen = {nr: httpx.Response(404, json={"detail": {"error": "not_owner_or_missing"}}) for nr in nummern}
+    offen = _schaubild(netz, nummern, bilder_binden=nummern)["bindung"]["nicht_gebunden"]
+    assert offen["anzahl"] == 51 and len(offen["gruende"]) == 50
+
+
+def test_anlegen_bindet_die_genannten_bilder_ohne_bild_bleibt_die_antwort_gleich(netz):
     assert _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [NOTIZ]}) == {
         "post_id": 7, "doc_version": 3, "angelegt": 1}
-    aus = _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [_bild("b1", 11)]})
-    assert aus["bilder"] == {"gebunden": 1}
-    assert netz.content[-1] == ("POST", "/api/v1/posts/7/media-grants", {"storage_id": 11})
+    aus = _rufe("board_objekte_anlegen", {"post_id": 7, "objekte": [_bild("b1", 11), _bild("b2", 11)]})
+    assert aus["bindung"] == {"gebunden": 1} and [nr for _u, nr, _h in netz.gebunden] == [11]
+
+
+def test_werkzeugtexte_sagen_wer_die_bilder_sieht():
+    tools = {t.name: t.description for t in asyncio.run(server.content_mcp.list_tools())}
+    for name in ("board_objekte_anlegen", "board_schaubild_setzen"):
+        text = " ".join(tools[name].split())
+        assert "everyone who may read the board" in text and "media_bind" in text, name
 
 
 def test_board_get_knapp(monkeypatch):

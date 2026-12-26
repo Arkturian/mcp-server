@@ -22,11 +22,12 @@ def test_kein_review_server_mehr():
 
 
 def test_kataloge_nennen_ihn_nicht():
+    """Welche Server da sind, bestimmt MCP_SERVERS (im Dev Branch CI nur `comm`). Leer duerfen die Kataloge nie sein."""
     c = TestClient(server.app)                       # ohne `with`, siehe test_ohne_codepilot_7303
     uebersicht = c.get("/").json()["servers"]
-    assert "review" not in uebersicht and "content" in uebersicht
+    assert uebersicht and "review" not in uebersicht
     katalog = c.get("/.well-known/mcp.json").json()["mcpServers"]
-    assert "review" not in katalog and "content" in katalog
+    assert katalog and "review" not in katalog
     assert not [k for k, v in katalog.items() if "/review" in v.get("url", "")]
 
 

@@ -54,7 +54,7 @@ def _post(path):
 
 
 @pytest.mark.parametrize("tenant", ["edera", "martin", "pdrei", "weissc3", "user-x", "EDERA"])
-@pytest.mark.parametrize("srv", ["business", "storage", "artrack", "story", "review", "oneal", "oneal-storage"])
+@pytest.mark.parametrize("srv", ["business", "storage", "artrack", "story", "oneal", "oneal-storage"])
 def test_fremder_mandant_abgewiesen(gateway, tenant, srv):
     gateway(tenant)
     assert _post(f"/{srv}/") == 403

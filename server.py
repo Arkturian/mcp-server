@@ -5814,9 +5814,13 @@ async def content_board_get(post_id: int, detail: str = "voll") -> Any:
       "breite" 1-40 and "spitze" = "keine" | "ende" | "beide".
     - rahmen (frame): optional "text" as title.
     - bild (image): "storage_id" of a storage file.
-    - strich (freehand stroke) is drawn by people only: agents get 403
-      board_art_nicht_fuer_agenten; you may move one with board_objekt_aendern
-      but not change its "punkte".
+    - strich (curve): "punkte" = 2 to 200 points "dx,dy dx,dy ..." relative to
+      x, y; w and h are the bounding box of the points. Optional "breite" 1-40,
+      "rund": true (smooth through every point, else straight segments),
+      "strichart": "gestrichelt". Example: {"art": "strich", "x": 100, "y": 200,
+      "w": 80, "h": 40, "punkte": "0,40 0,0 40,0 40,30 80,30", "breite": 3,
+      "farbe": "#d9480f"}. Otherwise 422 board_kurve_zu_wenige_punkte or
+      board_kurve_zu_viele_punkte.
     Optional "farbe" ("#rrggbb"), "z", and up to 16 own simple fields.
     Up to 200 objects per call. Invalid objects: 422 with the error code
     and index; an existing id: 409. For a whole drawing, or one you want to
@@ -5843,7 +5847,10 @@ async def content_board_objekte_anlegen(post_id: int, objekte: List[Dict[str, An
     `felder` sets values, e.g. {"x": 120, "y": 80} to move,
     {"text": "new wording"} to rewrite the text (only the changed part is
     replaced, a person typing in the same text at the same time keeps
-    their input), {"von": "a", "nach": "b"} to reconnect an arrow.
+    their input), {"von": "a", "nach": "b"} to reconnect an arrow,
+    {"punkte": "0,0 40,25 80,0", "w": 80, "h": 25} to reshape a curve (strich,
+    2 to 200 points relative to x, y; w and h are their bounding box).
+    Drawings with more points were made by hand: you may move those, not redraw them.
     `entfernen` removes optional fields, e.g. ["vorgabe_id", "farbe"].
     "art" cannot change (delete and recreate instead).
 

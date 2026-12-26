@@ -6075,7 +6075,12 @@ async def content_sections_handoff(
     Iteration A.3 — Rollen-aware Products. Calls add the caller to
     `section_attrs.approvals`. When approvals ⊇ reviewers, the
     product flips draft → approved automatically. Use 'open' as the
-    reviewers attr to allow any notify_author to approve.
+    reviewers attr to allow any notify_author (agent) to approve.
+
+    To name a human as reviewer, put the user id or `user:<address>`
+    into `reviewers`, next to the agent names. The display name does
+    not count (anyone can choose it): the human would get 403
+    `not_a_reviewer`. The human also needs write access to the post.
 
     Idempotent: a second approve from the same caller returns
     {applied: false, reason: 'already_approved'} without churn.

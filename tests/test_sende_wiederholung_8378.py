@@ -108,6 +108,47 @@ def test_lange_haengende_versuche_enden_nach_der_gesamtzeit(senden):
     assert len(l.anfragen) == 2 and l.zeit <= sw.GESAMT_S + 30
 
 
+ABSAGE = {"error": "Kontaktregel fuer 'Cloud' nicht pruefbar, Sendung nicht zugestellt.", "code": "kontakt_nicht_pruefbar"}
+
+
+@pytest.mark.parametrize("kennt", [True, False])
+def test_absage_mit_status_200_wird_wiederholt(senden, kennt):
+    """Cloud-worker2 46526 M5, der Anlassfall vom 23.12.: Die cloud-api meldet mit 200, dass nichts hinausging."""
+    l = Leitung((200, {**ABSAGE, "kennung_gilt": True}), (200, ABSAGE), (200, GUT))
+    assert senden(l, kennt=kennt) == {"id": "n1", "status": "sent"} and l.pausen == [1, 2]
+    assert len({a["sende_kennung"] for a in l.anfragen}) == 1
+
+
+def test_bleibt_es_bei_der_absage_kommt_sie_unveraendert_zurueck(senden):
+    l = Leitung((200, {**ABSAGE, "kennung_gilt": True}))
+    assert senden(l) == ABSAGE and l.zeit <= sw.GESAMT_S and len(l.anfragen) == len(sw.PAUSEN_S) + 1
+
+
+@pytest.mark.parametrize("antwort", [
+    {"rund": {"id": "r"}, "ergebnisse": [{"to": "A", "msg_id": "n1"}, {"to": "B", "error": "x"}], "error": "x", "code": "kontakt_nicht_pruefbar"},
+    {"error": "nein", "code": "verweigert"}, {"error": "nein"}, {"id": "n1", "status": "unklar", "detail": "nachsehen"}])
+def test_was_teilweise_oder_vielleicht_ankam_wird_nie_wiederholt(senden, antwort):
+    l = Leitung((200, antwort), (200, GUT))
+    assert senden(l, kennt=True) == antwort and len(l.anfragen) == 1
+
+
+@pytest.mark.parametrize("was, kommt", [(httpx.ConnectError, None), ((200, ABSAGE), ABSAGE)])
+def test_spaetes_aufwachen_beginnt_keinen_neuen_versuch(senden, was, kommt):
+    """46526 M6: Vor der Pause war noch Zeit, danach nicht mehr. Es bleibt beim letzten Ergebnis."""
+    l = Leitung(was, (200, GUT))
+
+    async def verschlafen(s):
+        l.pausen.append(s)
+        l.zeit += 47
+    l.schlafen = verschlafen
+    if kommt is None:
+        with pytest.raises(httpx.ConnectError):
+            senden(l, kennt=True)
+    else:
+        assert senden(l, kennt=True) == kommt
+    assert len(l.anfragen) == 1 and l.pausen == [1]
+
+
 def test_gemerkt_wird_was_die_letzte_antwort_sagt(senden):
     senden(Leitung((200, GUT)))
     assert senden.w.kennung_gilt is True

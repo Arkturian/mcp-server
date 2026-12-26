@@ -28,7 +28,8 @@ class RundnachrichtToolTests(unittest.TestCase):
 
     def test_einzelner_empfaenger_wie_bisher(self):
         _, call = self._rufen(from_session="Cloud", to_session="Login", message="hallo", timeout=0)
-        body = call.call_args.kwargs["json_body"]
+        body = dict(call.call_args.kwargs["json_body"])
+        self.assertRegex(body.pop("sende_kennung"), r"^[0-9a-f]{32}$")        # #8378
         self.assertEqual(body, {"from": "Cloud", "to": "Login", "message": "hallo", "wait": False, "timeout": 0})
 
     def test_schema_nimmt_liste_und_antwort(self):
